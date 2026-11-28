@@ -10,6 +10,12 @@ Companion forwards the available Maps text, ETA, accessible fields and artwork t
 
 The Companion screen now contains Wi-Fi settings and the Maps sharing switch. The parked diagnostics screen, history recorder and simulator controls have been removed. After startup, wake or loss of the connection, automatic attempts begin at 15 seconds and repeat every 5 seconds through 45 seconds. **Save and connect** starts an immediate attempt. Granting vehicle permissions makes newly available readings eligible for forwarding on the current connection.
 
+### Raspberry Pi dashboard
+
+The drive screen renders the original Maps guidance artwork, distance, road and ETA when supplied. A text-only or road-only notification replaces the previous cue. P opens the trip and session summary. The two range estimates align on the left, the gear indicator keeps its position, and the odometer shares the trip readings’ baseline and size.
+
+Startup, connections and charging use the same display design. An elevated battery temperature adds an amber indicator above 50 °C. Above 60 °C, a centered warning keeps speed and gear visible when driving, or charge level and kW visible when plugged in. Charging power and its curve pause on cabin-link loss. [Dashboard guide and captures](ex30-companion-runner/docs/modern_ui.md)
+
 ## 28 November 2026 · Quiet Wi-Fi reconnect and parked navigation history
 
 [Pull request #12](https://github.com/ifmeidan/ex-30-driver-display/pull/12)

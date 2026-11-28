@@ -1,109 +1,65 @@
 import QtQuick
 import EX30 1.0
 
-// Connection gate between the boot splash and the live dash. Shows OBD and
-// AAOS link state; advances the moment both are up (min 1.4s on screen) or
-// after 30s regardless (AAOS can lag) — links keep retrying in background.
-Item {
+Rectangle {
     id: loading
     property bool active: false
     signal ready()
 
+    visible: active
+    color: "#0c1416"
     readonly property bool obdOk: vehicle.obdState === "connected"
-    readonly property bool obdFail: vehicle.obdState === "failed"
-    readonly property bool aaosOk: vehicle.aaosConnected
+    property bool minimumElapsed: false
+    onActiveChanged: minimumElapsed = false
 
-    property real minMs: 1400
-    property real maxMs: 30000
-    property double t0: 0
-
-    visible: opacity > 0.001
-    opacity: active ? 1 : 0
-    Behavior on opacity {
-        NumberAnimation { duration: 450; easing.type: Easing.InOutQuad }
-    }
-
-    onActiveChanged: {
-        if (active) {
-            t0 = Date.now()
-            gate.start()
-        } else {
-            gate.stop()
-        }
+    // Both links can finish in either order. Always leave this screen after 30 seconds.
+    function advanceIfReady() {
+        if (active && minimumElapsed && obdOk && vehicle.aaosConnected)
+            ready()
     }
 
     Timer {
-        id: gate
-        interval: 100
-        repeat: true
+        interval: 1400
+        running: loading.active
         onTriggered: {
-            var elapsed = Date.now() - loading.t0
-            if ((loading.obdOk && loading.aaosOk && elapsed >= loading.minMs)
-                    || elapsed >= loading.maxMs) {
-                gate.stop()
-                loading.ready()
-            }
+            loading.minimumElapsed = true
+            loading.advanceIfReady()
         }
     }
-
-    IronMark {
-        id: smallMark
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.horizontalCenterOffset: size * 0.05   // center the circle
-        y: 36
-        size: 118
-        color: Theme.bootText
+    Timer {
+        interval: 30000
+        running: loading.active
+        onTriggered: loading.ready()
+    }
+    onObdOkChanged: advanceIfReady()
+    Connections {
+        target: vehicle
+        function onAaosConnectedChanged() { loading.advanceIfReady() }
     }
 
-    Signature {
-        anchors.right: parent.right
-        anchors.rightMargin: 72
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 34
+    Text {
+        x: 170
+        y: 245 - baselineOffset
+        text: "Connections"
+        font.family: Theme.displayFont
+        font.pixelSize: 83
+        color: "#e7ece8"
     }
-
-    Row {
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: 218
-        spacing: 72
-
-        StatusRow {
-            title: "VEHICLE DATA"
-            subtitle: "OBD-II · vLinker MC+"
-            linkState: loading.obdOk ? "ok" : (loading.obdFail ? "fail" : "wait")
-        }
-        StatusRow {
-            title: "CABIN LINK"
-            subtitle: "AAOS bridge · :7878"
-            linkState: loading.aaosOk ? "ok" : "wait"
-        }
+    Rectangle { x: 818; y: 124; width: 2; height: 229; color: "#304042" }
+    StatusRow {
+        x: 942
+        y: 159
+        title: "Vehicle data"
+        status: loading.obdOk ? "OBD connected"
+                              : (vehicle.obdState === "failed" ? "OBD offline" : "Waiting for OBD")
+        connected: loading.obdOk
     }
-
-    // Progress hairline — fills over the 30s budget, snaps ahead when done
-    Item {
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: 420
-        width: 560
-        height: 2
-
-        Rectangle {
-            anchors.fill: parent
-            radius: 1
-            color: Theme.bootText
-            opacity: 0.14
-        }
-        Rectangle {
-            id: progressFill
-            height: parent.height
-            radius: 1
-            color: Theme.bootText
-            opacity: 0.75
-            width: 0
-            NumberAnimation on width {
-                running: loading.active
-                from: 0; to: 560
-                duration: loading.maxMs
-            }
-        }
+    Rectangle { x: 942; y: 228; width: 718; height: 1; color: "#304042" }
+    StatusRow {
+        x: 942
+        y: 258
+        title: "Cabin link"
+        status: vehicle.aaosConnected ? "AAOS connected" : "Waiting for AAOS"
+        connected: vehicle.aaosConnected
     }
 }

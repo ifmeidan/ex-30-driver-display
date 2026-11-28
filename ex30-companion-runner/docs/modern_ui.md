@@ -1,109 +1,54 @@
-# Driver display — Qt Quick UI
+# Pi dashboard
 
-The dashboard renderer: Qt Quick's GPU scene graph on the Pi's VideoCore,
-fed by the same data plumbing as everything else (OBD poller + AAOS bridge
-+ `SharedVehicleData`). This is the app's only dashboard UI.
+The runner renders a 1920 × 480 Qt Quick dashboard. The images below are native-resolution captures from the application on a Mac. On the Pi, the same scene rotates 90° counterclockwise inside the panel’s 480 × 1920 window.
 
-![Boot](modern_ui_preview/2-boot-wordmark.png)
-![Loading](modern_ui_preview/3-loading.png)
-![Drive day](modern_ui_preview/4-drive-day.png)
-![Drive night](modern_ui_preview/5-drive-night-braking.png)
-![Charging](modern_ui_preview/6-charging-night.png)
+## Startup and connections
 
-### Current drive screen
+The silver VOLVO wordmark fades in over 1.45 seconds. The **Connections** screen shows OBD vehicle data and the AAOS cabin link independently. It opens the dashboard when both connect and at least 1.4 seconds have elapsed, or after 30 seconds if either link is still missing. An amber label identifies an unavailable link on the dashboard. Parking standby blanks the entire panel.
 
-The stock Qt drive screen uses Inter Variable and displays trip data in the right panel. With `--aaos-nav`, the runner makes the current Maps notification available in memory through `shared.navigation_display()` for display integrations. This 1920 × 480 screenshot was rendered offscreen on a Mac with the normal-cruise demo. [Drive screen](screenshots/pi-modern.png) · [Receiver API](aaos_bridge.md#google-maps-notification-forwarding-nav-frames)
+| Startup | Connections |
+|---|---|
+| ![Startup wordmark](modern_ui_preview/2-boot-wordmark.png) | ![OBD connected, waiting for AAOS](modern_ui_preview/3-loading.png) |
 
-The proposed drive-screen layout places Maps guidance beside the speedometer. See the [navigation UI draft and three route examples](navigation_ui_draft.md).
+## Current drive screen
 
-## Gauges
+Battery charge and measured pack temperature sit on the left. The center shows the calibrated speed, brake and power gauges, and the original P R N D indicator. The right side displays the Google Maps notification when sharing is enabled. An empty navigation area means the runner has no current guidance. In P the right side shows distance, energy, regeneration and efficiency since charging, followed by the session energy totals. [Sharing setup](../../SETUP.md#share-google-maps-navigation) · [Six public route examples](navigation_display.md)
 
-The brake / power / throttle gauges flanking the speed are **segmented
-tick bars** (stacked segments): `PedalBar.qml` fills bottom-up (13 ticks),
-`PowerBar.qml` is center-zero (7 up = blue draw, 7 down = green regen).
+| Drive with Maps | Parked trip summary |
+|---|---|
+| ![Freeway exit in daylight](navigation_preview/freeway-exit.png) | ![Parked trip summary](modern_ui_preview/parked.png) |
 
-## Startup phases
+The 0% range estimate starts under the battery, with the 10% reserve estimate beside it. The gear indicator stays centered. Average consumption, distance since charge and odometer share a baseline on the right. The ambient temperature and clock share the top-right corner. The battery and guidance use matching 72 px outside margins.
 
-The window shows immediately and OBD connects on a background thread, so
-the splash starts instantly rather than blocking on the Bluetooth link:
+A missing speed or range reading shows a dash. The display distinguishes a measured zero from a missing field. A stale cabin link blanks speed and vehicle-reported range. OBD supplies pack temperature, which expires after 60 seconds without a reading or when OBD disconnects.
 
-1. **Boot splash** (~3 s) — the 2021 iron mark: gapped ring sweeps on, the
-   arrow slides through the gap, the inner VOLVO wordmark tracks into place.
-   Plays while Bluetooth/ELM init happens behind it — it *hides* connection
-   latency instead of adding boot time. Signed "ifmeidan OS".
-2. **Loading screen** — live status for `VEHICLE DATA` (OBD-II) and
-   `CABIN LINK` (AAOS bridge). Advances the moment both connect (min 1.4 s
-   on screen), or after 30 s regardless. The runner continues listening while
-   Companion uses its [Wi-Fi retry window](aaos_bridge.md#pi-as-ap-transport).
-   Both screens carry persistent `OBD` / `AAOS` dot badges
-   bottom-left — green connected, pulsing amber connecting/lost.
-3. **Dashboard** — drive/charging screens auto-switch on `is_charging`,
-   day/night follows AAOS `night_mode` (clock fallback).
+## Charging and battery temperature
 
-## Values shown
+Plugging in switches to charge level on the left, measured charging power against SoC in the center, and live kW on the right. The footer retains the two ranges and odometer at the same coordinates and shows pack temperature in the center. Live kW is signed. The curve samples incoming power every two seconds and records zero during plugged-in discharge. A cabin-link outage blanks kW and suspends sampling. Unplugging switches back to the drive screen.
 
-Drive: speed, gear PRND, SoC % + bar, range (AAOS), battery temp, brake bar,
-center-zero power bar (blue draw / green regen) with live kW, blinkers,
-blind-spot edge glows, clock, ambient, odometer, charge-to-charge trip panel
-(distance / energy / regen / avg / range-to-10%) + session integrals.
+| Charging | Critical temperature while charging |
+|---|---|
+| ![Charging at night](modern_ui_preview/6-charging-night.png) | ![Critical warning with charge level and power](modern_ui_preview/charging-critical.png) |
 
-The **speed numeral is fed only from the dash-calibrated
-`speed_display_aaos`** (see `docs/aaos_bridge.md`) — there is no fallback to
-the raw wheel-speed value, so it always matches the car's own speedometer.
-If the AAOS bridge goes stale, the numeral blanks to `–` instead of
-freezing the last value.
+| Elevated temperature while driving | Critical temperature while driving |
+|---|---|
+| ![Amber battery heat reading](modern_ui_preview/drive-warm.png) | ![Centered critical warning and driving instruments](modern_ui_preview/drive-critical.png) |
 
-Charging: SoC % (1 decimal), charge bar with flow shimmer, live charge kW,
-battery temp, charging curve (kW vs SoC, sampled every 2 s),
-clock/ambient/odometer.
+The dashboard’s visual alert levels use the measured pack temperature. Above 50 °C the amber heat icon pulses. Above 60 °C a steady warning occupies the center. The drive screen keeps speed, charge level and gear visible. The charging screen keeps charge level and kW visible. Returning to the lower temperature range restores the corresponding layout.
 
-## Architecture
+## Rendering and demo
 
-```text
-main.py
-└── ModernDisplayApp (QQuickView, 480x1920 window)
-    ├── VehicleModel (ui/modern/backend.py)
-    │     30 Hz QTimer → SharedVehicleData.snapshot() → change-guarded
-    │     QML properties. Owns TripTracker + charge-curve sampler.
-    ├── ConnectionStatus — thread-safe store written by the OBD
-    │     connector thread, polled on the same tick.
-    └── qml/Main.qml — 1920x480 canvas rotated -90° (so the Waveshare
-          panel's hardware 90° CW rotation yields correct landscape),
-          phase machine boot → loading → dash.
+The main display uses Volvo Novum when installed on the host, with bundled Inter Variable as the fallback. The gear letters retain the original Inter styling. AAOS supplies the day/night setting, with a local-clock fallback. The dashboard reads vehicle snapshots at 30 Hz. Route text and decoded artwork stay in memory. [Bridge and privacy details](aaos_bridge.md#google-maps-notification-forwarding-nav-frames)
+
+Run from `ex30-companion-runner` with the runner requirements installed.
+
+```sh
+.venv/bin/python demo_modern.py                 # startup, links and drive
+.venv/bin/python demo_modern.py --skip-boot     # open the dashboard immediately
+.venv/bin/python demo_modern.py --charge        # simulated charging session
+.venv/bin/python demo_modern.py --rotate        # portrait panel orientation
+.venv/bin/python demo_modern.py --aaos-fail     # cabin-link timeout
+.venv/bin/python demo_modern.py --capture DIR   # native-size startup and driving stills
 ```
 
-Latency notes: data lands in QML at 30 Hz with no IPC (same process);
-QML Behaviors add 110–280 ms of *smoothing* on top of raw values (pedal
-bars 110 ms, speed 280 ms) — tune in `PedalBar.qml` / `SpeedCluster.qml`.
-Animations run on Qt's render thread; the only CPU-painted item is the
-charging curve Canvas, repainted at most every 2 s.
-
-Fonts: vendored `ui/modern/fonts/InterVariable.ttf` (OFL). Requires
-PySide6 ≥ 6.7 (already the requirements.txt floor) for variable-font
-named instances.
-
-## Demo bench (Mac, no hardware)
-
-```bash
-.venv/bin/python demo_modern.py               # full boot → loading → dash
-.venv/bin/python demo_modern.py --skip-boot   # straight to dash
-.venv/bin/python demo_modern.py --charge      # charging screen + taper sim
-.venv/bin/python demo_modern.py --rotate      # Pi portrait format
-.venv/bin/python demo_modern.py --obd-fail    # dead-adapter loading path
-.venv/bin/python demo_modern.py --aaos-fail   # 8s loading timeout path
-.venv/bin/python demo_modern.py --capture DIR # scripted screenshot run
-```
-
-An auto-drive simulator runs by default (toggle `A`) so animations can be
-judged with continuous motion; number keys load drive/charging presets,
-`F` cycles day/night force, `Space` skips boot phases. Demo trip state
-persists to `state/trip_demo.json` (never touches production
-`state/trip.json`).
-
-## Pi deployment notes
-
-- No new dependencies; the PySide6 wheel already ships QtQuick.
-- `scripts/launch.sh` unchanged — Qt Quick under cage/Wayland uses GLES2
-  via the existing `QT_QPA_PLATFORM=wayland`.
-- If the scene ever falls back to software rendering (unlikely under
-  vc4-kms-v3d), run with `QSG_INFO=1` to see the chosen backend.
+Number keys select presets, F cycles day and night, A toggles simulated driving, and Space advances startup. The demo saves trip state in `state/trip_demo.json`.

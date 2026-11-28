@@ -51,7 +51,7 @@ Item {
         text: bar.label
         color: bar.active ? bar.fillColor : Theme.subtext
         opacity: bar.active ? 1 : 0.55
-        font.family: Theme.sans
+        font.family: Theme.displayFont
         font.pixelSize: 15
         font.weight: Font.DemiBold
         font.letterSpacing: 2.5

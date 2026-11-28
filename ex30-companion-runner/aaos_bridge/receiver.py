@@ -29,6 +29,9 @@ from aaos_bridge.navigation_display import NavigationDisplay
 
 logger = logging.getLogger("aaos_bridge")
 
+# A new hello starts a fresh field subscription, independent of the previous session.
+UNKNOWN_LIVE_FIELDS = dict(speed_known=False, range_known=False, gear_known=False, charge_power_known=False)
+
 # Whitelist of wire field names the protocol allows in `state.fields`. Anything
 # outside this set is dropped with a warning — the Pi must not let a future
 # schema bump silently set arbitrary attributes on VehicleData via setattr.
@@ -238,13 +241,14 @@ class AaosBridgeReceiver:
         with self._conn_lock:
             if conn is not None and self._active is not conn:
                 return
-            # Sync the wall-clock from `ts` BEFORE _mark_fresh() so the freshness
+            # Sync the wall-clock from `ts` before marking the session fresh so the freshness
             # timestamp is recorded against the (possibly just-corrected) clock.
             # Otherwise a 9h jump forward would make the very next stale-loop tick
             # mark the source stale immediately.
             self._clock_syncer.consider(msg.get("ts"))
             self._log_jsonl(msg)
-            self._mark_fresh()
+            self._shared.update(aaos_stale=False, aaos_last_msg_ts=time.time(),
+                                **(UNKNOWN_LIVE_FIELDS if kind == "hello" else {}))
 
             if kind == "state":
                 self._apply_state(msg)
@@ -385,9 +389,6 @@ class AaosBridgeReceiver:
         # `gear` already shares its name on the wire; the bare update(**clean)
         # call above writes it directly. Nothing to do here.
         return out
-
-    def _mark_fresh(self) -> None:
-        self._shared.update(aaos_stale=False, aaos_last_msg_ts=time.time())
 
     # --- jsonl logger -----------------------------------------------------
 

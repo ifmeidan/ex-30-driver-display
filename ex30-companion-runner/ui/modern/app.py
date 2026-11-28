@@ -63,10 +63,13 @@ class ModernDisplayApp(QQuickView):
             shared_data, conn_status, trip_state_path=trip_state_path,
             parent=self)
 
+        self.engine().addImageProvider("maps", self.model.artwork)
         family = _register_font()
         ctx = self.rootContext()
         ctx.setContextProperty("vehicle", self.model)
         ctx.setContextProperty("uiFontFamily", family)
+        display_family = "Volvo Novum" if "Volvo Novum" in QFontDatabase.families() else family
+        ctx.setContextProperty("uiDisplayFont", display_family)
         ctx.setContextProperty("uiRotated", rotated)
         ctx.setContextProperty("uiSkipBoot", skip_boot)
         ctx.setContextProperty("bench", bench)

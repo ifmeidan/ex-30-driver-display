@@ -18,11 +18,11 @@ Item {
         y: 8
         // Speed is AAOS-only (no OBD fallback lane) — a dead cabin link must
         // blank the numeral, not leave the last value frozen on screen.
-        text: vehicle.aaosConnected ? Math.round(cluster.shownSpeed) : "–"
-        color: vehicle.aaosConnected ? Theme.text : Theme.faint
-        font.family: Theme.sans
-        font.pixelSize: 252
-        font.weight: Font.Light
+        text: vehicle.speedAvailable ? Math.round(cluster.shownSpeed) : "–"
+        color: vehicle.speedAvailable ? Theme.text : Theme.faint
+        font.family: Theme.displayFont
+        font.pixelSize: 244
+        font.weight: Font.Normal
         font.features: ({ "tnum": 1 })
         Behavior on color { ColorAnimation { duration: 400 } }
     }
@@ -34,9 +34,9 @@ Item {
         y: 322
         text: "km/h"
         color: Theme.subtext
-        font.family: Theme.sans
-        font.pixelSize: 25
-        font.letterSpacing: 4
+        font.family: Theme.displayFont
+        font.pixelSize: 29
+        font.letterSpacing: 1
     }
 
     // Gear row — P R N D with a sliding indicator under the active letter

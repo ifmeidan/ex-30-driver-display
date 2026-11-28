@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -80,6 +81,15 @@ class VehicleData:
                                            # STATIC — populated once on connect,
                                            # used by receiver for soc% conversion.
 
+    battery_temp_at: float | None = None  # monotonic time of the last OBD temperature reading
+    gear_known: bool = False
+    speed_known: bool = False
+    soc_known: bool = False
+    range_known: bool = False
+    charge_power_known: bool = False
+    odometer_known: bool = False
+    ambient_temp_known: bool = False     # AAOS sends changes only, including the initial value
+
 
 class SharedVehicleData:
     """Thread-safe wrapper around VehicleData.
@@ -106,6 +116,22 @@ class SharedVehicleData:
     def update(self, **kwargs) -> None:
         """Set one or more fields atomically."""
         with self._lock:
+            if "battery_temp" in kwargs:
+                self._data.battery_temp_at = time.monotonic()
+            if "gear" in kwargs:
+                self._data.gear_known = True
+            if "speed" in kwargs:
+                self._data.speed_known = True
+            if "soc" in kwargs:
+                self._data.soc_known = True
+            if "range_m_aaos" in kwargs:
+                self._data.range_known = True
+            if "charge_power_kw" in kwargs:
+                self._data.charge_power_known = True
+            if "odometer" in kwargs:
+                self._data.odometer_known = True
+            if "ambient_temp" in kwargs:
+                self._data.ambient_temp_known = True
             for key, value in kwargs.items():
                 setattr(self._data, key, value)
 

@@ -14,6 +14,7 @@ Item {
     Component.onCompleted: {
         if (uiFontFamily && uiFontFamily.length > 0)
             Theme.sans = uiFontFamily
+        if (uiDisplayFont) Theme.displayFont = uiDisplayFont
     }
 
     // Boot and loading are always cinematic-dark; the dash follows the car.
@@ -65,6 +66,9 @@ Item {
         Item {
             id: dash
             anchors.fill: parent
+            // Design alert levels for the measured high-voltage pack temperature.
+            readonly property bool heatElevated: vehicle.batteryTempAvailable && vehicle.batteryTemp > 50
+            readonly property bool heatCritical: vehicle.batteryTempAvailable && vehicle.batteryTemp > 60
             readonly property bool awake: root.phase === "dash"
             opacity: awake ? 1 : 0
             visible: opacity > 0.001
@@ -74,7 +78,7 @@ Item {
 
             DriveScreen {
                 anchors.fill: parent
-                awake: dash.awake && !vehicle.isCharging
+                criticalHeat: dash.heatCritical
                 opacity: vehicle.isCharging ? 0 : 1
                 visible: opacity > 0.001
                 Behavior on opacity { NumberAnimation { duration: 350 } }
@@ -82,47 +86,40 @@ Item {
 
             ChargingScreen {
                 anchors.fill: parent
+                criticalHeat: dash.heatCritical
                 awake: dash.awake && vehicle.isCharging
                 opacity: vehicle.isCharging ? 1 : 0
                 visible: opacity > 0.001
                 Behavior on opacity { NumberAnimation { duration: 350 } }
             }
 
-            // Elements shared by both screens — identical anchors keep the
-            // corners visually continuous across the drive/charge switch.
+            BatteryWarning { visible: dash.heatCritical }
+
             InfoCorner {
                 anchors.right: parent.right
-                anchors.rightMargin: 72
+                anchors.rightMargin: Theme.sideInset
                 anchors.top: parent.top
-                anchors.topMargin: 44
+                anchors.topMargin: 14
+                heatElevated: dash.heatElevated
+                heatCritical: dash.heatCritical
             }
 
-            Text {   // odometer
-                anchors.right: parent.right
-                anchors.rightMargin: 72
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 40
-                text: Theme.fmtThousands(vehicle.odometer) + " km"
-                font.family: Theme.sans
-                font.pixelSize: 24
-                font.letterSpacing: 0.5
-                color: Theme.subtext
+            Row {
+                x: 340; y: 27
+                spacing: 24
+                LinkBadge {
+                    visible: vehicle.obdState !== "connected"
+                    label: vehicle.obdState === "failed" ? "OBD OFFLINE" : "OBD WAITING"
+                }
+                LinkBadge {
+                    visible: !vehicle.aaosConnected
+                    label: vehicle.aaosEverSeen ? "AAOS OFFLINE" : "AAOS WAITING"
+                }
             }
-
-            Row {   // data-link indicators, always visible on both screens
+            DriveFooter {
                 anchors.left: parent.left
-                anchors.leftMargin: 72
+                anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: 40
-                spacing: 26
-                LinkBadge {
-                    label: "OBD"
-                    ok: vehicle.obdState === "connected"
-                }
-                LinkBadge {
-                    label: "AAOS"
-                    ok: vehicle.aaosConnected
-                }
             }
 
             BlindSpotGlow { side: -1; active: vehicle.blindLeft }

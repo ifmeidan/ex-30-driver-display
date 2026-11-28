@@ -480,3 +480,31 @@ def test_navigation_extras_use_original_android_json_size(nav_receiver):
         _wire(sock, {"type":"heartbeat","ts":21})
         assert _wait_until(lambda: not shared.snapshot().aaos_stale)
         assert shared.navigation_display().as_dict()["title"] == "size test"
+
+
+def test_live_readings_reset_on_new_session_and_survive_a_same_session_timeout(receiver):
+    shared, _, port, _ = receiver
+
+    def known():
+        data = shared.snapshot()
+        return data.speed_known, data.range_known, data.gear_known, data.charge_power_known
+
+    values = {"gear": "P", "range_m_aaos": 10000, "speed_display_aaos": 0, "battery_power_mw": 0}
+    with socket.create_connection(("127.0.0.1", port), timeout=2) as sock:
+        _wire(sock, {"type": "state", "fields": values})
+        assert _wait_until(lambda: all(known()))
+        _wire(sock, {"type": "hello"})
+        assert _wait_until(lambda: not any(known()))
+        assert shared.snapshot().gear == "P"  # last known indicator is preserved
+        _wire(sock, {"type": "state", "fields": values})
+        assert _wait_until(lambda: all(known()))
+        assert _wait_until(lambda: shared.snapshot().aaos_stale)
+        _wire(sock, {"type": "heartbeat"})
+        assert _wait_until(lambda: not shared.snapshot().aaos_stale)
+        # On this same connection, unchanged values are sent only once.
+        assert all(known())
+        _wire(sock, {"type": "hello"})
+        assert _wait_until(lambda: not any(known()))
+        _wire(sock, {"type": "state", "fields": {"gear": "D"}})
+        assert _wait_until(lambda: shared.snapshot().gear_known)
+        assert known() == (False, False, True, False)

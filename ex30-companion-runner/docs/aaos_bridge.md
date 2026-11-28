@@ -73,17 +73,14 @@ The 13 v1 wire fields land on `SharedVehicleData` two ways:
 ### UI bindings driven by AAOS
 
 - **Speed numeral**: `d.speed` (canonical, fed from `speed_display_aaos`).
-- **SoC ring + percent**: `d.soc` (canonical, fed from `soc_aaos`).
-- **Range tile** to the right of the SoC %, vertically tracking the SoC
-  text position so the pair moves together with battery level.
-  Hidden when the bridge is stale or no range is reported.
+- The charge percentage and horizontal bar use `d.soc`, derived from `soc_aaos`.
+- The footer shows the car’s range to 0% alongside the trip computer’s estimate to 10%. A stale or missing car range appears as a dash.
 - **Theme** (`_is_day`): when the bridge is fresh, `night_mode` from the
   head unit is the source of truth. When the bridge is stale, falls back
   to the local clock (`DAY_START_HOUR..NIGHT_START_HOUR`).
 - **Drive ↔ charging screen swap**: `d.is_charging` (canonical, fed from
   `charge_port_connected`).
-- **Charging power readout**: `d.charge_power_kw` (canonical, derived
-  from `battery_power_mw`).
+- Charging power comes from `d.charge_power_kw`, derived from `battery_power_mw`. It shows a dash and pauses curve sampling while the cabin feed is stale.
 
 The UI never branches on AAOS vs OBD — it just reads the canonical
 field. The receiver and the poller cooperate via `aaos_stale` to make
@@ -113,8 +110,7 @@ what happens per field:
   is confirmed and registered, but also `PollGroup.NONE`; on staleness the
   SoC display simply holds its last value. Promoting the DID back into a
   lane is a one-line `poll_group` change if you want a live OBD2 SoC.
-- **Range** is hidden while stale; **ambient temperature** and **gear**
-  hold their last value (there is no active OBD lane for either).
+- The car range shows a dash while stale. The last gear remains on the indicator. The parked summary requires a P reading on the current feed.
 
 ## Standalone / debugging
 
@@ -155,8 +151,7 @@ Off by default on both ends. To test in a parked car or on the bench:
    - Companion checks the current notification every five seconds. The Pi clears
      its copy when the session closes, guidance clears, or renewals stop for 15 seconds.
      A Maps notification with only a road name replaces any earlier turn image and ETA.
-   - The stock Qt dashboard shows trip information in its right panel. The receiver API
-     exposes the notification for display integrations. [Qt dashboard](modern_ui.md)
+   - The Qt drive screen reads the current notification from this same API. Its right panel shows the available Maps text and guidance artwork. Selecting P shows trip and session totals. [Dashboard guide](modern_ui.md) · [Notification examples](navigation_display.md)
 
 ## Wall-clock sync
 
@@ -171,7 +166,7 @@ the receiver pulls from it instead of relying on NTP.
   attempt, shells out to `sudo -n /usr/local/sbin/aaos-set-time <epoch>`.
 - Auto-disabled (no-op) if the helper isn't installed; logs once at
   startup so it's obvious why the clock isn't moving.
-- Sync runs **before** `_mark_fresh()` so a forward-jump in wall-clock
+- Sync runs **before** marking the cabin feed fresh so a forward-jump in wall-clock
   doesn't make the staleness watchdog immediately mark the source stale.
 
 Privileged surface is intentionally minimal: a single root-owned shell

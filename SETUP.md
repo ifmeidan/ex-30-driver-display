@@ -228,12 +228,11 @@ versions showing only a host field use this method.
 
 Use the Companion and Pi runner from this local branch together. On the Pi, launch the runner with `--aaos-nav`. While parked, configure the host in **Wi-Fi settings**, turn on **Google Maps navigation** and allow Companion in Android's **Notification Access** settings. Drivers upgrading from a version that sent maneuver codes must enable sharing again.
 
-Start guidance in Google Maps. A display integration can read the current notification through `shared.navigation_display()`, including street or destination names, ETA and turn artwork when Maps supplies them. The stock Qt dashboard currently displays vehicle telemetry. Turning the switch off clears the guidance. [Wire fields and receiver API](ex30-companion-aaos/pi_bridge/protocol.md#nav--the-current-google-maps-navigation-notification)
+Start guidance in Google Maps. The Pi drive screen shows the distance, road, ETA and turn artwork Maps supplies. A road-only update clears the earlier arrow and ETA. Selecting P shows trip totals. Turning off the Companion switch clears the guidance. [Wire fields and receiver API](ex30-companion-aaos/pi_bridge/protocol.md#nav--the-current-google-maps-navigation-notification)
 
 ## 8. First drive checklist
 
-- Power on the car → Pi boots → iron-mark splash → loading screen shows
-  `VEHICLE DATA` (OBD) and `CABIN LINK` (AAOS) going green → dashboard.
+- Power on the car → Pi boots → silver VOLVO wordmark → **Connections** shows the status of **Vehicle data** (OBD) and **Cabin link** (AAOS) → dashboard. If a link stays down, the dashboard opens after 30 seconds and identifies the missing link.
 - Speed on the display matches the car's own speedometer exactly (it is
   literally the same calibrated value).
 - Plug in a charge cable → the display flips to the charging screen.

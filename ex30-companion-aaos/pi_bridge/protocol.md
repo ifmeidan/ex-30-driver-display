@@ -77,7 +77,7 @@ The sender stages all available values after `hello`. Later batches carry change
 { "type": "heartbeat", "ts": 1714723205000 }
 ```
 
-After 15 seconds without an accepted telemetry or connection frame, the Pi marks the AAOS vehicle feed stale. The stock dashboard blanks the speed and hides the range. Each field's behavior is documented in the [receiver guide](../../ex30-companion-runner/docs/aaos_bridge.md).
+After 15 seconds without an accepted telemetry or connection frame, the Pi marks the AAOS vehicle feed stale. The dashboard shows a dash for speed, vehicle-reported range and live charging power, and pauses charge-curve sampling. Each field's behavior is documented in the [receiver guide](../../ex30-companion-runner/docs/aaos_bridge.md).
 
 ### `nav` — the current Google Maps navigation notification
 
@@ -97,6 +97,7 @@ Each active frame replaces the previous presentation in its entirety. Field name
 - Only ongoing, non-group-summary navigation notifications from Google Maps can establish a route. A final notification belonging to that route is forwarded as posted. Removal sends `{"type":"nav","src":"aaos","ts":1714723210000,"active":false}` when no other current route remains. An inactive frame clears the Pi presentation, regardless of whether guidance ended through arrival or cancellation.
 - Maps can continue posting a current-road notification after the user exits turn-by-turn navigation. This replaces the previous step and drops its ETA and turn image. `active` describes the presence of a qualifying Maps notification.
 - The sender forwards the latest complete snapshot, coalescing updates when necessary. It rechecks live notifications on reconnect and every five seconds during navigation. The Pi clears its in-memory copy on disconnect, a new session, a clear frame or 15 seconds without navigation renewal. Vehicle heartbeats do not renew it.
+- The Qt drive screen displays the available distance, road, summary and guidance artwork. Selecting P shows trip and session statistics. [Dashboard examples](../../ex30-companion-runner/docs/navigation_display.md)
 - Read the presentation on the Pi with `shared.navigation_display()`. It returns `None` when inactive. Otherwise `.as_dict()` returns a detached copy of the notification. Pi bridge JSONL, diagnostics and drive CSV exclude the notification.
 
 

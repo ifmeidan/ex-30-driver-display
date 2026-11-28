@@ -16,6 +16,7 @@ from datetime import datetime
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal
 
+from ui.modern.navigation import NavigationArtwork, dashboard_guidance
 from ui.trip import TripTracker
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,9 @@ NIGHT_START_HOUR = 19
 
 # Sample the charging curve at most this often (seconds) while charging.
 CHARGE_SAMPLE_INTERVAL_S = 2.0
+
+# Temperature is on the slow OBD lane; allow missed cycles before hiding it.
+TEMPERATURE_MAX_AGE_S = 60.0
 
 
 class ConnectionStatus:
@@ -49,6 +53,8 @@ class ConnectionStatus:
 _FIELDS = [
     # drive
     ("speed",        float, 0.0),    # km/h
+    ("speedAvailable", bool, False),
+    ("gearAvailable",  bool, False),
     ("gear",         str,   ""),     # P/R/N/D or "" (unknown)
     ("powerKw",      float, 0.0),    # + draw / − regen
     ("brakePct",     float, 0.0),    # 0..1
@@ -60,14 +66,17 @@ _FIELDS = [
     ("blinkerRight", bool,  False),
     # battery / environment
     ("socPct",       float, 0.0),
+    ("socAvailable",   bool, False),
     ("batteryTemp",  float, 0.0),
+    ("batteryTempAvailable", bool, False),
+    ("ambientTempAvailable", bool, False),
     ("ambientTemp",  float, 0.0),
     ("odometer",     int,   0),
+    ("odometerAvailable", bool, False),
     ("rangeKm",      float, -1.0),   # −1 = unknown (AAOS stale)
-    ("hvVoltage",    float, 0.0),
-    ("hvCurrent",    float, 0.0),
     # charging
     ("isCharging",     bool,  False),
+    ("chargePowerAvailable", bool, False),
     ("chargePowerKw",  float, 0.0),
     ("chargeHistory",  "QVariantList", []),   # [[soc%, kW], ...]
     # session energy integrals (poller-owned)
@@ -79,6 +88,7 @@ _FIELDS = [
     ("tripEfficiency", float, -1.0),  # kWh/100km
     ("tripRegenKwh",   float, -1.0),
     ("rangeTo10Km",    float, -1.0),
+    ("guidance", "QVariantMap", {"title": "", "street": "", "summary": "", "artwork": 0}),
     # links / theme
     ("obdState",      str,  "idle"),  # idle/connecting/connected/failed
     ("aaosConnected", bool, False),
@@ -110,6 +120,8 @@ class VehicleModel(_build_base()):
         super().__init__(parent)
         self._values = {name: default for name, _t, default in _FIELDS}
         self._shared = shared_data
+        self.artwork = NavigationArtwork()
+        self._last_navigation_display = None
         self._conn = conn_status
         self._trip = TripTracker(trip_state_path)
 
@@ -134,17 +146,18 @@ class VehicleModel(_build_base()):
 
     def _sample_charge_history(self, d) -> list:
         """Seed from shared charge_history on each charge-start transition,
-        then append a (soc, |kW|) sample at most every CHARGE_SAMPLE_INTERVAL_S."""
+        then append a (soc, charging kW) sample at most every CHARGE_SAMPLE_INTERVAL_S."""
         if d.is_charging and not self._was_in_charge:
             self._charge_history = list(d.charge_history)
             self._last_charge_sample_t = 0.0
         self._was_in_charge = d.is_charging
 
-        if d.is_charging and d.soc > 0:
+        # Charging power comes from AAOS. Keep the trace still during an outage.
+        if d.is_charging and not d.aaos_stale and d.charge_power_known and d.soc_known:
             now = time.monotonic()
             if now - self._last_charge_sample_t >= CHARGE_SAMPLE_INTERVAL_S:
                 self._charge_history.append(
-                    (float(d.soc), abs(float(d.charge_power_kw)))
+                    (float(d.soc), max(0.0, float(d.charge_power_kw)))
                 )
                 self._last_charge_sample_t = now
 
@@ -160,6 +173,12 @@ class VehicleModel(_build_base()):
 
     def _tick(self):
         d = self._shared.snapshot()
+        display = self._shared.navigation_display()
+        if display is not self._last_navigation_display:
+            # Renewals can replace the immutable object while keeping identical bytes.
+            if display != self._last_navigation_display:
+                self._set("guidance", dashboard_guidance(display, self.artwork))
+            self._last_navigation_display = display
 
         trip = self._trip.update(
             odometer=d.odometer,
@@ -172,6 +191,8 @@ class VehicleModel(_build_base()):
         )
         history = self._sample_charge_history(d)
 
+        self._set("gearAvailable", d.gear_known and not d.aaos_stale)
+        self._set("speedAvailable", d.speed_known and not d.aaos_stale)
         self._set("speed", float(d.speed))
         self._set("gear", d.gear or "")
         self._set("powerKw", float(d.power_kw))
@@ -183,17 +204,23 @@ class VehicleModel(_build_base()):
         self._set("blinkerLeft", bool(d.blinker_left))
         self._set("blinkerRight", bool(d.blinker_right))
 
+        self._set("socAvailable", d.soc_known)
         self._set("socPct", float(d.soc))
+        now = time.monotonic()
+        obd = self._conn.obd() if self._conn else "idle"
+        fresh_battery = d.battery_temp_at is not None and now - d.battery_temp_at <= TEMPERATURE_MAX_AGE_S
+        self._set("batteryTempAvailable", fresh_battery and obd == "connected")
+        self._set("ambientTempAvailable", d.ambient_temp_known and (obd == "connected" or not d.aaos_stale))
         self._set("batteryTemp", float(d.battery_temp))
         self._set("ambientTemp", float(d.ambient_temp))
         self._set("odometer", int(d.odometer))
+        self._set("odometerAvailable", d.odometer_known)
         self._set("rangeKm",
                   d.range_m_aaos / 1000.0
-                  if (not d.aaos_stale and d.range_m_aaos > 0) else -1.0)
-        self._set("hvVoltage", float(d.hv_voltage))
-        self._set("hvCurrent", float(d.hv_current))
+                  if (not d.aaos_stale and d.range_known and d.range_m_aaos >= 0) else -1.0)
 
         self._set("isCharging", bool(d.is_charging))
+        self._set("chargePowerAvailable", d.charge_power_known and not d.aaos_stale)
         self._set("chargePowerKw", float(d.charge_power_kw))
 
         old = self._values["chargeHistory"]
@@ -211,7 +238,7 @@ class VehicleModel(_build_base()):
         self._set("tripRegenKwh", _f(trip.regen_kwh))
         self._set("rangeTo10Km", _f(trip.range_to_10_km))
 
-        self._set("obdState", self._conn.obd() if self._conn else "idle")
+        self._set("obdState", obd)
         self._set("aaosConnected", not d.aaos_stale)
         self._set("aaosEverSeen", d.aaos_last_msg_ts > 0)
         self._set("isDay", self._is_day(d))
