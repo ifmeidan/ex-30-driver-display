@@ -14,3 +14,13 @@ These six examples use notifications captured from stock Google Maps on public r
 | Notification removed | The panel clears. Turning off sharing, closing the session or missing renewals for 15 seconds also clears the receiver. [Screenshot](navigation_preview/guidance-ended.png) |
 
 Guidance artwork comes from the current notification. A white transparent symbol gets a darker tint in daylight while preserving its shape and transparency. Night mode uses the supplied pixels. The app badge and notification-action images are excluded from the dashboard. The receiver retains the available notification fields in memory, including fields that do not fit this display.
+
+## Live emulator check
+
+On the Mac mini, stock Google Maps and Companion ran on generic Android Automotive 15. The emulator supplied the gear, vehicle readings and route through Companion to the production receiver and Qt window. Switching D → P → D showed guidance, then the parked summary, then guidance again.
+
+| Stock Google Maps on AAOS 15 | Pi dashboard receiving the notification |
+|---|---|
+| ![Maps showing Exit 399 toward Shoreline Blvd](navigation_preview/aaos15-maps.png) | ![Qt dashboard in D receiving the exit, street and trip summary](navigation_preview/aaos15-runner.png) |
+
+Both screens showed **0.9 mi** to Exit 399 and **4 min · 1.8 mi** remaining. At capture time, the Maps screen showed **3:36 PM** and its posted notification supplied **3:35 PM**. The Pi reproduced the notification’s three text fields and the supplied 48 × 48 arrow. The missing OBD readings appear as dashes.
