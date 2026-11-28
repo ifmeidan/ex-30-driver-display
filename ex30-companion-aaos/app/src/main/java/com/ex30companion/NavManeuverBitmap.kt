@@ -39,7 +39,7 @@ internal object NavManeuverBitmap {
         // Fallback for dynamically rendered monochrome maneuver bitmaps (e.g. AAOS
         // roundabouts or turn arrows drawn on a Canvas that do not match a static
         // APK BitmapDrawable pixel-for-pixel).
-        if (!state.active || !isMonochromeSilhouette(bitmap)) return null
+        if (!isMonochromeSilhouette(bitmap)) return null
         val w = bitmap.width
         val h = bitmap.height
         val pixels = IntArray(w * h)

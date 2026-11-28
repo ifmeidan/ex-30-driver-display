@@ -468,10 +468,19 @@ class NavNotificationParserTest {
         assertEquals("turn_right", trTurn.maneuver)
         assertEquals("1,2 km", trTurn.distance)
 
-        // Turkish initial cardinal heading cue ("Doğu yönünde ilerleyin")
+        // Turkish initial cardinal heading cue ("Doğu yönünde ilerleyin") matches straight,
+        // whereas street-name "Bakü Cd. yönünde ilerleyin" does NOT override a turn icon with straight.
         val trHeading = NavNotificationParser.parse(title = "Doğu yönünde ilerleyin", text = null)
         assertTrue(trHeading.active)
         assertEquals("straight", trHeading.maneuver)
+
+        val streetProceed = NavNotificationParser.parse(title = "400 m", text = "Bakü Cd. yönünde ilerleyin")
+        assertTrue(streetProceed.active)
+        assertEquals("none", streetProceed.maneuver)
+        assertEquals(
+            NavState(true, "turn_right", "400 m"),
+            NavNotificationParser.withManeuverIcon(streetProceed, "da_turn_right"),
+        )
     }
 
     @Test
@@ -487,6 +496,15 @@ class NavNotificationParserTest {
             NavState(true, "roundabout", "400 m", exitNumber = 3),
             NavNotificationParser.withManeuverIcon(base, "da_roundabout_exit_3"),
         )
+        // Numbered roundabout resource + unnumbered roundabout bitmap preserves exit 3
+        assertEquals(
+            NavState(true, "roundabout", "400 m", exitNumber = 3),
+            NavNotificationParser.resolveManeuverIcons(
+                base,
+                listOf("ic_roundabout_exit_3"),
+                listOf(base.copy(maneuver = "roundabout", exitNumber = 0)),
+            ),
+        )
         assertEquals(
             NavState(true, "uturn", "400 m"),
             NavNotificationParser.withManeuverIcon(base, "ic_u_turn_left_white"),
@@ -496,34 +514,171 @@ class NavNotificationParserTest {
             NavNotificationParser.withManeuverIcon(base, "ic_fork_right_24"),
         )
         assertEquals(
+            NavState(true, "exit_left", "400 m"),
+            NavNotificationParser.withManeuverIcon(base, "da_turn_fork_left"),
+        )
+        assertEquals(
+            NavState(true, "exit_right", "400 m"),
+            NavNotificationParser.withManeuverIcon(base, "ic_off_ramp_slight_right"),
+        )
+        assertEquals(
+            NavState(true, "exit_left", "400 m"),
+            NavNotificationParser.withManeuverIcon(base, "ic_off_ramp_sharp_left"),
+        )
+        assertEquals(
             NavState(true, "turn_right", "400 m"),
             NavNotificationParser.withManeuverIcon(base, "da_turn_right"),
         )
 
-        val rightMask = NavNotificationParser.classifyManeuverMask(32, 32) { x, y ->
-            (x in 10..13 && y in 10..27) || (y in 8..12 && x in 10..26)
+        fun maskFromAscii(rows: List<String>): String {
+            val h = rows.size
+            val w = rows.first().length
+            return NavNotificationParser.classifyManeuverMask(w, h) { x, y -> rows[y][x] == '#' }
         }
-        assertEquals("turn_right", rightMask)
 
-        val leftMask = NavNotificationParser.classifyManeuverMask(32, 32) { x, y ->
-            (x in 18..21 && y in 10..27) || (y in 8..12 && x in 5..21)
-        }
-        assertEquals("turn_left", leftMask)
+        // Material Design 24dp fork_left -> exit_left
+        val materialForkLeft = listOf(
+            "........................",
+            "........................",
+            "........................",
+            ".............##.........",
+            "............####........",
+            "...........######.......",
+            "..........########......",
+            "..........##.##.##......",
+            ".............##.........",
+            ".......##....##.........",
+            "......###....##.........",
+            ".....####....##.........",
+            "....########.##.........",
+            "....###########.........",
+            ".....###...####.........",
+            "......###...###.........",
+            ".......##....##.........",
+            ".............##.........",
+            ".............##.........",
+            ".............##.........",
+            ".............##.........",
+            "........................",
+            "........................",
+            "........................",
+        )
+        assertEquals("exit_left", maskFromAscii(materialForkLeft))
 
-        val straightMask = NavNotificationParser.classifyManeuverMask(32, 32) { x, y ->
-            (x in 14..17 && y in 6..27) || (y in 8..12 && x in 11..20)
-        }
-        assertEquals("straight", straightMask)
+        // Material Design 24dp fork_right -> exit_right
+        val materialForkRight = materialForkLeft.map { it.reversed() }
+        assertEquals("exit_right", maskFromAscii(materialForkRight))
 
-        val roundaboutMask = NavNotificationParser.classifyManeuverMask(32, 32) { x, y ->
-            val dx = x - 16.0
-            val dy = y - 16.0
-            val r = kotlin.math.sqrt(dx * dx + dy * dy)
-            val inRing = r in 5.5..8.5
-            val inStem = x in 15..17 && y in 23..28
-            val inExit = (x - 16) in 4..10 && kotlin.math.abs((x - 16) - (16 - y)) <= 1
-            inRing || inStem || inExit
+        // Material Design 24dp turn_left & turn_right
+        val materialTurnLeft = listOf(
+            "........................",
+            "........................",
+            "........................",
+            "........................",
+            "........................",
+            "........................",
+            "......##................",
+            ".....###................",
+            "....###.................",
+            "...#############........",
+            "...##############.......",
+            "....###........##.......",
+            ".....###.......##.......",
+            "......##.......##.......",
+            "...............##.......",
+            "...............##.......",
+            "...............##.......",
+            "...............##.......",
+            "...............##.......",
+            "...............##.......",
+            "........................",
+            "........................",
+            "........................",
+            "........................",
+        )
+        assertEquals("turn_left", maskFromAscii(materialTurnLeft))
+        assertEquals("turn_right", maskFromAscii(materialTurnLeft.map { it.reversed() }))
+
+        // Material Design 24dp roundabout_left & roundabout_right -> roundabout
+        val materialRoundaboutLeft = listOf(
+            "........................",
+            "........................",
+            "........................",
+            ".............######.....",
+            "............########....",
+            ".....##....###....###...",
+            "....###...###......###..",
+            "...###....##........##..",
+            "..##########........##..",
+            "..#########.........##..",
+            "...###..............##..",
+            "....###............###..",
+            ".....##...........###...",
+            "................####....",
+            "...............####.....",
+            "...............##.......",
+            "...............##.......",
+            "...............##.......",
+            "...............##.......",
+            "...............##.......",
+            "...............##.......",
+            "........................",
+            "........................",
+            "........................",
+        )
+        assertEquals("roundabout", maskFromAscii(materialRoundaboutLeft))
+        assertEquals("roundabout", maskFromAscii(materialRoundaboutLeft.map { it.reversed() }))
+
+        // Material Design u_turn_left (24px and 48px scaled) -> uturn
+        val materialUTurnLeft = listOf(
+            "........................",
+            "........................",
+            "........................",
+            ".........######.........",
+            "........########........",
+            ".......###....###.......",
+            "......###......###......",
+            "......##........##......",
+            "......##........##......",
+            "......##........##......",
+            "......##........##......",
+            "......##........##......",
+            "...##.##.##.....##......",
+            "...########.....##......",
+            "....######......##......",
+            ".....####.......##......",
+            "......##........##......",
+            "................##......",
+            "................##......",
+            "................##......",
+            "................##......",
+            "........................",
+            "........................",
+            "........................",
+        )
+        assertEquals("uturn", maskFromAscii(materialUTurnLeft))
+        val materialUTurnLeft48 = materialUTurnLeft.flatMap { row ->
+            val doubled = row.map { "$it$it" }.joinToString("")
+            listOf(doubled, doubled)
         }
-        assertEquals("roundabout", roundaboutMask)
+        assertEquals("uturn", maskFromAscii(materialUTurnLeft48))
+
+        // Decorative shapes (solid square, pure ring without stem, disconnected volume_off icon) -> none
+        assertEquals(
+            "none",
+            NavNotificationParser.classifyManeuverMask(24, 24) { x, y -> x in 4..19 && y in 4..19 },
+        )
+        assertEquals(
+            "none",
+            NavNotificationParser.classifyManeuverMask(24, 24) { x, y ->
+                kotlin.math.hypot((x - 12).toDouble(), (y - 12).toDouble()) in 5.5..8.5
+            },
+        )
+        assertEquals(
+            "none",
+            NavNotificationParser.classifyManeuverMask(24, 24) { x, y ->
+                (x in 4..8 && y in 8..15) || (x in 15..19 && y in 6..17)
+            },
+        )
     }
 }

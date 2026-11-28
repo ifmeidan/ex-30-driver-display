@@ -437,7 +437,7 @@ object NavNotificationParser {
     )
     private val MERGE_REGEX = Regex("""$WB(?:kat[ıi]l[ıi]?n?|birleş[i]?n?|merge)$WE""")
     private val STRAIGHT_REGEX = Regex(
-        """$WB(?:düz\s+devam|düz\s+gidin|düz|ileri\s+devam|(?:kuzey|güney|doğu|bat[ıi]|kuzeydoğu|kuzeybat[ıi]|güneydoğu|güneybat[ıi])\s+yönünde\s+ilerleyin|ilerleyin|straight|continue\s+straight|continue\s+on|continue\s+for|head\s+(?:north|south|east|west|northeast|northwest|southeast|southwest|straight)|keep\s+going)$WE""",
+        """$WB(?:düz\s+devam|düz\s+gidin|düz|ileri\s+devam|(?:kuzey|güney|doğu|bat[ıi]|kuzeydoğu|kuzeybat[ıi]|güneydoğu|güneybat[ıi])\s+yönünde\s+ilerleyin|straight|continue\s+straight|continue\s+on|continue\s+for|head\s+(?:north|south|east|west|northeast|northwest|southeast|southwest|straight)|keep\s+going)$WE""",
     )
 
     private val ARRIVAL_NOUN_REGEX = Regex(
@@ -454,7 +454,7 @@ object NavNotificationParser {
     private val AWAY_SUMMARY_REGEX = Regex("""$WB(?:away|uzakta|kald[ıi]|remaining)$WE""")
 
     private val MANEUVER_ICON = Regex(
-        """(?:da_|quantum_ic_|ic_|notification_|nav_|navigation_|directions_|maneuver_)*""" +
+        """(?:da_turn_|da_|quantum_ic_|ic_|notification_|nav_|navigation_|directions_|maneuver_)*""" +
             """(""" +
             """roundabout(?:_(?:right|left|sharp_right|sharp_left|slight_right|slight_left|straight|u_turn|uturn))?(?:_(?:exit_)?[1-9])?|""" +
             """rotary(?:_(?:right|left))?|""" +
@@ -470,8 +470,25 @@ object NavNotificationParser {
 
     /** Decodes semantic resource names only when the notification had no readable maneuver. */
     fun resolveManeuverIcons(state: NavState, resourceNames: List<String>, bitmapMatches: List<NavState>): NavState {
-        val candidates = resourceNames.mapNotNull { withManeuverIcon(state, it) } + bitmapMatches
-        return candidates.toSet().singleOrNull() ?: state
+        val resCandidates = resourceNames.mapNotNull { withManeuverIcon(state, it) }.toSet()
+        if (resCandidates.size > 1) return state
+        val bmpCandidates = bitmapMatches.toSet()
+        if (bmpCandidates.size > 1) return state
+
+        val resMatch = resCandidates.singleOrNull()
+        val bmpMatch = bmpCandidates.singleOrNull()
+        return when {
+            resMatch != null && bmpMatch != null -> {
+                if (resMatch.maneuver == bmpMatch.maneuver && resMatch.arrival == bmpMatch.arrival) {
+                    resMatch.copy(exitNumber = kotlin.math.max(resMatch.exitNumber, bmpMatch.exitNumber))
+                } else {
+                    state
+                }
+            }
+            resMatch != null -> resMatch
+            bmpMatch != null -> bmpMatch
+            else -> state
+        }
     }
 
     fun withManeuverIcon(state: NavState, resourceName: String): NavState? {
@@ -493,10 +510,10 @@ object NavNotificationParser {
                 "roundabout" to exitDigit
             }
             cue.startsWith("u_turn") || cue.startsWith("uturn") -> "uturn" to 0
-            cue.startsWith("fork_left") || cue.startsWith("exit_left") ||
-                cue.startsWith("off_ramp_left") || cue.startsWith("on_ramp_left") -> "exit_left" to 0
-            cue.startsWith("fork_right") || cue.startsWith("exit_right") ||
-                cue.startsWith("off_ramp_right") || cue.startsWith("on_ramp_right") -> "exit_right" to 0
+            (cue.startsWith("fork_") || cue.startsWith("exit_") ||
+                cue.startsWith("off_ramp_") || cue.startsWith("on_ramp_")) && cue.endsWith("_left") -> "exit_left" to 0
+            (cue.startsWith("fork_") || cue.startsWith("exit_") ||
+                cue.startsWith("off_ramp_") || cue.startsWith("on_ramp_")) && cue.endsWith("_right") -> "exit_right" to 0
             cue.startsWith("merge") -> "merge" to 0
             cue == "straight" || cue == "continue_straight" -> "straight" to 0
             else -> classifyTurnClause(cue.replace('_', ' '))
@@ -783,6 +800,10 @@ object NavNotificationParser {
      * the head-unit Google Maps notification contains only distance + street name
      * in text (`"400 m"`, `"Bakü Cd."`) and conveys the turn direction solely via
      * a rendered maneuver icon bitmap that does not match a static APK drawable.
+     *
+     * Restricts inference to single-component maneuver silhouettes with a valid
+     * narrow bottom entry stem (or dual merge legs), returning `"none"` for
+     * decorative icons (mute/volume, squares, rings, multi-part symbols).
      */
     fun classifyManeuverMask(
         width: Int,
@@ -811,107 +832,227 @@ object NavNotificationParser {
         if (total < 12 || total > area * 3 / 4) return "none"
         val bw = (maxX - minX + 1).coerceAtLeast(1)
         val bh = (maxY - minY + 1).coerceAtLeast(1)
-        if (bw < 5 || bh < 5) return "none"
+        if (bw < 4 || bh < 6) return "none"
 
-        var topSumX = 0.0
-        var topCount = 0
-        var topLeft = 0
-        var topRight = 0
-        var midLeft = 0
-        var midRight = 0
-        var botSumX = 0.0
-        var botCount = 0
-        var botLeft = 0
-        var botRight = 0
-
-        var ringCount = 0
-        var ringActive = 0
-        var holeCount = 0
-        var holeActive = 0
-
-        for (y in minY..maxY) {
-            val ny = (y - minY + 0.5) / bh
+        fun rowRuns(y: Int): List<IntRange> {
+            val runs = mutableListOf<IntRange>()
+            var inRun = false
+            var start = 0
             for (x in minX..maxX) {
-                val nx = (x - minX + 0.5) / bw
-                val dx = nx - 0.5
-                val dy = ny - 0.50
-                val r = kotlin.math.sqrt(dx * dx + dy * dy)
-                val fg = isForeground(x, y)
+                if (isForeground(x, y)) {
+                    if (!inRun) {
+                        inRun = true
+                        start = x
+                    }
+                } else if (inRun) {
+                    runs.add(start..(x - 1))
+                    inRun = false
+                }
+            }
+            if (inRun) runs.add(start..maxX)
+            return runs
+        }
 
-                if (r <= 0.14) {
-                    holeCount++
-                    if (fg) holeActive++
-                } else if (r in 0.18..0.40) {
-                    ringCount++
-                    if (fg) ringActive++
-                }
-
-                if (!fg) continue
-                if (ny <= 0.45) {
-                    topSumX += nx
-                    topCount++
-                    if (nx < 0.45) topLeft++
-                    else if (nx > 0.55) topRight++
-                }
-                if (ny in 0.15..0.65) {
-                    if (nx < 0.45) midLeft++
-                    else if (nx > 0.55) midRight++
-                }
-                if (ny >= 0.55) {
-                    botSumX += nx
-                    botCount++
-                    if (nx < 0.45) botLeft++
-                    else if (nx > 0.55) botRight++
+        // 1. Every maneuver arrow is a single 8-connected foreground component.
+        // Disconnected icons (e.g. volume_off with a slash, speaker waves, badges) -> "none".
+        val visited = BooleanArray(width * height)
+        var components = 0
+        val stack = IntArray(width * height)
+        for (y in minY..maxY) {
+            for (x in minX..maxX) {
+                val idx = y * width + x
+                if (isForeground(x, y) && !visited[idx]) {
+                    components++
+                    if (components > 1) return "none"
+                    var sp = 0
+                    stack[sp++] = idx
+                    visited[idx] = true
+                    while (sp > 0) {
+                        val cur = stack[--sp]
+                        val cx = cur % width
+                        val cy = cur / width
+                        for (dy in -1..1) {
+                            val ny = cy + dy
+                            if (ny !in minY..maxY) continue
+                            for (dx in -1..1) {
+                                val nx = cx + dx
+                                if (nx !in minX..maxX) continue
+                                val nIdx = ny * width + nx
+                                if (!visited[nIdx] && isForeground(nx, ny)) {
+                                    visited[nIdx] = true
+                                    stack[sp++] = nIdx
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+        if (components != 1) return "none"
 
-        // 1. Roundabout: central circular hole surrounded by a closed ring on all 4 sides
-        val holeCx = minX + bw * 0.5
-        val holeCy = minY + bh * 0.5
-        var rayLeft = false
-        var rayRight = false
-        var rayUp = false
-        var rayDown = false
-        val hcy = holeCy.toInt().coerceIn(minY, maxY)
-        val hcx = holeCx.toInt().coerceIn(minX, maxX)
-        for (x in minX until hcx - 1) if (isForeground(x, hcy)) rayLeft = true
-        for (x in hcx + 2..maxX) if (isForeground(x, hcy)) rayRight = true
-        for (y in minY until hcy - 1) if (isForeground(hcx, y)) rayUp = true
-        for (y in hcy + 2..maxY) if (isForeground(hcx, y)) rayDown = true
+        // 2. Bottom stem check (bottom 22% of bounding box)
+        val botStart = minY + (bh * 78) / 100
+        val botRuns = (botStart..maxY).map { rowRuns(it) }.filter { it.isNotEmpty() }
+        if (botRuns.isEmpty()) return "none"
 
-        val holeRatio = if (holeCount > 0) holeActive.toDouble() / holeCount else 1.0
-        val ringRatio = if (ringCount > 0) ringActive.toDouble() / ringCount else 0.0
-        if (rayLeft && rayRight && rayUp && rayDown && holeCount >= 4 && holeRatio <= 0.15 && ringRatio >= 0.30) {
-            return "roundabout"
+        val avgBotWidth = botRuns.sumOf { runs ->
+            runs.sumOf { it.last - it.first + 1 }
+        }.toDouble() / botRuns.size.toDouble()
+        if (avgBotWidth > kotlin.math.max(4.5, bw * 0.38)) return "none"
+
+        val botTwoLegs = botRuns.count { it.size == 2 }
+        val botOneLeg = botRuns.count { it.size == 1 }
+
+        // 3. Merge icon: 2 converging legs at the bottom, 1 single centered stem/head in upper half
+        val topHalfEnd = (minY + (bh * 45) / 100 - 1).coerceAtLeast(minY)
+        val topHalfRuns = (minY..topHalfEnd).map { rowRuns(it) }
+        val topSingle = topHalfRuns.count { it.size == 1 }
+        if (botTwoLegs >= kotlin.math.max(2, botRuns.size / 2) &&
+            topSingle >= kotlin.math.max(2, topHalfRuns.size / 2)
+        ) {
+            return "merge"
         }
 
-        // 2. U-turn: top arch plus two distinct vertical legs in the bottom half
-        if (topCount > 4 && botLeft >= 4 && botRight >= 4) {
-            val legBalance = kotlin.math.min(botLeft, botRight).toDouble() / kotlin.math.max(botLeft, botRight)
-            if (legBalance >= 0.35 && holeRatio <= 0.25) {
-                return "uturn"
+        if (botOneLeg < kotlin.math.max(2, (botRuns.size * 2) / 3)) return "none"
+
+        val singleBotRuns = botRuns.filter { it.size == 1 }.map { it[0] }
+        val stemX = singleBotRuns.sumOf { (it.first + it.last) * 0.5 } / singleBotRuns.size
+        val stemW = singleBotRuns.sumOf { (it.last - it.first + 1).toDouble() } / singleBotRuns.size
+        val stemNx = (stemX - minX + 0.5) / bw
+
+        // 4. Straight arrow: lower 58% is a single vertical stem aligned with stemX,
+        // and the top arrowhead is symmetric around stemX.
+        val lowerStart = minY + (bh * 42) / 100
+        val lowerRuns = (lowerStart..maxY).map { rowRuns(it) }.filter { it.isNotEmpty() }
+        val isStraightStem = lowerRuns.all { runs ->
+            runs.size == 1 &&
+                kotlin.math.abs(((runs[0].first + runs[0].last) * 0.5) - stemX) <= kotlin.math.max(1.2, bw * 0.08) &&
+                (runs[0].last - runs[0].first + 1) <= stemW * 1.5
+        }
+        if (isStraightStem) {
+            val topEnd = (lowerStart - 1).coerceAtLeast(minY)
+            val topCenters = (minY..topEnd).mapNotNull { y ->
+                val xs = (minX..maxX).filter { x -> isForeground(x, y) }
+                if (xs.isEmpty()) null else xs.average()
+            }
+            if (topCenters.isNotEmpty() &&
+                topCenters.all { tc -> kotlin.math.abs(tc - stemX) <= kotlin.math.max(1.5, bw * 0.12) }
+            ) {
+                return "straight"
             }
         }
 
-        val topMeanX = if (topCount > 0) topSumX / topCount else 0.5
-        val botMeanX = if (botCount > 0) botSumX / botCount else 0.5
-        val shiftX = topMeanX - botMeanX
-        val sideBias = (topRight - topLeft).toDouble() / total.toDouble()
-
-        // 3. Right turn: top head leans right relative to bottom stem
-        if (shiftX >= 0.10 || sideBias >= 0.12) {
-            return "turn_right"
+        // 5. Fork (exit_left / exit_right): full-height vertical stem with a top arrowhead
+        // centered directly over stemX, plus a side branch extending exclusively left or right.
+        val stemColMin = kotlin.math.round(stemX - stemW * 0.6).toInt().coerceAtLeast(minX)
+        val stemColMax = kotlin.math.round(stemX + stemW * 0.6).toInt().coerceAtMost(maxX)
+        val stemFullHeightRows = (minY..maxY).count { y ->
+            (stemColMin..stemColMax).any { x -> isForeground(x, y) }
+        }
+        val tipEnd = (minY + kotlin.math.max(2, (bh * 16) / 100) - 1).coerceAtLeast(minY)
+        val topTipRuns = (minY..tipEnd).map { rowRuns(it) }.filter { it.isNotEmpty() }
+        val topTipCenteredOnStem = topTipRuns.isNotEmpty() && topTipRuns.all { runs ->
+            runs.size == 1 &&
+                kotlin.math.abs(((runs[0].first + runs[0].last) * 0.5) - stemX) <= kotlin.math.max(1.2, bw * 0.10)
+        }
+        if (stemFullHeightRows >= bh * 0.92 && topTipCenteredOnStem) {
+            var midLeftExt = 0
+            var midRightExt = 0
+            val midYStart = minY + (bh * 28) / 100
+            val midYEnd = (minY + (bh * 78) / 100 - 1).coerceAtLeast(midYStart)
+            for (y in midYStart..midYEnd) {
+                for (x in minX..maxX) {
+                    if (isForeground(x, y)) {
+                        if (x < stemX - stemW * 1.3) midLeftExt++
+                        else if (x > stemX + stemW * 1.3) midRightExt++
+                    }
+                }
+            }
+            if (midLeftExt >= 4 && midRightExt == 0) return "exit_left"
+            if (midRightExt >= 4 && midLeftExt == 0) return "exit_right"
         }
 
-        // 4. Left turn: top head leans left relative to bottom stem
-        if (shiftX <= -0.10 || sideBias <= -0.12) {
+        // 6. Roundabout vs U-turn:
+        // Neither roundabout nor U-turn has a solid horizontal bar spanning >= 75% of bw in the top 42%.
+        val topBarEnd = (minY + (bh * 42) / 100 - 1).coerceAtLeast(minY)
+        val hasTopHorizontalBar = (minY..topBarEnd).any { y ->
+            val runs = rowRuns(y)
+            runs.size == 1 && (runs[0].last - runs[0].first + 1) >= bw * 0.75
+        }
+        val minGap = kotlin.math.max(2, (bw * 18) / 100)
+        val upperGapStart = minY + (bh * 10) / 100
+        val upperGapEnd = (minY + (bh * 50) / 100 - 1).coerceAtLeast(upperGapStart)
+        val gapRowsUpper = (upperGapStart..upperGapEnd).count { y ->
+            val runs = rowRuns(y)
+            runs.size >= 2 && (runs.last().first - runs.first().last - 1) >= minGap
+        }
+        val lowMidStart = minY + (bh * 40) / 100
+        val lowMidEnd = (minY + (bh * 72) / 100 - 1).coerceAtLeast(lowMidStart)
+        val lowMidTwoRuns = (lowMidStart..lowMidEnd).count { y ->
+            val runs = rowRuns(y)
+            runs.size >= 2 && (runs.last().first - runs.first().last - 1) >= minGap
+        }
+        val highTopEnd = (minY + kotlin.math.max(2, (bh * 18) / 100) - 1).coerceAtLeast(minY)
+        val highTopSingle = (minY..highTopEnd).count { y -> rowRuns(y).size == 1 }
+
+        if (!hasTopHorizontalBar && gapRowsUpper >= kotlin.math.max(2, (bh * 12) / 100) && highTopSingle >= 1) {
+            var ringClosesBelow = false
+            var sawGap = false
+            val ringGapMin = kotlin.math.max(2, (bw * 22) / 100)
+            val loopStart = minY + (bh * 12) / 100
+            val loopEnd = (minY + (bh * 78) / 100 - 1).coerceAtLeast(loopStart)
+            for (y in loopStart..loopEnd) {
+                val runs = rowRuns(y)
+                if (runs.size >= 2 && (runs.last().first - runs.first().last - 1) >= ringGapMin) {
+                    sawGap = true
+                } else if (sawGap && runs.size == 1 && (runs[0].last - runs[0].first + 1) >= stemW * 1.35) {
+                    ringClosesBelow = true
+                    break
+                }
+            }
+            if (ringClosesBelow) return "roundabout"
+            if (lowMidTwoRuns >= kotlin.math.max(2, (bh * 12) / 100)) return "uturn"
+        }
+
+        // 7. Sharp turn vs ordinary 90-deg turn vs slight turn
+        var topMassX = 0.0
+        var topMassN = 0
+        for (y in minY..topHalfEnd) {
+            for (x in minX..maxX) {
+                if (isForeground(x, y)) {
+                    topMassX += (x - minX + 0.5) / bw
+                    topMassN++
+                }
+            }
+        }
+        if (topMassN == 0) return "none"
+        val topNx = topMassX / topMassN
+        val shift = topNx - stemNx
+
+        var widestY = minY
+        var widestSpan = 0
+        for (y in minY..maxY) {
+            val runs = rowRuns(y)
+            if (runs.size == 1) {
+                val span = runs[0].last - runs[0].first + 1
+                if (span > widestSpan) {
+                    widestSpan = span
+                    widestY = y
+                }
+            }
+        }
+        val widestNy = (widestY - minY + 0.5) / bh
+
+        if (shift <= -0.10) {
+            if (widestSpan >= bw * 0.72 && widestNy >= 0.45) return "sharp_left"
+            if (widestSpan < bw * 0.68) return "slight_left"
             return "turn_left"
         }
 
-        // 5. Symmetrical vertical arrow -> straight
-        if (kotlin.math.abs(topMeanX - 0.5) <= 0.12 && kotlin.math.abs(botMeanX - 0.5) <= 0.12) {
-            return "straight"
+        if (shift >= 0.10) {
+            if (widestSpan >= bw * 0.72 && widestNy >= 0.45) return "sharp_right"
+            if (widestSpan < bw * 0.68) return "slight_right"
+            return "turn_right"
         }
 
         return "none"
