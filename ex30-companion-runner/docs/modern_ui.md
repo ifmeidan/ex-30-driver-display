@@ -14,6 +14,8 @@ fed by the same data plumbing as everything else (OBD poller + AAOS bridge
 
 The stock Qt drive screen uses Inter Variable and displays trip data in the right panel. With `--aaos-nav`, the runner makes the current Maps notification available in memory through `shared.navigation_display()` for display integrations. This 1920 × 480 screenshot was rendered offscreen on a Mac with the normal-cruise demo. [Drive screen](screenshots/pi-modern.png) · [Receiver API](aaos_bridge.md#google-maps-notification-forwarding-nav-frames)
 
+The proposed drive-screen layout places Maps guidance beside the speedometer. See the [navigation UI draft and three route examples](navigation_ui_draft.md).
+
 ## Gauges
 
 The brake / power / throttle gauges flanking the speed are **segmented

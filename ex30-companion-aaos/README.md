@@ -43,6 +43,8 @@ These screenshots show the local branch running on the generic API 35 emulator.
 - [Wi-Fi settings and receiver address](docs/screenshots/companion-wifi.png)
 - [Google Maps navigation enabled](docs/screenshots/companion-nav-on.png)
 
+The [Google Play screenshot set](docs/play-store/README.md) shows four app screens in both automotive orientations.
+
 ## Layout
 
 | Path | Purpose |
