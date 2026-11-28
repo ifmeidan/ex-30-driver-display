@@ -33,13 +33,18 @@ internal object NavManeuverBitmap {
             if (match != null && match != cue) return null
             match = cue
         }
-        val exactMatch = match?.takeIf { isMonochromeSilhouette(bitmap) }
-        if (exactMatch != null) return exactMatch
+        return match?.takeIf { isMonochromeSilhouette(bitmap) }
+    }
 
-        // Fallback for dynamically rendered monochrome maneuver bitmaps (e.g. AAOS
-        // roundabouts or turn arrows drawn on a Canvas that do not match a static
-        // APK BitmapDrawable pixel-for-pixel).
-        if (!isMonochromeSilhouette(bitmap)) return null
+    /**
+     * Geometric fallback used only when neither semantic resource names nor
+     * exact pixel-identical drawable matches resolved a maneuver.
+     */
+    fun inferGeometry(state: NavState, bitmap: Bitmap): NavState? {
+        if (bitmap.width !in 16..256 || bitmap.height !in 16..256 ||
+            bitmap.config == Bitmap.Config.HARDWARE || !bitmap.hasAlpha() ||
+            !isMonochromeSilhouette(bitmap)
+        ) return null
         val w = bitmap.width
         val h = bitmap.height
         val pixels = IntArray(w * h)

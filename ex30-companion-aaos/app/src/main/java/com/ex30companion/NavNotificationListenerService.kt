@@ -282,7 +282,12 @@ class NavNotificationListenerService : NotificationListenerService() {
                 }
             }
         }
-        return NavNotificationParser.resolveManeuverIcons(cue, names, bitmapMatches)
+        val geometryMatches = if (names.isEmpty() && bitmapMatches.isEmpty()) {
+            bitmaps.mapNotNull { bitmap -> NavManeuverBitmap.inferGeometry(cue, bitmap) }
+        } else {
+            emptyList()
+        }
+        return NavNotificationParser.resolveManeuverIcons(cue, names, bitmapMatches, geometryMatches)
     }
 
     private fun bitmapIcon(icon: Icon?): Bitmap? =

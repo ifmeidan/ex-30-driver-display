@@ -468,8 +468,18 @@ object NavNotificationParser {
             """(?:_(?:black|white|day|night|auto|\d{1,3}(?:dp|px)?))*""",
     )
 
-    /** Decodes semantic resource names only when the notification had no readable maneuver. */
-    fun resolveManeuverIcons(state: NavState, resourceNames: List<String>, bitmapMatches: List<NavState>): NavState {
+    /**
+     * Decodes semantic resource names and exact drawable bitmap matches first;
+     * falls back to [geometryMatches] only when neither resource names nor exact
+     * drawable matches produced a candidate, so geometry inference can never
+     * veto an unambiguous resource name.
+     */
+    fun resolveManeuverIcons(
+        state: NavState,
+        resourceNames: List<String>,
+        bitmapMatches: List<NavState>,
+        geometryMatches: List<NavState> = emptyList(),
+    ): NavState {
         val resCandidates = resourceNames.mapNotNull { withManeuverIcon(state, it) }.toSet()
         if (resCandidates.size > 1) return state
         val bmpCandidates = bitmapMatches.toSet()
@@ -487,7 +497,7 @@ object NavNotificationParser {
             }
             resMatch != null -> resMatch
             bmpMatch != null -> bmpMatch
-            else -> state
+            else -> geometryMatches.toSet().singleOrNull() ?: state
         }
     }
 
@@ -942,29 +952,31 @@ object NavNotificationParser {
             }
         }
 
-        // 5. Fork (exit_left / exit_right): full-height vertical stem with a top arrowhead
-        // centered directly over stemX, plus a side branch extending exclusively left or right.
+        // 5. Fork (exit_left / exit_right): full-height vertical stem with its top 2 rows
+        // centered directly over stemX, plus a side branch extending exclusively left or right
+        // below the top arrowhead (from 30% to 78% of bh).
         val stemColMin = kotlin.math.round(stemX - stemW * 0.6).toInt().coerceAtLeast(minX)
         val stemColMax = kotlin.math.round(stemX + stemW * 0.6).toInt().coerceAtMost(maxX)
         val stemFullHeightRows = (minY..maxY).count { y ->
             (stemColMin..stemColMax).any { x -> isForeground(x, y) }
         }
-        val tipEnd = (minY + kotlin.math.max(2, (bh * 16) / 100) - 1).coerceAtLeast(minY)
+        val tipEnd = (minY + 1).coerceAtMost(maxY)
         val topTipRuns = (minY..tipEnd).map { rowRuns(it) }.filter { it.isNotEmpty() }
         val topTipCenteredOnStem = topTipRuns.isNotEmpty() && topTipRuns.all { runs ->
             runs.size == 1 &&
-                kotlin.math.abs(((runs[0].first + runs[0].last) * 0.5) - stemX) <= kotlin.math.max(1.2, bw * 0.10)
+                kotlin.math.abs(((runs[0].first + runs[0].last) * 0.5) - stemX) <= kotlin.math.max(1.6, bw * 0.12)
         }
         if (stemFullHeightRows >= bh * 0.92 && topTipCenteredOnStem) {
             var midLeftExt = 0
             var midRightExt = 0
-            val midYStart = minY + (bh * 28) / 100
+            val headHalfW = kotlin.math.max(stemW * 1.3, bw * 0.25)
+            val midYStart = minY + (bh * 30) / 100
             val midYEnd = (minY + (bh * 78) / 100 - 1).coerceAtLeast(midYStart)
             for (y in midYStart..midYEnd) {
                 for (x in minX..maxX) {
                     if (isForeground(x, y)) {
-                        if (x < stemX - stemW * 1.3) midLeftExt++
-                        else if (x > stemX + stemW * 1.3) midRightExt++
+                        if (x < stemX - headHalfW) midLeftExt++
+                        else if (x > stemX + headHalfW) midRightExt++
                     }
                 }
             }
@@ -973,6 +985,49 @@ object NavNotificationParser {
         }
 
         // 6. Roundabout vs U-turn:
+        // Case A: An enclosed 2D circular loop (e.g. Google Navigation SDK 8.1.0 ic_roundabout_right/left)
+        // has interior background pixels that cannot reach the bounding box perimeter via 4-connected background pixels.
+        val bgOutside = BooleanArray(width * height)
+        val bgStack = IntArray(width * height)
+        var bgSp = 0
+        fun pushBg(x: Int, y: Int) {
+            val idx = y * width + x
+            if (!isForeground(x, y) && !bgOutside[idx]) {
+                bgOutside[idx] = true
+                bgStack[bgSp++] = idx
+            }
+        }
+        for (y in minY..maxY) {
+            pushBg(minX, y)
+            pushBg(maxX, y)
+        }
+        for (x in minX..maxX) {
+            pushBg(x, minY)
+            pushBg(x, maxY)
+        }
+        while (bgSp > 0) {
+            val cur = bgStack[--bgSp]
+            val cx = cur % width
+            val cy = cur / width
+            if (cx > minX) pushBg(cx - 1, cy)
+            if (cx < maxX) pushBg(cx + 1, cy)
+            if (cy > minY) pushBg(cx, cy - 1)
+            if (cy < maxY) pushBg(cx, cy + 1)
+        }
+        var enclosedHolePixels = 0
+        for (y in (minY + 1) until maxY) {
+            for (x in (minX + 1) until maxX) {
+                val idx = y * width + x
+                if (!isForeground(x, y) && !bgOutside[idx]) {
+                    enclosedHolePixels++
+                }
+            }
+        }
+        if (enclosedHolePixels >= kotlin.math.max(4, (bw * bh * 3) / 100)) {
+            return "roundabout"
+        }
+
+        // Case B: Open-arc roundabout (e.g. Material roundabout_left/right) vs U-turn:
         // Neither roundabout nor U-turn has a solid horizontal bar spanning >= 75% of bw in the top 42%.
         val topBarEnd = (minY + (bh * 42) / 100 - 1).coerceAtLeast(minY)
         val hasTopHorizontalBar = (minY..topBarEnd).any { y ->
@@ -996,21 +1051,21 @@ object NavNotificationParser {
         val highTopSingle = (minY..highTopEnd).count { y -> rowRuns(y).size == 1 }
 
         if (!hasTopHorizontalBar && gapRowsUpper >= kotlin.math.max(2, (bh * 12) / 100) && highTopSingle >= 1) {
-            var ringClosesBelow = false
-            var sawGap = false
-            val ringGapMin = kotlin.math.max(2, (bw * 22) / 100)
-            val loopStart = minY + (bh * 12) / 100
-            val loopEnd = (minY + (bh * 78) / 100 - 1).coerceAtLeast(loopStart)
-            for (y in loopStart..loopEnd) {
-                val runs = rowRuns(y)
-                if (runs.size >= 2 && (runs.last().first - runs.first().last - 1) >= ringGapMin) {
-                    sawGap = true
-                } else if (sawGap && runs.size == 1 && (runs[0].last - runs[0].first + 1) >= stemW * 1.35) {
-                    ringClosesBelow = true
-                    break
+            val arcStart = minY + (bh * 22) / 100
+            val arcEnd = (minY + (bh * 50) / 100 - 1).coerceAtLeast(arcStart)
+            val midArcRuns = (arcStart..arcEnd).map { rowRuns(it) }.filter { it.isNotEmpty() }
+            if (midArcRuns.isNotEmpty()) {
+                val inset = if (stemNx >= 0.5) {
+                    val arcRight = midArcRuns.maxOf { it.last().last }.toDouble()
+                    val stemRight = singleBotRuns.sumOf { it.last.toDouble() } / singleBotRuns.size
+                    (arcRight - stemRight) / bw
+                } else {
+                    val arcLeft = midArcRuns.minOf { it.first().first }.toDouble()
+                    val stemLeft = singleBotRuns.sumOf { it.first.toDouble() } / singleBotRuns.size
+                    (stemLeft - arcLeft) / bw
                 }
+                if (inset >= 0.10) return "roundabout"
             }
-            if (ringClosesBelow) return "roundabout"
             if (lowMidTwoRuns >= kotlin.math.max(2, (bh * 12) / 100)) return "uturn"
         }
 
