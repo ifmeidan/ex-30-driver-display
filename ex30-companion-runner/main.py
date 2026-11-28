@@ -49,9 +49,7 @@ def main() -> int:
     parser.add_argument("--no-standby", action="store_true",
                         help="Disable parking standby (poll forever)")
     parser.add_argument("--aaos-nav", action="store_true",
-                        help="Enable experimental AAOS maneuver + distance receiver (opt-in)")
-    parser.add_argument("--aaos-nav-diag", action="store_true",
-                        help="Log accepted AAOS nav state changes and clear reasons (default off)")
+                        help="Receive Google Maps notification display content (opt-in)")
     args = parser.parse_args()
 
     settings = Settings()
@@ -85,8 +83,6 @@ def main() -> int:
         settings.standby.enabled = False
     if args.aaos_nav:
         settings.aaos_nav_enabled = True
-    if args.aaos_nav_diag:
-        settings.aaos_nav_diag = True
 
     supervisor = ObdSupervisor(
         connection, protocol, poller, shared_data, health, settings.standby,
@@ -100,7 +96,6 @@ def main() -> int:
         shared_data,
         pack_capacity_wh=settings.pack_capacity_wh,
         nav_enabled=settings.aaos_nav_enabled,
-        nav_diag=settings.aaos_nav_diag,
     )
     aaos_bridge.start()
     logger.info("AAOS bridge receiver started on :7878")

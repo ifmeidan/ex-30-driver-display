@@ -17,8 +17,8 @@ object BridgeSettings {
     private const val KEY_HOST = "pi_host"
     private const val KEY_SSID = "pi_ssid"
     private const val KEY_PASSPHRASE = "pi_wpa2_encrypted"
-    private const val KEY_NAV_ENABLED = "nav_enabled"
-    private const val KEY_NAV_DEBUG = "nav_debug"
+    // The older token-only opt-in did not authorize sharing Maps text or artwork.
+    private const val KEY_NAV_ENABLED = "maps_presentation_enabled"
     private const val KEY_ALIAS = "ex30_bridge_wifi"
     private const val KEY_STORE = "AndroidKeyStore"
     private const val CIPHER = "AES/GCM/NoPadding"
@@ -95,7 +95,7 @@ object BridgeSettings {
     }
 
     /**
-     * Experimental opt-in toggle for turn-by-turn maneuver + distance
+     * Experimental opt-in toggle for Google Maps notification
      * forwarding. Off by default.
      */
     fun navEnabled(context: Context): Boolean =
@@ -107,15 +107,5 @@ object BridgeSettings {
             .edit()
             .putBoolean(KEY_NAV_ENABLED, enabled)
             .apply()
-        if (!enabled) NavDebugHistory.resetSession()
-    }
-
-    fun navDebugEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_NAV_DEBUG, false)
-
-    fun setNavDebugEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(KEY_NAV_DEBUG, enabled).apply()
-        if (!enabled) NavDebugHistory.resetSession()
     }
 }

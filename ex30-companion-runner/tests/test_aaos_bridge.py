@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import socket
-import threading
 import time
 
 import pytest
@@ -264,245 +263,220 @@ def test_new_connection_drops_old(receiver):
         s1.close()
 
 
-def test_nav_frame_ignored_by_default_and_isolated_from_telemetry(tmp_path):
+def _wire(sock, frame):
+    sock.sendall(json.dumps(frame, ensure_ascii=False).encode() + b"\n")
+
+
+def _nav(notification):
+    return {"type": "nav", "ts": 100, "src": "aaos", "active": True, "notification": notification}
+
+
+_CLEAR = {"type": "nav", "ts": 101, "src": "aaos", "active": False}
+
+
+def test_navigation_ignored_by_default(receiver):
+    shared, _, port, log_dir = receiver
+    _send(port, [_nav({"title": "150 m", "text": "Atatürk Cd."})])
+    assert shared.navigation_display() is None
+    assert shared.snapshot().aaos_last_msg_ts == 0
+    assert not list(log_dir.glob("aaos_bridge_*.jsonl"))
+
+
+@pytest.fixture
+def nav_receiver(tmp_path):
+    calls = []
+    class Clock:
+        consider = staticmethod(calls.append)
+
     shared = SharedVehicleData()
     port = _free_port()
-    clock_calls = []
-
-    class _FakeClock:
-        def consider(self, ts):
-            clock_calls.append(ts)
-
-    rec = AaosBridgeReceiver(
-        shared,
-        host="127.0.0.1",
-        port=port,
-        log_dir=str(tmp_path),
-        stale_after_s=0.5,
-        clock_syncer=_FakeClock(),
-        nav_enabled=False,
-    )
+    rec = AaosBridgeReceiver(shared, host="127.0.0.1", port=port, log_dir=str(tmp_path),
+                             clock_syncer=Clock(), nav_enabled=True,
+                             stale_after_s=10, nav_stale_after_s=1.0)
     rec.start()
     time.sleep(0.1)
     try:
-        # Sending a nav frame while disabled must NOT mark telemetry fresh,
-        # reach clock sync, or write a jsonl log.
-        _send(port, [
-            {"type": "nav", "ts": 9999999999999, "src": "aaos", "nav": {
-                "active": True,
-                "maneuver": "turn_right",
-                "distance": "300 m",
-                "exit": 0,
-            }},
-        ])
-        time.sleep(0.15)
-        snap = shared.snapshot()
-        assert snap.nav_active is False
-        assert snap.aaos_stale is True
-        assert snap.aaos_last_msg_ts == 0.0
-        assert clock_calls == []
-        assert not list(tmp_path.glob("aaos_bridge_*.jsonl"))
+        yield shared, rec, port, calls
     finally:
         rec.stop()
 
 
-def test_nav_frame_updates_when_enabled_and_expires_independently_of_heartbeats(tmp_path):
-    shared = SharedVehicleData()
-    port = _free_port()
-    clock_calls = []
+def test_maps_notification_received_without_persistence(nav_receiver, tmp_path, caplog):
+    import base64
+    import binascii
+    import struct
+    import zlib
+    from shared.drive_logger import DriveLogger
 
-    class _FakeClock:
-        def consider(self, ts):
-            clock_calls.append(ts)
-
-    rec = AaosBridgeReceiver(
-        shared,
-        host="127.0.0.1",
-        port=port,
-        log_dir=str(tmp_path),
-        stale_after_s=2.0,
-        nav_stale_after_s=0.4,
-        clock_syncer=_FakeClock(),
-        nav_enabled=True,
-    )
-    rec.start()
-    time.sleep(0.1)
-    try:
-        # Unknown maneuver maps to "none" (suppresses arrow), arbitrary street
-        # text in distance is scrubbed, non-roundabout exit is zeroed, and nav
-        # frame does not touch clock_syncer or telemetry freshness.
-        with socket.create_connection(("127.0.0.1", port), timeout=2.0) as s:
-            s.sendall((json.dumps({
-                "type": "nav",
-                "ts": 10,
-                "src": "aaos",
-                "nav": {
-                    "active": True,
-                    "maneuver": "arbitrary_street_name",
-                    "distance": "123 Main St",
-                    "exit": 2,
-                    "street": "Must Be Ignored",
-                },
-            }) + "\n").encode("utf-8"))
-            assert _wait_until(lambda: shared.snapshot().nav_active is True)
-            snap = shared.snapshot()
-            assert snap.nav_maneuver == "none"
-            assert snap.nav_distance == ""
-            assert snap.nav_exit == 0
-            assert not hasattr(snap, "street")
-            assert snap.aaos_stale is True
+    shared, _, port, clock_calls = nav_receiver
+    def chunk(kind, value):
+        data = kind + value
+        return struct.pack(">I", len(value)) + data + struct.pack(">I", binascii.crc32(data))
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(b"\0\xff\xff\xff\xff")) + chunk(b"IEND", b""))
+    encoded = base64.b64encode(png).decode()
+    road = "Köprü Girişi 🌉"
+    notification = {
+        "title": "0.8 mi", "text": road, "subText": "7 min · 2.3 mi · 16:40",
+        "whenMillis": 1780000000000, "number": 3, "color": -98765432,
+        "bigTitle": None, "descriptions": ["Take exit 399"], "actionLabels": ["Sessize al"],
+        "textLines": ["A" * 1000] * 8,  # Genuine display lines can exceed the telemetry limit.
+        "images": [{"source": "large", "resource": "maps:id/artwork", "width": 1, "height": 1,
+                    "png": encoded}],
+        "extras": {"channel": "directions", "steps": [0, 1.25, False, road],
+                   "car": {"display": {"timestamp": 9999}}}, "truncated": True,
+    }
+    drive = DriveLogger(shared, log_dir=str(tmp_path / "drives"), interval_s=0.02)
+    with caplog.at_level("INFO", logger="aaos_bridge"):
+        with socket.create_connection(("127.0.0.1", port)) as sock:
+            _wire(sock, _nav(notification))
+            assert _wait_until(lambda: shared.navigation_display() is not None)
+            display = shared.navigation_display()
+            assert display.as_dict() == notification
+            detached = display.as_dict()
+            detached["extras"]["steps"].clear()
+            assert display.as_dict() == notification
+            assert encoded not in repr(display)
+            assert road not in repr(display)
+            assert road not in repr(shared.snapshot())
             assert clock_calls == []
-            assert not list(tmp_path.glob("aaos_bridge_*.jsonl"))
+            assert shared.snapshot().aaos_stale is True
+            drive.start()
+            time.sleep(0.08)
+            drive.stop()
 
-            # Vehicle heartbeats on the same session keep telemetry fresh, yet
-            # the unrenewed nav cue still expires on its own timeout.
-            s.sendall((json.dumps({"type": "heartbeat", "ts": 20}) + "\n").encode("utf-8"))
-            assert _wait_until(lambda: shared.snapshot().aaos_stale is False)
-            time.sleep(0.25)
-            s.sendall((json.dumps({"type": "heartbeat", "ts": 21}) + "\n").encode("utf-8"))
-            assert _wait_until(lambda: shared.snapshot().nav_active is False, timeout=1.5)
-            assert shared.snapshot().aaos_stale is False
-    finally:
-        rec.stop()
-
-
-def test_new_session_clears_previous_nav_cue_and_logs_diag_without_late_clobber(tmp_path, caplog):
-    shared = SharedVehicleData()
-    port = _free_port()
-    rec = AaosBridgeReceiver(
-        shared,
-        host="127.0.0.1",
-        port=port,
-        log_dir=str(tmp_path),
-        stale_after_s=5.0,
-        nav_stale_after_s=5.0,
-        nav_enabled=True,
-        nav_diag=True,
-    )
-    rec.start()
-    time.sleep(0.1)
-    try:
-        with caplog.at_level("INFO", logger="aaos_bridge"):
-            s1 = socket.create_connection(("127.0.0.1", port), timeout=2.0)
-            try:
-                s1.sendall((json.dumps({
-                    "type": "nav",
-                    "ts": 1,
-                    "src": "aaos",
-                    "nav": {
-                        "active": True,
-                        "maneuver": "turn_left",
-                        "distance": "300 m",
-                        "arrival": "destination_right",
-                        "exit": 2,  # non-roundabout exit must be zeroed
-                    },
-                }) + "\n").encode("utf-8"))
-                assert _wait_until(lambda: shared.snapshot().nav_active is True)
-                snap = shared.snapshot()
-                assert snap.nav_maneuver == "turn_left"
-                assert snap.nav_distance == "300 m"
-                assert snap.nav_arrival == "destination_right"
-                assert snap.nav_exit == 0
-
-                # New session connects before s1 closes: previous session's nav cue
-                # must clear immediately even if the new session only sends heartbeats.
-                s2 = socket.create_connection(("127.0.0.1", port), timeout=2.0)
-                try:
-                    s2.sendall((json.dumps({"type": "heartbeat", "ts": 2}) + "\n").encode("utf-8"))
-                    assert _wait_until(lambda: shared.snapshot().nav_active is False)
-                    assert shared.snapshot().nav_maneuver == "none"
-                    assert shared.snapshot().nav_arrival == "none"
-
-                    # Now s2 sends a new nav cue, and s1 closes afterwards: s1's late
-                    # cleanup must NOT wipe out s2's active cue.
-                    s2.sendall((json.dumps({
-                        "type": "nav",
-                        "ts": 3,
-                        "src": "aaos",
-                        "nav": {
-                            "active": True,
-                            "maneuver": "roundabout",
-                            "distance": "150 m",
-                            "arrival": "none",
-                            "exit": 2,
-                        },
-                    }) + "\n").encode("utf-8"))
-                    assert _wait_until(lambda: shared.snapshot().nav_maneuver == "roundabout")
-                    s1.close()
-                    time.sleep(0.15)
-                    snap2 = shared.snapshot()
-                    assert snap2.nav_active is True
-                    assert snap2.nav_maneuver == "roundabout"
-                    assert snap2.nav_exit == 2
-                finally:
-                    s2.close()
-                assert _wait_until(lambda: shared.snapshot().nav_active is False)
-            finally:
-                try:
-                    s1.close()
-                except OSError:
-                    pass
-
-            diag_text = "\n".join(r.getMessage() for r in caplog.records)
-            assert "nav state: active=True maneuver=turn_left distance='300 m' arrival=destination_right exit=0" in diag_text
-            assert "nav cleared: reason=" in diag_text
-    finally:
-        rec.stop()
+            smaller = {"text": "Devam et"}
+            _wire(sock, _nav(smaller))
+            assert _wait_until(lambda: shared.navigation_display().as_dict() == smaller)
+            _wire(sock, _CLEAR)
+            assert _wait_until(lambda: shared.navigation_display() is None)
+        assert not list(tmp_path.glob("aaos_bridge_*.jsonl"))
+        persisted = caplog.text + "\n".join(f.read_text() for f in tmp_path.rglob("*.csv"))
+        assert not any("nav" in r.getMessage().lower() or "Maps" in r.getMessage()
+                       for r in caplog.records if r.name == "aaos_bridge")
+        for content in (road, encoded, "Sessize al", "Take exit 399", "Devam et"):
+            assert content not in persisted
 
 
-def test_in_flight_old_session_goodbye_or_nav_cannot_clear_new_session_cue(tmp_path):
-    """If an old session thread was paused after reading a goodbye/nav line and
-    resumes after a new session has taken over and set a right turn, atomic
-    session ownership under _conn_lock must ignore the stale in-flight frame."""
-    shared = SharedVehicleData()
-    port = _free_port()
-    rec = AaosBridgeReceiver(
-        shared,
-        host="127.0.0.1",
-        port=port,
-        log_dir=str(tmp_path),
-        stale_after_s=5.0,
-        nav_stale_after_s=5.0,
-        nav_enabled=True,
-    )
-    rec.start()
-    time.sleep(0.1)
-    try:
-        s1 = socket.create_connection(("127.0.0.1", port), timeout=2.0)
-        s2 = socket.create_connection(("127.0.0.1", port), timeout=2.0)
-        try:
-            s2.sendall((json.dumps({
-                "type": "nav",
-                "ts": 100,
-                "src": "aaos",
-                "nav": {
-                    "active": True,
-                    "maneuver": "turn_right",
-                    "distance": "250 m",
-                    "arrival": "none",
-                    "exit": 0,
-                },
-            }) + "\n").encode("utf-8"))
-            assert _wait_until(lambda: shared.snapshot().nav_maneuver == "turn_right")
+def test_navigation_expires_with_telemetry_heartbeats(nav_receiver):
+    shared, _, port, _ = nav_receiver
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        _wire(sock, _nav({"title": "400 m"}))
+        assert _wait_until(lambda: shared.navigation_display() is not None)
+        _wire(sock, {"type": "heartbeat", "ts": 20})
+        assert _wait_until(lambda: not shared.snapshot().aaos_stale)
+        assert _wait_until(lambda: shared.navigation_display() is None, timeout=2)
+        assert not shared.snapshot().aaos_stale
 
-            # Simulate an in-flight goodbye or nav frame from the superseded
-            # connection s1 resuming inside _process_line after s2 took over.
-            fake_old_conn = object()
-            rec._process_line(
-                b'{"type":"goodbye","ts":101,"reason":"app_paused"}',
-                conn=fake_old_conn,
-            )
-            rec._process_line(
-                b'{"type":"nav","ts":102,"src":"aaos","nav":{"active":false}}',
-                conn=fake_old_conn,
-            )
 
-            snap = shared.snapshot()
-            assert snap.nav_active is True
-            assert snap.nav_maneuver == "turn_right"
-            assert snap.nav_distance == "250 m"
-        finally:
-            s1.close()
-            s2.close()
-    finally:
-        rec.stop()
+def test_navigation_session_ownership_and_resets(nav_receiver):
+    shared, rec, port, _ = nav_receiver
+    with socket.create_connection(("127.0.0.1", port)) as first:
+        _wire(first, _nav({"text": "First connection"}))
+        assert _wait_until(lambda: shared.navigation_display() is not None)
+        with socket.create_connection(("127.0.0.1", port)) as replacement:
+            assert _wait_until(lambda: shared.navigation_display() is None)
+            for clear in ({"type": "hello"}, {"type": "goodbye"}, _CLEAR):
+                _wire(replacement, _nav({"text": "Latest"}))
+                assert _wait_until(lambda: shared.navigation_display() is not None)
+                stale = object()
+                for frame in (_nav({"text": "Stale"}), _CLEAR, {"type": "goodbye"}):
+                    rec._process_line(json.dumps(frame).encode(), conn=stale)
+                assert shared.navigation_display().as_dict() == {"text": "Latest"}
+                _wire(replacement, clear)
+                assert _wait_until(lambda: shared.navigation_display() is None)
+            _wire(replacement, _nav({"title": "5 exits"}))
+            assert _wait_until(lambda: shared.navigation_display() is not None)
+        assert _wait_until(lambda: shared.navigation_display() is None)
+
+
+def test_bad_nav_frames_do_not_change_state_or_log_contents(nav_receiver, tmp_path, caplog):
+    from aaos_bridge.receiver import MAX_NAV_LINE_BYTES, MAX_LINE_BYTES
+
+    shared, _, port, _ = nav_receiver
+    marker = "Never log this payload"
+    with caplog.at_level("INFO", logger="aaos_bridge"):
+        with socket.create_connection(("127.0.0.1", port)) as sock:
+            _wire(sock, _nav({"title":"First"}))
+            assert _wait_until(lambda: shared.navigation_display() is not None)
+            for wrong in (
+                {"title": {"thing": marker}},
+                {"images": [{"source": "large", "width": 1, "height": 1, "png": marker}]},
+                {"images": [{"source": "large", "width": 99999999, "height": 1, "png": "aaaa"}]},
+                {"text": "\U0001f600" * 513},
+                {"extras": {"nested": {"level2": {"tooDeep": {}}}}},
+                {"extras": {"key": ["x" * 1024] * 16}},
+                {"descriptions": ["a"] * 17},
+                {"actionIntent": marker},
+            ):
+                _wire(sock, _nav(wrong))
+            sock.sendall(b'{"type":"nav","src":"aaos","active":true,"notification":{"text":"\\udfff"}}\n')
+            sock.sendall(b'{"type":"nav","notification":"'+marker.encode()+b'\xff"}\n')
+            _wire(sock, _nav({"text": marker * MAX_NAV_LINE_BYTES}))
+            _wire(sock, {"type":"hello", "notification": {"text":marker}})
+            _wire(sock, {"type":"state", "padding":marker * MAX_LINE_BYTES, "fields":{"gear":"D"}})
+            # A valid small heartbeat proves all previous rows have drained.
+            _wire(sock, {"type":"heartbeat","ts":19})
+            assert _wait_until(lambda: not shared.snapshot().aaos_stale)
+            assert shared.navigation_display().as_dict() == {"title": "First"}
+            assert shared.snapshot().gear == ""
+            _wire(sock, _nav({"title": "Next"}))
+            assert _wait_until(lambda: shared.navigation_display().as_dict() == {"title":"Next"})
+        assert marker not in caplog.text
+        assert marker not in "".join(f.read_text() for f in tmp_path.rglob("*.jsonl"))
+
+
+def test_frame_limits_include_newline_and_depend_on_type(nav_receiver):
+    from aaos_bridge.receiver import MAX_LINE_BYTES, MAX_NAV_LINE_BYTES
+
+    shared, _, port, _ = nav_receiver
+    def padded(frame, size):
+        raw = json.dumps(frame).encode()
+        return raw + b" " * (size - len(raw) - 1) + b"\n"
+
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        sock.sendall(padded(_nav({"text": "At limit"}), MAX_NAV_LINE_BYTES))
+        assert _wait_until(lambda: shared.navigation_display() is not None)
+        sock.sendall(padded(_CLEAR, MAX_NAV_LINE_BYTES + 1))
+        sock.sendall(padded({"type":"state","fields":{"gear":"R"}}, MAX_LINE_BYTES + 1))
+        sock.sendall(padded({"type":"heartbeat", "ts":21}, MAX_LINE_BYTES))
+        assert _wait_until(lambda: not shared.snapshot().aaos_stale)
+        assert shared.navigation_display().as_dict() == {"text": "At limit"}
+        assert shared.snapshot().gear == ""
+
+
+def test_unchanged_notification_renews_its_timeout(nav_receiver):
+    shared, _, port, _ = nav_receiver
+    frame = _nav({"renderedTexts": ["Next street"]})
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        _wire(sock, frame)
+        assert _wait_until(lambda: shared.navigation_display() is not None)
+        time.sleep(0.55)
+        _wire(sock, frame)
+        time.sleep(0.65)
+        assert shared.navigation_display().as_dict() == frame["notification"]
+        assert _wait_until(lambda: shared.navigation_display() is None)
+
+
+def test_navigation_extras_use_original_android_json_size(nav_receiver):
+    shared, _, port, _ = nav_receiver
+    # Android JSONObject.numberToString produces 3.125E-4. Python's shortest
+    # JSON output uses 0.0003125, which is one character longer.
+    entries = [f'"p{i}":"{"x" * 1024}"' for i in range(15)]
+    prefix = '{"sensor":3.125E-4,' + ",".join(entries) + ',"tail":"'
+    android_extras = prefix + "x" * (16 * 1024 - len(prefix) - 2) + '"}'
+    assert len(android_extras) == 16384
+    parsed = json.loads(android_extras)
+    assert len(json.dumps(parsed, separators=(",", ":"))) == 16385
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        envelope = ('{"type":"nav","src":"aaos","ts":100,"active":true,'
+                    '"notification":{"title":"size test","extras":')
+        sock.sendall((envelope + android_extras + "}}\n").encode())
+        assert _wait_until(lambda: shared.navigation_display() is not None)
+        assert shared.navigation_display().as_dict()["extras"] == parsed
+        # An extra space inside the extras object is a wire byte too.
+        sock.sendall((envelope.replace("size test", "oversized") +
+                      android_extras[:-1] + " }}}\n").encode())
+        _wire(sock, {"type":"heartbeat","ts":21})
+        assert _wait_until(lambda: not shared.snapshot().aaos_stale)
+        assert shared.navigation_display().as_dict()["title"] == "size test"

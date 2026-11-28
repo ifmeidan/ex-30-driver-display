@@ -2,11 +2,13 @@ package com.ex30companion
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -24,6 +26,8 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Pi bridge transport. One TCP connection at a time to `<host>:7878`,
@@ -45,12 +49,11 @@ class BridgeClient(
     // Ordered, generation-checked publisher for `type: "nav"` frames so
     // renewals, changes, and reconnect seeds never reorder an older cue after a newer one.
     private val navPublisher = NavFramePublisher()
-    private val pendingChanges = mutableMapOf<String, Any>()
-    private val pendingLock = Any()
+    private val vehicleFields = PendingVehicleFields()
     // Serializes direct writes (hello / goodbye / synthetic parked frame)
     // against the queued writer, so two threads can't interleave bytes
     // mid-line and corrupt both frames.
-    private val writeLock = Any()
+    private val writeLock = ReentrantLock()
     private val socketRef = AtomicReference<Socket?>(null)
     private var started = false
     @Volatile private var lastSentMs: Long = 0L
@@ -64,7 +67,7 @@ class BridgeClient(
         }
         started = true
         wifi.start(!parked, userInitiated = reconnect)
-        scope.launch { observeRepository() }
+        scope.launch { VehicleStateRepository.state.collect { vehicleFields.stageLatest() } }
         scope.launch { observeNavigation() }
         scope.launch { runCoalescer() }
         scope.launch { runHeartbeat() }
@@ -80,7 +83,7 @@ class BridgeClient(
         if (started) wifi.stop()
         if (lastSocket != null) {
             CoroutineScope(Dispatchers.IO).launch {
-                lastSocket.use { sendBestEffortGoodbye("app_destroyed", it) }
+                finishSocket(lastSocket, "app_destroyed")
             }
         }
     }
@@ -103,23 +106,9 @@ class BridgeClient(
                 // Give the coalescer time to put the ACC/OFF state frame on
                 // the wire before we hang up — the Pi reacts to that frame.
                 delay(PARK_FLUSH_MS)
-                if (st.reason == "screen_off") {
-                    // VHAL never flipped ignition — synthesize the parked
-                    // state so the Pi still gets an explicit signal.
-                    socketRef.get()?.let { s ->
-                        try {
-                            val frame = JSONObject().apply {
-                                put("type", "state")
-                                put("ts", System.currentTimeMillis())
-                                put("src", "aaos")
-                                put("fields", JSONObject(mapOf("ignition_state" to "OFF")))
-                            }
-                            writeLine(s, frame.toString())
-                        } catch (_: Throwable) {}
-                    }
+                socketRef.getAndSet(null)?.let { socket ->
+                    finishSocket(socket, "parked_" + st.reason, screenOff = st.reason == "screen_off")
                 }
-                sendBestEffortGoodbye("parked_" + st.reason)
-                closeSocketQuietly()
                 withContext(Dispatchers.Main.immediate) { wifi.setAwake(false) }
                 drainQueue()
             } else {
@@ -131,25 +120,7 @@ class BridgeClient(
     private fun drainQueue() {
         while (sendQueue.tryReceive().isSuccess) { /* drop stale frames */ }
         navPublisher.clearPending()
-        synchronized(pendingLock) { pendingChanges.clear() }
-    }
-
-    // --- Repository → pendingChanges ---------------------------------------
-
-    private suspend fun observeRepository() {
-        val lastSeen = mutableMapOf<Int, Any?>()
-        VehicleStateRepository.state.collect { snapshot ->
-            for ((propertyId, sample) in snapshot) {
-                if (sample.status != PropertyStatus.OK) continue
-                val raw = sample.value ?: continue
-                if (lastSeen[propertyId] == raw) continue
-                lastSeen[propertyId] = raw
-                val wire = WireFieldMapper.map(propertyId, raw) ?: continue
-                synchronized(pendingLock) {
-                    pendingChanges[wire.field] = wire.value
-                }
-            }
-        }
+        vehicleFields.drain()
     }
 
     /**
@@ -202,10 +173,7 @@ class BridgeClient(
     private suspend fun runCoalescer() {
         while (scope.isActive) {
             delay(TICK_MS)
-            val drained: Map<String, Any> = synchronized(pendingLock) {
-                if (pendingChanges.isEmpty()) emptyMap()
-                else pendingChanges.toMap().also { pendingChanges.clear() }
-            }
+            val drained = vehicleFields.drain()
             if (drained.isEmpty()) continue
             val frame = JSONObject().apply {
                 put("type", "state")
@@ -247,12 +215,18 @@ class BridgeClient(
     private suspend fun runConnectionLoop() {
         wifi.route.collectLatest { route ->
             if (route == null) return@collectLatest
-            var retryMs = RETRY_MIN_MS
+            var attempts = route.startupAttempts
+            var nextAt = attempts.firstAtMs
             while (currentCoroutineContext().isActive) {
+                delay((nextAt - SystemClock.uptimeMillis()).coerceAtLeast(0))
                 parkedState?.first { !it.parked }
-                if (connectAndWrite(route)) retryMs = RETRY_MIN_MS
-                delay(retryMs)
-                retryMs = (retryMs * 2).coerceAtMost(RETRY_MAX_MS)
+                if (connectAndWrite(route)) {
+                    attempts = withContext(Dispatchers.Main.immediate) { wifi.socketLost(route) }
+                        ?: return@collectLatest
+                    nextAt = attempts.firstAtMs
+                } else {
+                    nextAt = attempts.nextAfter(SystemClock.uptimeMillis()) ?: return@collectLatest
+                }
             }
         }
     }
@@ -279,27 +253,50 @@ class BridgeClient(
             socket.connect(target, CONNECT_TIMEOUT_MS)
             socket.tcpNoDelay = true
             socket.keepAlive = true
-            connected = true
             writeHello(socket)
+            connected = true
+            withContext(Dispatchers.Main.immediate) { wifi.connected(route) }
             seedInitialSnapshot()
-            runWriter(socket)
+            writeUntilDisconnected(socket)
         } catch (_: IOException) {
             // Lost route or Pi not listening yet.
         } finally {
-            if (socketRef.compareAndSet(socket, null)) socket.close()
+            releaseSocket(socket)
         }
         return connected
     }
 
+    // Traffic is car-to-Pi. Reading EOF observes a closed peer even between telemetry writes.
+    private suspend fun writeUntilDisconnected(socket: Socket) = coroutineScope {
+        val reader = launch(Dispatchers.IO) {
+            try {
+                val input = socket.getInputStream()
+                val buffer = ByteArray(256)
+                while (isActive && input.read(buffer) != -1) { /* Ignore any unsolicited bytes. */ }
+            } catch (_: IOException) {
+                // A reset or network loss ends this session just like an orderly EOF.
+            } finally {
+                releaseSocket(socket)
+            }
+        }
+        try {
+            runWriter(socket)
+        } finally {
+            // Unblock the peer watcher if the writer or this coroutine stopped first.
+            releaseSocket(socket)
+            reader.cancel()
+        }
+    }
+
+    private fun releaseSocket(socket: Socket) {
+        if (socketRef.compareAndSet(socket, null)) socket.close()
+    }
+
     private fun writeHello(socket: Socket) {
         val subscribed = JSONArray().apply {
-            VehicleStateRepository.state.value
-                .filterValues { it.status == PropertyStatus.OK }
-                .keys
-                .mapNotNull { id -> WireFieldMapper.map(id, sentinelFor(id)) }
-                .map { it.field }
-                .distinct()
-                .forEach { put(it) }
+            for ((id, sample) in VehicleStateRepository.state.value) {
+                WireFieldMapper.map(id, sample.value)?.let { put(it.field) }
+            }
         }
         val hello = JSONObject().apply {
             put("type", "hello")
@@ -312,29 +309,13 @@ class BridgeClient(
         lastSentMs = System.currentTimeMillis()
     }
 
-    // Mapper needs *some* non-null raw to produce a Wire; only the field name
-    // is used, so feed a type-correct sentinel.
-    private fun sentinelFor(propertyId: Int): Any = when (propertyId) {
-        android.car.VehiclePropertyIds.PARKING_BRAKE_ON,
-        android.car.VehiclePropertyIds.EV_CHARGE_PORT_CONNECTED,
-        android.car.VehiclePropertyIds.NIGHT_MODE -> false
-        else -> 0
-    }
-
     /**
      * On (re)connect, restage every currently-known OK value so the next
      * coalescer tick emits a full snapshot — the Pi must not be left
      * inferring state from delta frames it never received.
      */
     private fun seedInitialSnapshot() {
-        synchronized(pendingLock) {
-            for ((propertyId, sample) in VehicleStateRepository.state.value) {
-                if (sample.status != PropertyStatus.OK) continue
-                val raw = sample.value ?: continue
-                val wire = WireFieldMapper.map(propertyId, raw) ?: continue
-                pendingChanges[wire.field] = wire.value
-            }
-        }
+        vehicleFields.stageLatest(resendAll = true)
         // Discard any pre-connect nav frame and stage only the single latest
         // validated state after `hello` (including an inactive state when no route is active).
         navPublisher.clearPending()
@@ -361,8 +342,10 @@ class BridgeClient(
             val navLine = navPublisher.pollLine()
             if (navLine != null) {
                 if (socketRef.get() !== socket) return@withContext
-                synchronized(writeLock) {
-                    writer.write(navLine)
+                writeLock.withLock {
+                    // Access can be revoked after a large notification was staged.
+                    val permitted = navEnabledProvider() && NavNotificationListenerService.isPermissionGranted(context)
+                    writer.write(if (permitted) navLine else NavFramePublisher.buildFrameJson(NavState(), System.currentTimeMillis()))
                     writer.write("\n")
                     writer.flush()
                 }
@@ -376,7 +359,7 @@ class BridgeClient(
             val line = withTimeoutOrNull(WRITER_POLL_MS) { sendQueue.receive() }
             if (socketRef.get() !== socket) return@withContext
             if (line == null) continue
-            synchronized(writeLock) {
+            writeLock.withLock {
                 writer.write(line)
                 writer.write("\n")
                 writer.flush()
@@ -386,25 +369,32 @@ class BridgeClient(
     }
 
     private fun writeLine(socket: Socket, line: String) {
-        synchronized(writeLock) {
+        writeLock.withLock {
             val out = socket.getOutputStream()
             out.write((line + "\n").toByteArray(Charsets.UTF_8))
             out.flush()
         }
     }
 
-    private fun sendBestEffortGoodbye(reason: String, socket: Socket? = socketRef.get()) {
-        if (socket == null) return
-        try {
-            val frame = JSONObject().apply {
+    private suspend fun finishSocket(socket: Socket, reason: String, screenOff: Boolean = false) =
+        closeBridgeSocket(socket, writeLock) {
+            if (screenOff) {
+                // VHAL did not supply an ignition edge. Flush it before goodbye when possible.
+                val parked = JSONObject().apply {
+                    put("type", "state")
+                    put("ts", System.currentTimeMillis())
+                    put("src", "aaos")
+                    put("fields", JSONObject(mapOf("ignition_state" to "OFF")))
+                }
+                writeLine(socket, parked.toString())
+            }
+            val goodbye = JSONObject().apply {
                 put("type", "goodbye")
                 put("ts", System.currentTimeMillis())
                 put("reason", reason)
             }
-            writeLine(socket, frame.toString())
-        } catch (_: Throwable) {
+            writeLine(socket, goodbye.toString())
         }
-    }
 
     private fun closeSocketQuietly() {
         val s = socketRef.getAndSet(null) ?: return
@@ -419,11 +409,6 @@ class BridgeClient(
         private const val HEARTBEAT_IDLE_MS = 5_000L
         private const val NAV_RENEW_MS = 5_000L
         private const val CONNECT_TIMEOUT_MS = 3_000
-        // Connection-refused on the local AP fails instantly, so fast retries
-        // are cheap: the bridge connects within ~RETRY_MIN_MS of the Pi
-        // daemon starting to listen.
-        private const val RETRY_MIN_MS = 500L
-        private const val RETRY_MAX_MS = 5_000L
         // ~2s of 30Hz frames of headroom for a brief socket stall.
         private const val QUEUE_CAPACITY = 192
         // Parked-mode: how long to let the coalescer/writer flush the final

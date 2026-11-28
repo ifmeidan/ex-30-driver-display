@@ -10,6 +10,10 @@ fed by the same data plumbing as everything else (OBD poller + AAOS bridge
 ![Drive night](modern_ui_preview/5-drive-night-braking.png)
 ![Charging](modern_ui_preview/6-charging-night.png)
 
+### Current drive screen
+
+The stock Qt drive screen uses Inter Variable and displays trip data in the right panel. With `--aaos-nav`, the runner makes the current Maps notification available in memory through `shared.navigation_display()` for display integrations. This 1920 × 480 screenshot was rendered offscreen on a Mac with the normal-cruise demo. [Drive screen](screenshots/pi-modern.png) · [Receiver API](aaos_bridge.md#google-maps-notification-forwarding-nav-frames)
+
 ## Gauges
 
 The brake / power / throttle gauges flanking the speed are **segmented
@@ -27,8 +31,9 @@ the splash starts instantly rather than blocking on the Bluetooth link:
    latency instead of adding boot time. Signed "ifmeidan OS".
 2. **Loading screen** — live status for `VEHICLE DATA` (OBD-II) and
    `CABIN LINK` (AAOS bridge). Advances the moment both connect (min 1.4 s
-   on screen), or after 30 s regardless (AAOS can lag); links keep retrying
-   in background. Both screens carry persistent `OBD` / `AAOS` dot badges
+   on screen), or after 30 s regardless. The runner continues listening while
+   Companion uses its [Wi-Fi retry window](aaos_bridge.md#pi-as-ap-transport).
+   Both screens carry persistent `OBD` / `AAOS` dot badges
    bottom-left — green connected, pulsing amber connecting/lost.
 3. **Dashboard** — drive/charging screens auto-switch on `is_charging`,
    day/night follows AAOS `night_mode` (clock fallback).

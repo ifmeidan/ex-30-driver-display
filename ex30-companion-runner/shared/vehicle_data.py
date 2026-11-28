@@ -5,9 +5,15 @@ a lightweight threading.Lock.  The poller writes individual fields via
 update(); the UI grabs an immutable snapshot on each paint frame.
 """
 
-import threading
+from __future__ import annotations
+
 import copy
+import threading
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from aaos_bridge.navigation_display import NavigationDisplay
 
 
 @dataclass
@@ -74,13 +80,6 @@ class VehicleData:
                                            # STATIC — populated once on connect,
                                            # used by receiver for soc% conversion.
 
-    # ── Experimental opt-in AAOS navigation (`type: "nav"`, separate from telemetry) ──
-    nav_active: bool = False
-    nav_maneuver: str = "none"             # closed enum (turn_left, turn_right, ...)
-    nav_distance: str = ""                 # numeric + unit only (e.g. "300 m")
-    nav_arrival: str = "none"              # closed enum (destination, destination_left, destination_right, none)
-    nav_exit: int = 0                      # roundabout exit 1..9, or 0
-
 
 class SharedVehicleData:
     """Thread-safe wrapper around VehicleData.
@@ -92,6 +91,17 @@ class SharedVehicleData:
     def __init__(self):
         self._data = VehicleData()
         self._lock = threading.Lock()
+        # Kept outside vehicle snapshots so telemetry exporters never see route details.
+        self._navigation_display: NavigationDisplay | None = None
+
+    def navigation_display(self) -> NavigationDisplay | None:
+        """Read the latest Maps notification. None means no current presentation."""
+        with self._lock:
+            return self._navigation_display
+
+    def replace_navigation_display(self, display: NavigationDisplay | None) -> None:
+        with self._lock:
+            self._navigation_display = display
 
     def update(self, **kwargs) -> None:
         """Set one or more fields atomically."""

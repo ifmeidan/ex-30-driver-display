@@ -20,6 +20,7 @@ android {
 
     defaultConfig {
         applicationId = "com.ex30companion"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 32
         // Bumped to 34 for Play Store acceptance (lintVitalRelease enforces
         // ExpiredTargetSdkVersion). Triggers the API-35 foreground-service-type
@@ -79,7 +80,6 @@ kotlin {
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
     implementation("androidx.activity:activity-ktx:1.9.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
@@ -92,6 +92,8 @@ dependencies {
     implementation("androidx.car.app:app-automotive:1.7.0")
 
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }
 
 // Phase 2 read-only invariant: fail the build if any vehicle-property write

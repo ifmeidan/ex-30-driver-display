@@ -1,6 +1,6 @@
 # AAOS ↔ Pi Bridge Protocol
 
-**Version**: 1.1
+**Navigation format**: complete Maps notification presentations on this branch. The vehicle telemetry `hello.schema_version` remains `1`.
 **Direction**: car → Pi only. Pi never sends to car.
 **Transport**: WiFi TCP, line-delimited JSON. BT SPP fallback (later phase) uses
 the same JSON framing over the serial stream.
@@ -10,25 +10,18 @@ the same JSON framing over the serial stream.
 ## Connection
 
 - Pi runs a TCP server on port **7878** bound to `0.0.0.0`.
-- AAOS app connects on app launch and on every network availability change.
+- The AAOS app uses the configured Wi-Fi network for its Pi connection.
 - One connection at a time. Server drops the previous connection if a new one
   arrives.
-- App reconnects with exponential backoff: 1s, 2s, 4s, 8s, 16s, capped at 30s.
-  Backoff resets to 1s after a successful `hello` ack window (≥10s connected).
+- Automatic attempts after startup, wake or a dropped connection start after 15 seconds and repeat at five-second intervals for up to 30 more seconds. A successful connection ends the retry window. **Save and connect** starts a manual attempt immediately.
 
 ## Framing
 
-One JSON object per line, terminated by `\n`. UTF-8. Max line length 4 KB. Lines
-longer than that are dropped on both sides with a warning log. The sender
-guarantees each `state` frame fits — the 13-field cut is well under 1 KB even
-with all fields present.
+Frames are UTF-8 JSON objects terminated by a newline. Including that newline, a navigation frame can use up to 192 KiB. The limit for other frames is 4 KiB.
 
 ## Backpressure
 
-Sender keeps a bounded send queue (capacity 64 frames). On overflow, the oldest
-queued frame is dropped and a `WARN` logged with the dropped frame's `ts`. This
-keeps a stalled socket from growing memory unbounded if the Pi disappears
-mid-frame and the OS write buffer fills.
+The telemetry queue holds up to 192 frames and discards its oldest frame on overflow. The navigation publisher separately coalesces changes and renewals to send the latest notification state.
 
 ## Message types
 
@@ -38,23 +31,20 @@ mid-frame and the OS write buffer fills.
 {
   "type": "hello",
   "ts": 1714723200000,
-  "app_version": "1.0.0",
+  "app_version": "1.0.8",
   "schema_version": 1,
-  "fields_subscribed": ["speed_aaos", "soc_aaos", "gear", "..."]
+  "fields_subscribed": ["speed_aaos", "soc_aaos", "gear"]
 }
 ```
 
-`fields_subscribed` lists the wire field names the app is *currently capable of
-emitting* (i.e. property registered successfully and at least one sample seen,
-or registered and waiting). Pi can use this to detect coverage drops between
-runs (e.g. a Volvo OTA that revokes a permission).
+`fields_subscribed` lists properties with an available, mappable vehicle sample at the time of the handshake. A property can first appear later in a `state` frame, including after the driver grants vehicle access.
 
 VIN/make/model are not included — the v1 cut does not include
 `CAR_IDENTIFICATION` and adding it just for `hello` is out of scope.
 
 ### `state` — property update batch
 
-Emitted on every 100ms tick that has at least one field changed since the last
+Emitted on every 33 ms tick that has at least one field changed since the last
 `state` frame. Coalesces multiple updates within the tick window: the latest
 value per field wins. If nothing changed in the tick, no `state` is sent.
 
@@ -79,9 +69,7 @@ value per field wins. If nothing changed in the tick, no `state` is sent.
 The `"src": "aaos"` tag is mandatory. Pi receiver uses it to distinguish from
 OBD2-sourced updates and to log into `aaos_bridge_YYYYMMDD.jsonl` separately.
 
-Only fields that **changed** since the last `state` frame are included. Pi must
-treat absent fields as "unchanged", not "unknown". Initial values arrive in the
-first `state` frame after `hello`.
+The sender stages all available values after `hello`. Later batches carry changes and the first reading after a property becomes available again. The Pi keeps the last value for fields omitted from a batch.
 
 ### `heartbeat` — when nothing changed for 5s
 
@@ -89,99 +77,38 @@ first `state` frame after `hello`.
 { "type": "heartbeat", "ts": 1714723205000 }
 ```
 
-If the Pi receives no `state` or `heartbeat` for 15s, it marks AAOS source as
-**stale** and the UI greys out AAOS-derived tiles.
+After 15 seconds without an accepted telemetry or connection frame, the Pi marks the AAOS vehicle feed stale. The stock dashboard blanks the speed and hides the range. Each field's behavior is documented in the [receiver guide](../../ex30-companion-runner/docs/aaos_bridge.md).
 
-### `nav` — experimental opt-in turn-by-turn maneuver update
+### `nav` — the current Google Maps navigation notification
 
-Emitted **only** when the user explicitly enables the `Nav` opt-in toggle in the
-AAOS app and grants notification listener access, for ongoing navigation
-guidance from Google Maps (`com.google.android.apps.maps`) and its final update. Kept
-strictly separate from `state` vehicle telemetry, vehicle `heartbeat` scheduling,
-and wall-clock sync.
+The driver chooses a local Pi host, turns on **Google Maps navigation** and grants Android Notification Access. The Pi receiver enables this feature with `--aaos-nav`. Install both ends from this branch. The switch authorizes sending notification content to that host, including road and destination names, distance, ETA and imagery. Upgrading from token-only directions requires a fresh opt-in.
+
+Each active frame replaces the previous presentation in its entirety. Field names preserve where each value appeared in the Android notification. For example, if the posted title is a distance and the route summary is in subtext, the receiver gets both original strings:
 
 ```json
-{
-  "type": "nav",
-  "ts": 1714723202500,
-  "src": "aaos",
-  "nav": {
-    "active": true,
-    "maneuver": "turn_right",
-    "distance": "300 m",
-    "arrival": "none",
-    "exit": 0
-  }
-}
+{"type":"nav","src":"aaos","ts":1714723202500,"active":true,"notification":{"title":"0.8 mi","text":"Exit 399 Shoreline Blvd","subText":"4 min · 1.6 mi · 1:12 PM ETA"}}
 ```
 
-- **Opt-in on both ends (default off):**
-  - AAOS app: `Nav: OFF` button in `MainActivity` (`BridgeSettings.navEnabled`,
-    default `false`). Tapping enables the toggle and opens AAOS Notification
-    Access settings (`Nav: Grant` until granted, `Nav: ON` once active; tap when
-    `ON` or long-press resets to `Nav: OFF` and clears state).
-  - Pi receiver: `AaosBridgeReceiver(..., nav_enabled=False)` / `main.py --aaos-nav`
-    (default `False`).
-- **Source & field constraints:**
-  - Pre-filtered to ongoing navigation guidance notifications from
-    `com.google.android.apps.maps` (group summaries and non-guidance categories
-    are rejected before content inspection).
-    A dismissible update to the tracked notification can publish an explicit
-    arrival once. Removal clears guidance. A bitmap arrow can supply a cue only
-    when it exactly matches a single maneuver among named bitmap drawables in
-    the installed Maps package, at the same size and color. Unrecognized,
-    opaque, multicolor or ambiguous images leave the maneuver unknown.
-  - `maneuver` is a closed enum (`straight`, `turn_left`, `turn_right`,
-    `slight_left`, `slight_right`, `sharp_left`, `sharp_right`, `uturn`,
-    `roundabout`, `merge`, `exit_left`, `exit_right`, `destination`, `none`).
-    When direction is unknown, `maneuver` is `"none"` so no arrow is shown.
-  - `distance` carries only verified next-maneuver distance + unit (e.g.
-    `"300 m"`, `"3.7 mi"`, `"1,2 km"`). Route-total / ETA / remaining-distance
-    clauses are excluded.
-  - `arrival` is a closed enum (`destination`, `destination_left`,
-    `destination_right`, `none`) indicating arrival or which side of the road
-    the destination is on.
-  - `exit` (`1..9`, or `0`) is populated only for `roundabout` maneuvers.
-- **Reconnect, renewal & timeout contract:**
-  - The sender coalesces turn updates. If Maps removes an explicit arrival
-    before the connected writer delivers it, the writer sends that arrival
-    once, followed by the current cue from any remaining eligible Maps route
-    or an inactive frame when guidance has ended. Opt-out discards any pending arrival.
-    On connect/reconnect, immediately after `hello`, the sender
-    revalidates live `activeNotifications` and sends only the single latest
-    validated state (including `active: false` when no route is active).
-  - While a cue is active, the sender revalidates against live
-    `activeNotifications` every 5s and renews the frame only if the notification
-    is still present and permitted.
-  - Receiver enforces an independent 15s `nav_stale_after_s` timeout (unaffected
-    by vehicle `heartbeat` frames) and clears any previous session's cue on new
-    connect, `hello`, `goodbye`, or disconnect.
-- **Privacy & Pi diagnostic switch:**
-  - Street names, destination names/addresses, ETA, and raw notification text
-    are **never** stored, sent on the wire, or written to
-    `aaos_bridge_YYYYMMDD.jsonl` or drive CSV logs.
-  - Passing `--aaos-nav-diag` (`nav_diag=True`, default `False`) on the Pi logs
-    only sanitized state transitions (`nav state: active=True maneuver=... distance=... arrival=... exit=...`)
-    and clear reasons (`nav cleared: reason=...`).
-  - With Nav enabled, the parked **Nav Debug** screen can separately enable
-    recording on the head unit. It retains the latest 500 local guidance and
-    diagnostic events for review after the drive. The history works offline
-    and adds no fields or messages to the bridge protocol.
-  - For on-device diagnosis, enable `adb shell setprop log.tag.Ex30Nav DEBUG`
-    and read `adb logcat -s Ex30Nav:D`. The listener logs canonical cues from
-    accepted posts even while the bridge is disconnected. For unknown maneuvers
-    it logs which fields exist and the Android icon types, with no notification
-    text. Set the tag to `INFO` to turn this off.
+- `title`, `text`, `subText`, `summaryText`, `bigTitle`, `bigText`, `infoText`, `ticker`, `settingsText`, `pictureDescription`, `carTitle` and `carText` hold posted text when available. `textLines`, `renderedTexts`, `descriptions` and `actionLabels` preserve lists. An ETA can appear within the original localized summary string.
+- `images` contains displayable PNGs with `source`, `width`, `height`, base64 `png` and, when available, a `resource` name. Sources include the maneuver image view, large and small icons, car-specific versions, expanded pictures, visible view images and action artwork. Each image retains its aspect ratio within 128 × 128 pixels. A receiver can draw the supplied artwork directly.
+- Optional `whenMillis`, `number` and `color` preserve the notification timestamp, badge count and Android accent color. `whenMillis` describes the notification itself. Maps may publish the route ETA separately in its text.
+- `extras` carries other portable scalar fields, bounded scalar lists, or nested bundles supplied by Maps. Executable Android actions, binders and private object handles stay in the Android process. A notification can supply only text, only an image, or an empty object.
+- Text is limited to 1,024 UTF-16 units per value, with up to 16 items per list and 12 images. The presentation has a 175 KiB sender budget. The optional `truncated` flag marks data that exceeded a limit or could not be read. The sender reserves space for text and portable extras before adding pictures.
+- Only ongoing, non-group-summary navigation notifications from Google Maps can establish a route. A final notification belonging to that route is forwarded as posted. Removal sends `{"type":"nav","src":"aaos","ts":1714723210000,"active":false}` when no other current route remains. An inactive frame clears the Pi presentation, regardless of whether guidance ended through arrival or cancellation.
+- Maps can continue posting a current-road notification after the user exits turn-by-turn navigation. This replaces the previous step and drops its ETA and turn image. `active` describes the presence of a qualifying Maps notification.
+- The sender forwards the latest complete snapshot, coalescing updates when necessary. It rechecks live notifications on reconnect and every five seconds during navigation. The Pi clears its in-memory copy on disconnect, a new session, a clear frame or 15 seconds without navigation renewal. Vehicle heartbeats do not renew it.
+- Read the presentation on the Pi with `shared.navigation_display()`. It returns `None` when inactive. Otherwise `.as_dict()` returns a detached copy of the notification. Pi bridge JSONL, diagnostics and drive CSV exclude the notification.
+
+
+To rerun the local protocol tests, run `python3 -m pytest tests/test_aaos_bridge.py` from `ex30-companion-runner` and `./gradlew :app:testDebugUnitTest` from `ex30-companion-aaos`. With an AAOS emulator connected, `./gradlew :app:connectedDebugAndroidTest` also exercises Android notification text, accessibility labels and bitmap capture. The receiver tests use real TCP sockets, compare text and image bytes and check the receiver logs and drive CSV for notification content.
 
 ### `goodbye` — clean disconnect (best effort)
 
 ```json
-{ "type": "goodbye", "ts": 1714723210000, "reason": "app_paused" }
+{ "type": "goodbye", "ts": 1714723210000, "reason": "parked_screen_off" }
 ```
 
-Reasons: `app_paused`, `app_destroyed`, `network_lost`, `manual_reconnect`,
-`parked_ignition_ACC`, `parked_ignition_OFF`, `parked_ignition_LOCK`,
-`parked_screen_off`.
+The sender uses `app_destroyed`, `parked_ignition_ACC`, `parked_ignition_OFF`, `parked_ignition_LOCK` or `parked_screen_off`. When a connection breaks, the receiver may observe only the socket closing.
 
 ---
 
@@ -208,8 +135,7 @@ WiFi network request, and unsubscribe every VHAL property except
 IGNITION_STATE and EV_CHARGE_PORT_CONNECTED.
 
 Ignition ON/START, screen on, or charge-port connection can wake the bridge.
-After ten seconds it requests Wi-Fi in the background. Once the configured
-link is available it reconnects and sends `hello` and a fresh snapshot.
+The first background request is 15 seconds after wake. Unsuccessful attempts retry at 5-second intervals through 45 seconds after wake. Once the configured link connects, the bridge sends `hello` and a fresh snapshot.
 
 ---
 
@@ -263,32 +189,26 @@ should treat any nonzero value it sees as authoritative for that session.
 - Bind TCP server on `0.0.0.0:7878`.
 - One connection at a time; on new connect, drop old.
 - Per-line JSON parse; bad lines dropped with `WARNING` log.
-- Validate `type`, `ts`, `src`, and (for `state`) `fields` is a dict.
-- Log every accepted message to `logs/aaos_bridge_YYYYMMDD.jsonl` on the Pi,
-  one line per message.
+- Dispatch supported frame types. Apply allowlisted vehicle fields from the `state.fields` object. Validate the navigation source, active flag and notification fields before publishing a navigation update.
+- Write accepted vehicle telemetry and connection events to
+  `logs/aaos_bridge_YYYYMMDD.jsonl`. Keep navigation entirely in memory.
 - `state.fields` → `SharedVehicleData.update(**fields)`. The Pi side is
   responsible for mapping the wire field names onto its internal schema; this
   protocol does not require Pi-side suffix stripping.
-- Track last-message timestamp per source; if AAOS goes >15s without a message,
-  mark stale and set `vehicle_data.aaos_stale = True`.
+- Set `vehicle_data.aaos_stale = True` after 15 seconds without a vehicle telemetry or connection frame. The navigation timeout runs independently.
 
 ## Pi-side wall-clock sync (informative)
 
 The Pi has no RTC battery and is offline outside the car, so it relies on
 frame `ts` (epoch ms, `System.currentTimeMillis` on the sender) to discipline
 its own system clock. The sender doesn't need to do anything special — just
-keep emitting wall-clock `ts` in every frame. See
-`ex30-companion-runner/docs/aaos_bridge.md` "Wall-clock sync" for the Pi
-implementation. If we ever switch the sender to a monotonic source, the Pi
-loses its only time reference, so wall-clock is load-bearing here.
+keep emitting wall-clock `ts` in every frame. The receiver uses the timestamps from vehicle and connection frames for clock sync. [Pi clock implementation](../../ex30-companion-runner/docs/aaos_bridge.md#wall-clock-sync)
 
 ## Security notes
 
-The current build (including the closed beta on Play) ships **plain TCP**
-— acceptable because the transport is the user's own Pi AP with no
-internet upstream, and the stream is read-only vehicle telemetry. Pick
-your own AP passphrase at install; the default documented in this
-repository is public knowledge.
+The bridge uses **plain TCP** over the user's local Wi-Fi network. With Nav
+enabled, this connection also carries road names, ETA and notification images.
+Set your own Pi access-point passphrase during installation.
 
 Implemented:
 

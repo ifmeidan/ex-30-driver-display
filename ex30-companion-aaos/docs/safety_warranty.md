@@ -47,10 +47,9 @@ runnable checks listed below.
 
 ## Operational safety
 
-- Live data view in the app UI is **parked-only** (driver-distraction rule).
-- App requests permissions at launch, never silently. If user denies a permission,
-  the corresponding fields are reported as "denied" — no shadow workarounds.
-- Crash → reconnect with backoff, no state mutation.
+- The head unit offers parked setup for Wi-Fi and optional Google Maps forwarding. Vehicle readings travel to the selected Pi.
+- The driver grants speed and energy access during setup. The bridge sends available properties and can add newly granted fields while connected. Sharing Maps guidance also requires the driver's switch and Android Notification Access.
+- The bridge starts automatic attempts 15 seconds after startup, wake or loss of the connection, then retries every five seconds through 45 seconds. [Connection protocol](../pi_bridge/protocol.md#connection)
 - The Pi bridge is one-way (car → Pi). The Pi cannot push commands or property
   writes back. If we ever want bidirectional, that's a separate review with the
   user — not a quiet upgrade.

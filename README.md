@@ -36,6 +36,7 @@ What the project set out to do, and where each item landed:
 | Trip computer (distance, kWh, efficiency, regen, range-to-10 %) | ✅ live, persists across power cycles |
 | Charging screen with live kW + charging curve | ✅ live, auto-switches on plug-in |
 | Day / night theme | ✅ live (follows the car's own `NIGHT_MODE`) |
+| Google Maps guidance on the local branch | Optional AAOS notification forwarding to the Pi receiver. Display integrations can read the current text, ETA and Maps artwork from memory. [Setup and upgrade instructions](SETUP.md#share-google-maps-navigation) |
 | TPMS (4 wheels) | ✅ read out successfully during research; not on-screen |
 | 12 V battery voltage | ✅ confirmed (adapter `ATRV`), not currently on-screen |
 | Turn signals | ⬜ open — not exposed on OBD2 gateway or granted AAOS property |

@@ -182,8 +182,8 @@ only returns after a power cycle.
 
 ## 7. Configure the app (one-time, while parked)
 
-1. Power on the receiver and open **EX30 Companion**. Enter the Pi host
-   (`192.168.4.1` by default). Tap **Wi-Fi** and enter the exact network
+1. Power on the receiver and open **EX30 Companion → Wi-Fi settings**. Enter the Pi host
+   (`192.168.4.1` for the access point created in step 4) and the exact network
    name (`ex30-pi` or your custom SSID). For the Pi setup in step 4, select
    **WPA2 password required** and enter your passphrase. Leave that option
    unchecked for an open access point.
@@ -194,25 +194,26 @@ only returns after a power cycle.
    Pi network, the bridge can connect immediately.
 
    In car Wi-Fi settings, make sure the Pi network is saved with **Auto-connect**
-   enabled. If upgrading from 1.0.7, **Connect** uses the existing app profile.
-   If the network is missing from the car's saved networks, tap **Wi-Fi → Add
+   enabled. An existing saved app profile can be reused.
+   If the network is missing from the car's saved networks, tap **Wi-Fi settings → Add
    to car Wi-Fi**. Some AAOS versions show a blank **Add network** form where
    you enter the SSID, security type and password. Choose **Stay connected**
    if the car asks about the Pi's internet-free network.
 
-   On each start or wake the bridge waits ten seconds, then connects to the
-   Pi when Android selects that SSID. A late receiver can come online after
-   the delay. Retries run in the background. If Wi-Fi is off, turn it on in
-   car settings. Android decides when a saved network is eligible for auto-connect.
+   On startup, wake or loss of an established connection, the first automatic
+   attempt is at 15 seconds. While the receiver is unavailable, Companion
+   retries every 5 seconds for the next 30 seconds. A successful connection
+   ends the retries. A newly available Wi-Fi link can still reconnect later.
+   If Wi-Fi is off, turn it on in car settings. Android decides when a saved
+   network is eligible for auto-connect.
 
 3. **Grant the car permissions** when prompted (a one-time consolidated
    prompt): vehicle **speed** and **energy** are "dangerous"-tier on
    AAOS and need explicit approval; the rest are granted at install.
-   Also allow **notifications** — the bridge runs as a foreground
-   service and AAOS requires its status notification.
+   Companion starts forwarding newly granted properties on the existing connection.
 4. **Keep the app alive in the background** — this matters. In car
    Settings → Apps → EX30 Companion:
-   - **Notifications**: allowed (the foreground service depends on it),
+   - Enable **Notifications** to see the foreground bridge service's status notification.
    - **Battery / App power management** (naming varies by head-unit
      software version): set to **Unrestricted / Not optimized**, so the
      system never puts the bridge service to sleep mid-drive.
@@ -223,19 +224,11 @@ network in car Settings → Network → WiFi. Choose **Stay connected** if
 Android reports that it has no internet. Existing host-only setups and
 versions showing only a host field use this method.
 
-### Review navigation after a drive
+### Share Google Maps navigation
 
-While parked, enable **Nav** and grant Android Notification Access. Open
-**Nav Debug** and turn on **Record navigation on this device** before starting
-the route. Recording
-continues while the app screen is closed and also works when the Pi is offline.
+Use the Companion and Pi runner from this local branch together. On the Pi, launch the runner with `--aaos-nav`. While parked, configure the host in **Wi-Fi settings**, turn on **Google Maps navigation** and allow Companion in Android's **Notification Access** settings. Drivers upgrading from a version that sent maneuver codes must enable sharing again.
 
-After parking, open **Nav Debug** again to scroll through the latest 500
-events. Each entry shows what Companion could read, including cases where
-only a distance was available or the maneuver was unrecognized. For an
-unrecognized cue, the entry lists which fields or icon types Maps supplied.
-You can stop recording and still review the saved entries. **Clear history**
-removes them from the head unit.
+Start guidance in Google Maps. A display integration can read the current notification through `shared.navigation_display()`, including street or destination names, ETA and turn artwork when Maps supplies them. The stock Qt dashboard currently displays vehicle telemetry. Turning the switch off clears the guidance. [Wire fields and receiver API](ex30-companion-aaos/pi_bridge/protocol.md#nav--the-current-google-maps-navigation-notification)
 
 ## 8. First drive checklist
 
@@ -256,12 +249,12 @@ removes them from the head unit.
 |---|---|
 | `VEHICLE DATA` never connects | `sudo systemctl status rfcomm-bind`; re-pair with `bluetoothctl` (PIN `1234`); car must be awake |
 | `CABIN LINK` never connects | Check receiver power, the configured host, and the connected SSID in car Wi-Fi settings. For a named profile, also check device Location and Companion's precise, all-the-time location permission. |
+| The Pi started listening after the automatic retries ended | With the Pi ready and the car parked, tap **Wi-Fi settings → Save and connect** for an immediate attempt. **Wi-Fi available** means the car found a matching network. A `hello` in the Pi's bridge JSONL confirms the receiver connection. |
+| A navigation integration shows no guidance or turn arrow | Check the sharing switch, Notification Access, the runner’s `--aaos-nav` flag and an active Maps route. An active notification may contain only text, or only the current road. Read the available fields via the receiver API. |
 | The car joins a different network | Open the saved Pi network in car Wi-Fi settings and check **Auto-connect**. Select the Pi network manually if the head unit continues to prefer another saved network. |
 | Display blank | `journalctl -u driver-display -f`; HDMI ribbon seated? `display_auto_detect=0` present in `/boot/firmware/config.txt`? cage needs seatd — `systemctl status seatd` |
 | Clock wrong on the display | `./scripts/install_clock_sync.sh` run? Timezone set? It corrects within seconds of the first AAOS frame |
 | Speed shows `–` | The AAOS bridge is stale (15 s without frames) — speed is AAOS-only by design (see the README source table). Check the AAOS dot bottom-left, the head unit's WiFi, and the app's battery-optimization setting |
 | Values look stale | Only the power/regen gauge falls back to OBD2 when the bridge is stale; SoC/ambient hold their last value and range hides. Brake, battery temp and odometer are always OBD2 |
 
-For deeper debugging, both sides log: `logs/` on the Pi (bridge frames
-as JSONL, app log), and `adb logcat` on the head unit if you're enrolled
-as a developer on your own car.
+The Pi records connection events and vehicle telemetry in `logs/aaos_bridge_YYYYMMDD.jsonl`. The current Maps notification stays in memory and is excluded from Pi logs and drive CSVs.

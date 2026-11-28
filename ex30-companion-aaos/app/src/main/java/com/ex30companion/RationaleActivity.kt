@@ -20,7 +20,8 @@ class RationaleActivity : AppCompatActivity() {
 
     private val launcher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ ->
+    ) { grants ->
+        if (grants.containsValue(true)) BridgeService.start(this)
         finish()
     }
 

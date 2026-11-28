@@ -3,30 +3,20 @@ package com.ex30companion
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.Locale
 
-/**
- * Minimal, privacy-preserving turn-by-turn snapshot.
- *
- * Intentionally excludes street names, raw notification strings, and ETA:
- * only the canonical maneuver token, verified next-maneuver distance string,
- * arrival/destination-side token, and roundabout exit number (1..9) are
- * retained in memory or sent on the wire.
- */
-data class NavState(
-    val active: Boolean = false,
-    val maneuver: String = "none",
-    val distance: String = "",
-    val arrival: String = "none",
-    val exitNumber: Int = 0,
-)
+/** The JSON object is produced by MapsNotificationPresentation and held only in memory. */
+data class NavState(val presentationJson: String? = null, val finalUpdate: Boolean = false) {
+    val active: Boolean get() = presentationJson != null
+
+    override fun toString(): String = "NavState(active=$active, finalUpdate=$finalUpdate)"
+}
 
 data class VersionedNavState(
     val seq: Long = 0L,
     val state: NavState = NavState(),
     // A live refresh can observe a clear or a direct fallback after removal.
-    val arrivalBeforeRemoval: NavState? = null,
-    val removedArrivalSeq: Long = -1L,
+    val finalBeforeRemoval: NavState? = null,
+    val removedFinalSeq: Long = -1L,
 )
 
 object NavStateRepository {
@@ -93,15 +83,15 @@ object NavStateRepository {
             val v = if (_state.value != state) {
                 mutationSeq += 1L
                 val previous = _versioned.value
-                val arrival = previous.state.takeIf {
-                    (!state.active || trackedKeyRemoved) && it.maneuver == "destination" && it.arrival != "none"
+                val finalState = previous.state.takeIf {
+                    (!state.active || trackedKeyRemoved) && it.finalUpdate
                 }
                 // An empty snapshot may precede the ordered removal callback. Carry
-                // its existing marker into the fallback using the same arrival sequence.
+                // its existing marker into the fallback using the same final update sequence.
                 val carry = trackedKeyRemoved && !previous.state.active
                 VersionedNavState(mutationSeq, state,
-                    arrival ?: previous.arrivalBeforeRemoval.takeIf { carry },
-                    if (arrival != null) previous.seq else if (carry) previous.removedArrivalSeq else -1L,
+                    finalState ?: previous.finalBeforeRemoval.takeIf { carry },
+                    if (finalState != null) previous.seq else if (carry) previous.removedFinalSeq else -1L,
                 ).also {
                     _versioned.value = it
                     _state.value = state
@@ -156,27 +146,27 @@ class NavFramePublisher(
     private var lastStagedSeq: Long = -1L
     private var lastStagedState: NavState? = null
     private var pendingLine: String? = null
-    private var arrivalLine: String? = null
-    private var handledArrivalSeq: Long = -1L
+    private var finalLine: String? = null
+    private var handledFinalSeq: Long = -1L
 
-    private fun stageRemovedArrival(versioned: VersionedNavState) {
+    private fun stageRemovedFinal(versioned: VersionedNavState) {
         if (versioned.seq <= lastStagedSeq) return
-        val arrival = versioned.arrivalBeforeRemoval
-        if (arrival == null) {
-            arrivalLine = null
-        } else if (versioned.removedArrivalSeq > handledArrivalSeq) {
-            handledArrivalSeq = versioned.removedArrivalSeq
-            val alreadyWritten = lastStagedSeq == handledArrivalSeq && lastStagedState == arrival && pendingLine == null
-            arrivalLine = if (alreadyWritten) null else buildFrameJson(arrival, nowMs())
+        val finalState = versioned.finalBeforeRemoval
+        if (finalState == null) {
+            finalLine = null
+        } else if (versioned.removedFinalSeq > handledFinalSeq) {
+            handledFinalSeq = versioned.removedFinalSeq
+            val alreadyWritten = lastStagedSeq == handledFinalSeq && lastStagedState == finalState && pendingLine == null
+            finalLine = if (alreadyWritten) null else buildFrameJson(finalState, nowMs())
         }
     }
 
     fun stageChange(versioned: VersionedNavState, optedIn: Boolean): Boolean = synchronized(lock) {
         if (versioned.seq < lastStagedSeq) return false
         val effective = if (optedIn) versioned.state else NavState()
-        if (optedIn) stageRemovedArrival(versioned) else arrivalLine = null
+        if (optedIn) stageRemovedFinal(versioned) else finalLine = null
         lastStagedSeq = versioned.seq
-        if (effective == lastStagedState && pendingLine == null && arrivalLine == null) return false
+        if (effective == lastStagedState && pendingLine == null && finalLine == null) return false
         lastStagedState = effective
         pendingLine = buildFrameJson(effective, nowMs())
         true
@@ -190,7 +180,7 @@ class NavFramePublisher(
         if (!optedIn || !versioned.state.active) return false
         // Discard if a newer mutation occurred after the renewal read the state.
         if (versioned.seq < lastStagedSeq || versioned.seq != latestRepoSeq) return false
-        stageRemovedArrival(versioned)
+        stageRemovedFinal(versioned)
         lastStagedSeq = versioned.seq
         lastStagedState = versioned.state
         pendingLine = buildFrameJson(versioned.state, nowMs())
@@ -207,8 +197,8 @@ class NavFramePublisher(
             return false
         }
         if (versioned.seq != latestRepoSeq || versioned.seq < lastStagedSeq) return false
-        arrivalLine = null
-        handledArrivalSeq = maxOf(handledArrivalSeq, versioned.seq)
+        finalLine = null
+        handledFinalSeq = maxOf(handledFinalSeq, versioned.seq)
         lastStagedSeq = versioned.seq
         lastStagedState = versioned.state
         pendingLine = buildFrameJson(versioned.state, nowMs())
@@ -216,8 +206,8 @@ class NavFramePublisher(
     }
 
     fun stageOptOutClear(clearVersion: VersionedNavState): Boolean = synchronized(lock) {
-        arrivalLine = null
-        handledArrivalSeq = maxOf(handledArrivalSeq, clearVersion.seq)
+        finalLine = null
+        handledFinalSeq = maxOf(handledFinalSeq, clearVersion.seq)
         lastStagedSeq = maxOf(lastStagedSeq, clearVersion.seq)
         val empty = NavState()
         lastStagedState = empty
@@ -226,8 +216,8 @@ class NavFramePublisher(
     }
 
     fun pollLine(): String? = synchronized(lock) {
-        arrivalLine?.let {
-            arrivalLine = null
+        finalLine?.let {
+            finalLine = null
             return it
         }
         val line = pendingLine
@@ -236,32 +226,19 @@ class NavFramePublisher(
     }
 
     fun clearPending() = synchronized(lock) {
-        arrivalLine = null
+        finalLine = null
         pendingLine = null
         lastStagedState = null
     }
 
     companion object {
-        private fun escapeJson(s: String): String = buildString(s.length + 4) {
-            for (ch in s) {
-                when (ch) {
-                    '\\' -> append("\\\\")
-                    '"' -> append("\\\"")
-                    '\n' -> append("\\n")
-                    '\r' -> append("\\r")
-                    '\t' -> append("\\t")
-                    else -> append(ch)
-                }
-            }
-        }
-
         fun buildFrameJson(nav: NavState, tsMs: Long): String {
-            val act = nav.active
-            val man = escapeJson(if (act) nav.maneuver else "none")
-            val dist = escapeJson(if (act) nav.distance else "")
-            val arr = escapeJson(if (act) nav.arrival else "none")
-            val ex = if (act) nav.exitNumber else 0
-            return """{"type":"nav","ts":$tsMs,"src":"aaos","nav":{"active":$act,"maneuver":"$man","distance":"$dist","arrival":"$arr","exit":$ex}}"""
+            val presentation = nav.presentationJson
+            return if (presentation == null) {
+                """{"type":"nav","src":"aaos","ts":$tsMs,"active":false}"""
+            } else {
+                """{"type":"nav","src":"aaos","ts":$tsMs,"active":true,"notification":$presentation}"""
+            }
         }
     }
 }
@@ -281,7 +258,6 @@ object NavNotificationSelector {
     private val lock = Any()
     private val firstSeenKeys = linkedSetOf<String>()
     private var currentKey: String? = null
-    private var consumedFinalKey: String? = null
 
     fun currentTrackedKey(): String? = synchronized(lock) { currentKey }
 
@@ -290,461 +266,32 @@ object NavNotificationSelector {
         firstSeenKeys.add(key)
         if (firstSeenKeys.indexOf(key) < firstSeenKeys.indexOf(currentKey)) return false
         currentKey = key
-        consumedFinalKey = null
         true
     }
 
-    /** Non-ongoing guidance cannot establish ownership or renew a delivered arrival. */
-    fun canReadFinal(key: String): Boolean = synchronized(lock) {
-        key == currentKey && key != consumedFinalKey
-    }
-
-    fun consumeFinal(key: String): Boolean = synchronized(lock) {
-        if (key != currentKey || key == consumedFinalKey) return false
-        consumedFinalKey = key
-        true
-    }
-
-    fun selectActive(
-        candidates: List<Pair<String, NavState>>,
-        finalReplacementKeys: Set<String> = emptySet(),
-    ): Pair<String?, NavState> = synchronized(lock) {
-        // The framework snapshot can already be empty while the final post and
-        // removal callbacks are queued. Forget ownership only on ordered removal,
-        // a newer route, or reset. Absence still clears the live wire state.
+    fun selectActive(ongoingKeys: List<String>, finalKeys: Set<String> = emptySet()): String? = synchronized(lock) {
+        // Framework snapshots can change before their corresponding callbacks arrive.
+        // A dismissible update only belongs to a route previously seen as ongoing.
         val tracked = currentKey
-        val ongoingKeys = candidates.map { it.first }
         firstSeenKeys.addAll(ongoingKeys)
-        val pinned = candidates.firstOrNull { it.first == tracked }
-        if (pinned != null) return pinned
-        val newest = candidates.maxByOrNull { firstSeenKeys.indexOf(it.first) }
-        if (newest != null && firstSeenKeys.indexOf(newest.first) > firstSeenKeys.indexOf(tracked)) {
-            currentKey = newest.first
-            consumedFinalKey = null
+        if (tracked in ongoingKeys) return tracked
+        val newest = ongoingKeys.maxByOrNull { firstSeenKeys.indexOf(it) }
+        if (newest != null && firstSeenKeys.indexOf(newest) > firstSeenKeys.indexOf(tracked)) {
+            currentKey = newest
             return newest
         }
-        tracked?.takeIf { it in finalReplacementKeys } to NavState()
+        tracked?.takeIf { it in finalKeys }
     }
 
     fun remove(key: String): Boolean = synchronized(lock) {
         val removedOwner = currentKey == key
         firstSeenKeys.remove(key)
         if (removedOwner) currentKey = null
-        if (consumedFinalKey == key) consumedFinalKey = null
         removedOwner
     }
 
     fun reset() = synchronized(lock) {
         firstSeenKeys.clear()
         currentKey = null
-        consumedFinalKey = null
-    }
-}
-
-/**
- * Extracts next-maneuver direction, verified next-maneuver distance,
- * arrival/destination-side cues, and roundabout exit numbers from Google Maps
- * navigation notification fields (English and Turkish), discarding street
- * names and route-summary metadata immediately.
- *
- * Uses portable Unicode letter/digit lookarounds (`(?<![\p{L}\p{N}_])` and
- * `(?![\p{L}\p{N}_])`) instead of the JVM-only `(?U)` inline flag, which
- * throws `PatternSyntaxException` on Android's ICU regex engine.
- */
-object NavNotificationParser {
-
-    private val TR_LOCALE = Locale("tr", "TR")
-
-    // Portable Unicode word boundaries valid on both Android ICU and desktop JVM.
-    private const val WB = """(?<![\p{L}\p{N}_])"""
-    private const val WE = """(?![\p{L}\p{N}_])"""
-
-    private val DISTANCE_REGEX = Regex(
-        """$WB(\d+(?:[.,]\d+)?\s*(?:km|m|mi|ft|yd))$WE""",
-        RegexOption.IGNORE_CASE,
-    )
-
-    private val PURE_DISTANCE_REGEX = Regex(
-        """^\s*\d+(?:[.,]\d+)?\s*(?:km|m|mi|ft|yd)\s*$""",
-        RegexOption.IGNORE_CASE,
-    )
-
-    // Route-level / ETA / remaining-distance clauses that must never be treated
-    // as a next-turn distance, turn direction, or arrival cue.
-    private val ROUTE_SUMMARY_REGEX = Regex(
-        """$WB(?:\d+\s*(?:min|mins|minute|minutes|hr|hrs|hour|hours|dk|dakika|saat)|eta|remaining|kalan|trip\s+length|route\s+length|total|toplam|(?:distance\s+)?to\s+(?:your\s+|the\s+)?destination|from\s+(?:your\s+|the\s+)?destination|\d+(?:[.,]\d+)?\s*(?:km|m|mi|ft|yd)\s+(?:away|left|remaining|kalan|uzakta)|(?:destination|hedef|hedefiniz|var[ıi][şs])\s+is\s+\d+(?:[.,]\d+)?\s*(?:km|m|mi|ft|yd)\s+away|(?:hedefe|var[ıi][şs]a)\s+\d+(?:[.,]\d+)?\s*(?:km|m))$WE|$WB\d{1,2}:\d{2}$WE""",
-        RegexOption.IGNORE_CASE,
-    )
-
-    private val PAREN_CLAUSE_REGEX = Regex("""\(([^)]*)\)|\[([^\]]*)\]""")
-
-    // Split on newlines, bullet/pipe/semicolon/em-dash/en-dash/spaced-hyphen
-    // separators, and commas that are not decimal separators inside a number (e.g. "1,2 km").
-    private val CLAUSE_SPLIT_REGEX = Regex(
-        """\s*(?:[·•|;\r\n\u2013\u2014]+|(?<!\d),|,(?!\d)|\s+-\s+)\s*""",
-    )
-
-    // In Turkish, only explicit "döner kavşak" (not a generic "kavşak" junction) is a roundabout.
-    private val ROUNDABOUT_REGEX = Regex(
-        """$WB(?:roundabout|rotary|traffic\s+circle|döner\s+kavşak(?:ta|tan)?|döner\s+kavşağ[\p{L}]*)$WE""",
-    )
-
-    private val EXIT_REGEXES = listOf(
-        Regex("""$WB([1-9])\s*(?:\.|['’]?(?:nc[ıiuü]|üncü|uncu|ıncı|inci))?\s*ç[ıi]k[ıi][şs]$WE"""),
-        Regex("""$WB([1-9])(?:st|nd|rd|th)?\s+exit$WE"""),
-        Regex("""${WB}exit\s+([1-9])$WE"""),
-    )
-
-    private val WORD_EXITS = listOf(
-        "birinci" to 1,
-        "ikinci" to 2,
-        "üçüncü" to 3,
-        "ucuncu" to 3,
-        "dördüncü" to 4,
-        "dorduncu" to 4,
-        "beşinci" to 5,
-        "besinci" to 5,
-        "altıncı" to 6,
-        "altinci" to 6,
-        "yedinci" to 7,
-        "sekizinci" to 8,
-        "dokuzuncu" to 9,
-        "first" to 1,
-        "second" to 2,
-        "third" to 3,
-        "fourth" to 4,
-        "fifth" to 5,
-        "sixth" to 6,
-    )
-
-    private val UTURN_REGEX = Regex("""$WB(?:u\s+dönüş[üu]?|u-turn|u\s+turn|make\s+a\s+u)$WE""")
-    private val SHARP_LEFT_REGEX = Regex("""$WB(?:keskin\s+sol[a]?|tam\s+sol[a]?|sharp\s+left)$WE""")
-    private val SHARP_RIGHT_REGEX = Regex("""$WB(?:keskin\s+sağ[a]?|tam\s+sağ[a]?|sharp\s+right)$WE""")
-    private val SLIGHT_LEFT_REGEX = Regex(
-        """$WB(?:hafif(?:çe)?\s+sol[a]?|sola\s+(?:doğru|yönel(?:in|iniz|me)?)|soldan\s+devam|sol\s+şeritten|solda\s+kal[ıi]?n?|keep\s+left|bear\s+left|slight(?:ly)?\s+left|stay\s+left)$WE""",
-    )
-    private val SLIGHT_RIGHT_REGEX = Regex(
-        """$WB(?:hafif(?:çe)?\s+sağ[a]?|sağa\s+(?:doğru|yönel(?:in|iniz|me)?)|sağdan\s+devam|sağ\s+şeritten|sağda\s+kal[ıi]?n?|keep\s+right|bear\s+right|slight(?:ly)?\s+right|stay\s+right)$WE""",
-    )
-    private val EXIT_CUE_REGEX = Regex("""$WB(?:ç[ıi]k[ıi][şs](?:tan)?|ayr[ıi]l[ıi]?n?|exit|ramp|off-ramp)$WE""")
-    private val LEFT_WORD_REGEX = Regex("""$WB(?:sola|sol|soldan|left)$WE""")
-    private val RIGHT_WORD_REGEX = Regex("""$WB(?:sağa|sağ|sağdan|right)$WE""")
-    private val TURN_LEFT_REGEX = Regex(
-        """$WB(?:sola\s+dön[üu]?n?|sola|turn\s+left|take\s+the\s+left|left\s+onto|left\s+turn|left\s+in)$WE|^\s*(?:left|sol)\s*$""",
-    )
-    private val TURN_RIGHT_REGEX = Regex(
-        """$WB(?:sağa\s+dön[üu]?n?|sağa|turn\s+right|take\s+the\s+right|right\s+onto|right\s+turn|right\s+in)$WE|^\s*(?:right|sağ)\s*$""",
-    )
-    private val MERGE_REGEX = Regex("""$WB(?:kat[ıi]l[ıi]?n?|birleş[i]?n?|merge)$WE""")
-    private val STRAIGHT_REGEX = Regex(
-        """$WB(?:düz\s+devam|düz\s+gidin|düz|ileri\s+devam|straight|continue\s+straight|continue\s+on|continue\s+for|head\s+(?:north|south|east|west|straight)|keep\s+going)$WE""",
-    )
-
-    private val ARRIVAL_NOUN_REGEX = Regex(
-        """$WB(?:destination|your\s+stop|var[ıi][şs]\s+noktas[ıi]|var[ıi][şs]|hedefiniz|hedef|varacağ[ıi]n[ıi]z\s+yer)$WE""",
-    )
-    private val ARRIVAL_VERB_REGEX = Regex(
-        """$WB(?:you\s+have\s+arrived|arrived|arrive\s+at|arriving\s+at|ulaşt[ıi]n[ıi]z|geldiniz|vard[ıi]n[ıi]z)$WE""",
-    )
-    private val ON_RIGHT_SIDE_REGEX = Regex("""$WB(?:on\s+(?:the|your)\s+right|sağda|sağinizda|sağ\s+tarafta)$WE""")
-    private val ON_LEFT_SIDE_REGEX = Regex("""$WB(?:on\s+(?:the|your)\s+left|solda|solunuzda|sol\s+tarafta)$WE""")
-    // Note: "left" is excluded here so "Your destination is on the left in 300 m"
-    // is never mistaken for an away-summary; "<distance> left" is already caught
-    // by ROUTE_SUMMARY_REGEX.
-    private val AWAY_SUMMARY_REGEX = Regex("""$WB(?:away|uzakta|kald[ıi]|remaining)$WE""")
-
-    private val MANEUVER_ICON = Regex(
-        """(?:ic_|notification_|nav_|navigation_|directions_|maneuver_)*""" +
-            """((?:turn_)?(?:sharp|slight|keep|bear)_(?:right|left)|turn_(?:right|left)|""" +
-            """(?:arrive|arrival|destination)_(?:right|left)|arrive|arrival|arrived|maneuver_destination)""" +
-            """(?:_(?:black|white|\d{1,3}(?:dp|px)?))*""",
-    )
-
-    /** Decodes semantic resource names only when the notification had no readable maneuver. */
-    fun resolveManeuverIcons(state: NavState, resourceNames: List<String>, bitmapMatches: List<NavState>): NavState {
-        val candidates = resourceNames.mapNotNull { withManeuverIcon(state, it) } + bitmapMatches
-        return candidates.toSet().singleOrNull() ?: state
-    }
-
-    fun withManeuverIcon(state: NavState, resourceName: String): NavState? {
-        if (state.maneuver != "none") return state
-        val cue = MANEUVER_ICON.matchEntire(resourceName)?.groupValues?.get(1) ?: return null
-        val arrival = when (cue) {
-            "arrive_left", "arrival_left", "destination_left" -> "destination_left"
-            "arrive_right", "arrival_right", "destination_right" -> "destination_right"
-            "arrive", "arrived", "arrival", "maneuver_destination" -> "destination"
-            else -> "none"
-        }
-        val maneuver = if (arrival != "none") "destination" else classifyTurnClause(cue.replace('_', ' ')).first
-        return state.copy(active = true, maneuver = maneuver, arrival = arrival)
-    }
-
-    fun parse(
-        title: String?,
-        text: String?,
-        bigText: String? = null,
-        iconHint: String? = null,
-        subText: String? = null,
-        renderedTexts: Collection<String> = emptyList(),
-        summaryText: String? = null,
-    ): NavState {
-        val titleClauses = extractClauses(title)
-        val textClauses = extractClauses(text)
-        val bigClauses = extractClauses(bigText) + renderedStepClauses(renderedTexts, subText, summaryText)
-        val hintClauses = extractClauses(iconHint)
-
-        // Preserve distinct field roles: primary fields (title, text, iconHint)
-        // are evaluated ahead of expanded bigText metadata so a same-length
-        // expanded metadata field never hides an explicit turn in text.
-        val orderedClauses = buildList {
-            addAll(hintClauses)
-            addAll(titleClauses)
-            for (c in textClauses) {
-                if (c !in this) add(c)
-            }
-            for (c in bigClauses) {
-                if (c !in this) add(c)
-            }
-            // Subtext often gives the total route distance. It can supply a
-            // written instruction, but never a standalone step distance.
-            addAll(extractClauses(subText))
-        }
-        if (orderedClauses.isEmpty()) return NavState()
-
-        var turnManeuver = "none"
-        var exitNumber = 0
-        var arrivalCue = "none"
-        val nonArrivalNorms = mutableListOf<String>()
-        val arrivalClausesWithDistance = mutableListOf<String>()
-
-        val nonArrivalTitleClauses = mutableListOf<String>()
-        val nonArrivalTextClauses = mutableListOf<String>()
-        val nonArrivalBigClauses = mutableListOf<String>()
-
-        for (clause in titleClauses) {
-            val norm = normalizeForMatch(clause)
-            val arr = classifyArrivalClause(norm)
-            if (arr != null) {
-                if (arrivalCue == "none") arrivalCue = arr
-                arrivalClausesWithDistance.add(clause)
-            } else {
-                nonArrivalTitleClauses.add(clause)
-            }
-        }
-        for (clause in textClauses) {
-            val norm = normalizeForMatch(clause)
-            val arr = classifyArrivalClause(norm)
-            if (arr != null) {
-                if (arrivalCue == "none") arrivalCue = arr
-                arrivalClausesWithDistance.add(clause)
-            } else {
-                nonArrivalTextClauses.add(clause)
-            }
-        }
-        for (clause in bigClauses) {
-            val norm = normalizeForMatch(clause)
-            val arr = classifyArrivalClause(norm)
-            if (arr != null) {
-                if (arrivalCue == "none") arrivalCue = arr
-                arrivalClausesWithDistance.add(clause)
-            } else {
-                nonArrivalBigClauses.add(clause)
-            }
-        }
-
-        for (clause in orderedClauses) {
-            val norm = normalizeForMatch(clause)
-            val arr = classifyArrivalClause(norm)
-            if (arr != null) {
-                if (arrivalCue == "none") arrivalCue = arr
-                continue
-            }
-            nonArrivalNorms.add(norm)
-            val (m, exitNum) = classifyTurnClause(norm)
-            if (m != "none" && turnManeuver == "none") {
-                turnManeuver = m
-                exitNumber = exitNum
-            }
-        }
-        if (turnManeuver == "roundabout" && exitNumber == 0) {
-            exitNumber = extractExitNumber(nonArrivalNorms.joinToString(" "))
-        }
-
-        val turnDistance = extractVerifiedTurnDistance(
-            titleClauses = nonArrivalTitleClauses,
-            textClauses = nonArrivalTextClauses,
-            bigClauses = nonArrivalBigClauses,
-        )
-        // If there is no separate turn distance, allow a verified step distance
-        // attached directly to an arrival cue (e.g. "Your destination is on the left in 300 m").
-        val distance = if (turnDistance.isNotEmpty()) {
-            turnDistance
-        } else if (turnManeuver == "none") {
-            arrivalClausesWithDistance.firstNotNullOfOrNull { c ->
-                extractDistance(c).takeIf { it.isNotEmpty() }
-            }.orEmpty()
-        } else {
-            ""
-        }
-
-        val effectiveManeuver = when {
-            turnManeuver != "none" -> turnManeuver
-            arrivalCue != "none" -> "destination"
-            else -> "none"
-        }
-
-        val hasNavSignal = distance.isNotEmpty() || turnManeuver != "none" || arrivalCue != "none"
-        if (!hasNavSignal) {
-            return NavState()
-        }
-
-        return NavState(
-            active = true,
-            maneuver = effectiveManeuver,
-            distance = distance,
-            arrival = arrivalCue,
-            exitNumber = exitNumber,
-        )
-    }
-
-    private fun renderedStepClauses(texts: Collection<String>, subText: String?, summaryText: String?): List<String> {
-        if (texts.isEmpty()) return emptyList()
-        // Custom layouts may render route totals again as ordinary TextViews.
-        // Keep layout text as a fallback, while primary step fields retain their own distance.
-        val summaries = listOfNotNull(subText, summaryText).map(::cleanSpace)
-        val summaryClauses = summaries.flatMap(::extractClauses).map(::normalizeForMatch).toSet()
-        val summaryDistances = summaries.flatMap { DISTANCE_REGEX.findAll(it).toList() }
-            .map { it.value.lowercase(Locale.ROOT).replace(" ", "") }.toSet()
-        return texts.flatMap(::extractClauses).filterNot { clause ->
-            normalizeForMatch(clause) in summaryClauses || (PURE_DISTANCE_REGEX.matches(clause) &&
-                clause.lowercase(Locale.ROOT).replace(" ", "") in summaryDistances)
-        }
-    }
-
-    private fun extractClauses(raw: String?): List<String> {
-        if (raw.isNullOrBlank()) return emptyList()
-        // Expand parenthesized/bracketed segments into separate clauses so
-        // "Turn left in 300 m (12 km to destination)" drops only the summary.
-        val expanded = PAREN_CLAUSE_REGEX.replace(raw) { m ->
-            val inner = m.groupValues[1].ifEmpty { m.groupValues[2] }
-            " · $inner · "
-        }
-        return expanded.split(CLAUSE_SPLIT_REGEX)
-            .map { cleanSpace(it) }
-            .filter { it.isNotEmpty() && !ROUTE_SUMMARY_REGEX.containsMatchIn(it) }
-    }
-
-    private fun extractVerifiedTurnDistance(
-        titleClauses: List<String>,
-        textClauses: List<String>,
-        bigClauses: List<String>,
-    ): String {
-        for (clause in titleClauses) {
-            if (!isNonTurnDestinationMetadata(normalizeForMatch(clause))) {
-                val d = extractDistance(clause)
-                if (d.isNotEmpty()) return d
-            }
-        }
-        if (titleClauses.isEmpty()) {
-            for (clause in textClauses) {
-                if (!isNonTurnDestinationMetadata(normalizeForMatch(clause))) {
-                    val d = extractDistance(clause)
-                    if (d.isNotEmpty()) return d
-                }
-            }
-            for (clause in bigClauses) {
-                if (!isNonTurnDestinationMetadata(normalizeForMatch(clause))) {
-                    val d = extractDistance(clause)
-                    if (d.isNotEmpty()) return d
-                }
-            }
-        } else {
-            for (clause in textClauses + bigClauses) {
-                if (PURE_DISTANCE_REGEX.matches(clause)) {
-                    val d = extractDistance(clause)
-                    if (d.isNotEmpty()) return d
-                }
-            }
-        }
-        return ""
-    }
-
-    private fun isNonTurnDestinationMetadata(norm: String): Boolean {
-        if (ARRIVAL_NOUN_REGEX.containsMatchIn(norm) && AWAY_SUMMARY_REGEX.containsMatchIn(norm)) {
-            return true
-        }
-        return false
-    }
-
-    private fun classifyArrivalClause(norm: String): String? {
-        if (AWAY_SUMMARY_REGEX.containsMatchIn(norm) && DISTANCE_REGEX.containsMatchIn(norm)) {
-            return null
-        }
-        val hasNoun = ARRIVAL_NOUN_REGEX.containsMatchIn(norm)
-        val hasVerb = ARRIVAL_VERB_REGEX.containsMatchIn(norm)
-        if (!hasNoun && !hasVerb) return null
-
-        if (hasNoun && ON_RIGHT_SIDE_REGEX.containsMatchIn(norm)) return "destination_right"
-        if (hasNoun && ON_LEFT_SIDE_REGEX.containsMatchIn(norm)) return "destination_left"
-        if (hasVerb) return "destination"
-        if (Regex("""^\s*(?:destination|var[ıi][şs]|hedef|var[ıi][şs]\s+noktas[ıi])\s*$""").matches(norm)) {
-            return "destination"
-        }
-        return null
-    }
-
-    private fun classifyTurnClause(norm: String): Pair<String, Int> {
-        if (isNonTurnDestinationMetadata(norm)) return "none" to 0
-
-        if (ROUNDABOUT_REGEX.containsMatchIn(norm)) {
-            return "roundabout" to extractExitNumber(norm)
-        }
-        if (UTURN_REGEX.containsMatchIn(norm)) return "uturn" to 0
-        if (SHARP_LEFT_REGEX.containsMatchIn(norm)) return "sharp_left" to 0
-        if (SHARP_RIGHT_REGEX.containsMatchIn(norm)) return "sharp_right" to 0
-        if (SLIGHT_LEFT_REGEX.containsMatchIn(norm)) return "slight_left" to 0
-        if (SLIGHT_RIGHT_REGEX.containsMatchIn(norm)) return "slight_right" to 0
-
-        if (EXIT_CUE_REGEX.containsMatchIn(norm)) {
-            if (LEFT_WORD_REGEX.containsMatchIn(norm)) return "exit_left" to 0
-            if (RIGHT_WORD_REGEX.containsMatchIn(norm)) return "exit_right" to 0
-            return "none" to 0
-        }
-
-        if (TURN_LEFT_REGEX.containsMatchIn(norm)) return "turn_left" to 0
-        if (TURN_RIGHT_REGEX.containsMatchIn(norm)) return "turn_right" to 0
-        if (MERGE_REGEX.containsMatchIn(norm)) return "merge" to 0
-        if (STRAIGHT_REGEX.containsMatchIn(norm)) return "straight" to 0
-
-        return "none" to 0
-    }
-
-    private fun cleanSpace(raw: String?): String =
-        raw?.replace(Regex("""[\s\p{Zs}]+"""), " ")?.trim().orEmpty()
-
-    private fun normalizeForMatch(raw: String): String =
-        raw.lowercase(TR_LOCALE).replace('ı', 'i')
-
-    private fun extractDistance(src: String): String {
-        val m = DISTANCE_REGEX.find(src) ?: return ""
-        return m.groupValues[1].replace(Regex("""\s+"""), " ").trim().take(16)
-    }
-
-    private fun extractExitNumber(norm: String): Int {
-        for (re in EXIT_REGEXES) {
-            val match = re.find(norm)
-            if (match != null) {
-                val n = match.groupValues[1].toIntOrNull()
-                if (n != null && n in 1..9) return n
-            }
-        }
-        if (norm.contains("çikiş") || norm.contains("exit")) {
-            for ((word, num) in WORD_EXITS) {
-                if (norm.contains("$word çikiş") || norm.contains("$word exit")) {
-                    return num
-                }
-            }
-        }
-        return 0
     }
 }

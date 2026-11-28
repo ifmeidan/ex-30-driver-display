@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
@@ -20,9 +19,6 @@ import kotlinx.coroutines.launch
  * Long-lived host for [CarPropertyService] (VHAL subscriptions) and
  * [BridgeClient] (Pi TCP transport). Foreground-promoted on start so the
  * pipeline survives `MainActivity` death and process trimming.
- *
- * The service has no UI and is therefore not subject to AAOS distraction
- * rules — the live-data list lives on the activity, gated by parked-state.
  */
 class BridgeService : Service() {
 
@@ -44,12 +40,14 @@ class BridgeService : Service() {
         )
         // Parked flips also trim/restore the VHAL subscriptions themselves —
         // no 30 Hz power callbacks for a locked, empty car.
-        scope.launch {
+        // Car callbacks and permission refreshes also run on the main thread.
+        scope.launch(Dispatchers.Main.immediate) {
             monitor.state.collect { st -> carService?.setParked(st.parked) }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        carService?.refreshPermissions()
         bridge?.start(reconnect = intent?.action == ACTION_CONNECT)
         // START_STICKY: if Android kills us under memory pressure, restart
         // automatically with a null intent. Acceptable because every dependency
@@ -72,17 +70,15 @@ class BridgeService : Service() {
 
     private fun buildNotification(): Notification {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.bridge_channel_name),
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = getString(R.string.bridge_channel_desc)
-                setShowBadge(false)
-            }
-            nm.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.bridge_channel_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = getString(R.string.bridge_channel_desc)
+            setShowBadge(false)
         }
+        nm.createNotificationChannel(channel)
         val tap = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java),
@@ -108,11 +104,7 @@ class BridgeService : Service() {
 
         fun start(context: Context, action: String? = null) {
             val intent = Intent(context, BridgeService::class.java).setAction(action)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         }
     }
 }

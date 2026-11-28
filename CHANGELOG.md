@@ -4,6 +4,12 @@ This history covers Companion builds and Raspberry Pi runner changes since the f
 
 To check your installed Companion version, open **Settings → Apps → EX30 Companion** on the head unit.
 
+## Unreleased · Local Maps notification forwarding
+
+Companion forwards the available Maps text, ETA, accessible fields and artwork to the chosen Pi. The receiver keeps the current presentation in memory. Update both endpoints together, start the runner with `--aaos-nav` and turn on **Google Maps navigation** on the head unit. [Setup and protocol](SETUP.md#share-google-maps-navigation)
+
+The Companion screen now contains Wi-Fi settings and the Maps sharing switch. The parked diagnostics screen, history recorder and simulator controls have been removed. After startup, wake or loss of the connection, automatic attempts begin at 15 seconds and repeat every 5 seconds through 45 seconds. **Save and connect** starts an immediate attempt. Granting vehicle permissions makes newly available readings eligible for forwarding on the current connection.
+
 ## 28 November 2026 · Quiet Wi-Fi reconnect and parked navigation history
 
 [Pull request #12](https://github.com/ifmeidan/ex-30-driver-display/pull/12)
@@ -11,9 +17,9 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 ### AAOS · Companion 1.0.8 (build 22) · targets Android 15
 
 - The bridge waits ten seconds after startup or wake, then connects in the background when Android joins the saved Pi network. For a named profile, it checks both the SSID and Wi-Fi security type. Wi-Fi must be enabled in car settings.
-- Existing Pi settings carry over from 1.0.7. While parked, grant precise location access **Allow all the time** so Companion can verify the SSID in the background. Host-only setups can continue with the network selected in car settings. [Wi-Fi setup](SETUP.md#7-configure-the-app-one-time-while-parked)
+- Existing Pi settings carry over from 1.0.7. While parked, grant precise location access **Allow all the time** so Companion can verify the SSID in the background. Host-only setups can continue with the network selected in car settings. [1.0.8 Wi-Fi setup](https://github.com/ifmeidan/ex-30-driver-display/blob/30c5aad735e608216361d26d62de83a3945e23d0/SETUP.md#7-configure-the-app-one-time-while-parked)
 - Google Maps guidance now uses more of the notification’s text and maneuver icons. Conflicting icon directions leave the maneuver unreadable, and a duplicated trip distance is excluded from the turn distance. An explicit arrival can reach the Pi after an unreadable cue or when Maps immediately removes its notification.
-- To diagnose a drive, turn on **Nav → Nav Debug → Record navigation on this device** while parked. After parking, scroll through the latest 500 local events, including unreadable maneuvers and final updates without a recognized arrival. History survives an app restart and can be cleared on the head unit. [Navigation history](SETUP.md#review-navigation-after-a-drive)
+- To diagnose a drive, turn on **Nav → Nav Debug → Record navigation on this device** while parked. After parking, scroll through the latest 500 local events, including unreadable maneuvers and final updates without a recognized arrival. History survives an app restart and can be cleared on the head unit. [1.0.8 navigation history](https://github.com/ifmeidan/ex-30-driver-display/blob/30c5aad735e608216361d26d62de83a3945e23d0/SETUP.md#review-navigation-after-a-drive)
 
 ### Raspberry Pi runner
 
@@ -39,7 +45,7 @@ Pi owners can now see from the project README which updates require new runner s
 
 - **One-time setup while parked.** Enter the Pi host address (`192.168.4.1` for the default Pi setup), tap **Wi-Fi**, and enter the receiver’s exact network name. For a WPA2 network, enter its password. Tap **Save and connect** and approve Android’s connection request. The head unit saves the network name locally and encrypts the password with Android Keystore.
 - **On the next drive.** Companion requests the saved network when the head unit starts or wakes. If a previously connected receiver takes longer to power up, Companion retries up to three times. If Wi-Fi is off, tap **Connect → Open Wi-Fi settings** to turn it on. If you dismiss the network request, tap **Connect** when you want to try again.
-- **Upgrading an existing setup.** Your saved Pi address carries over. Leave the Wi-Fi name empty to keep joining the network in car settings. You can switch to automatic reconnection later by entering the network name and password. [Setup guide](SETUP.md#7-configure-the-app-one-time-while-parked)
+- **Upgrading an existing setup.** Your saved Pi address carries over. Leave the Wi-Fi name empty to keep joining the network in car settings. You can switch to automatic reconnection later by entering the network name and password. [1.0.7 setup guide](https://github.com/ifmeidan/ex-30-driver-display/blob/7c2a9988320ae1f1d6368720279ed545daabe902/SETUP.md#7-configure-the-app-one-time-while-parked)
 - **Tested on Android Automotive 15.** The test receiver received fresh vehicle data after a full emulator reboot, after switching Wi-Fi off and on, and when the receiver’s access point came online 65 seconds after ignition. A host-only setup also continued sending data after an upgrade.
 
 ### Raspberry Pi runner
@@ -54,7 +60,7 @@ The Pi access-point installer now prints the app setup steps, including the conf
 
 The source still identified as 1.0.6 (build 20) when this change landed, after the October rollout. The 1.0.7 build includes the feature. Companion can forward the next maneuver and distance from active Google Maps guidance, plus the roundabout exit or arrival side when available.
 
-Forwarding defaults to off. Tap **Nav: OFF** and grant Android **Notification Access** to enable it. Tap **Nav: ON** to turn it off again. Street names, destinations and raw notification text stay out of the messages. [Navigation protocol](ex30-companion-aaos/pi_bridge/protocol.md#nav--experimental-opt-in-turn-by-turn-maneuver-update)
+Forwarding defaults to off. Tap **Nav: OFF** and grant Android **Notification Access** to enable it. Tap **Nav: ON** to turn it off again. Street names, destinations and raw notification text stay out of the messages. [Navigation protocol at this commit](https://github.com/ifmeidan/ex-30-driver-display/blob/523dd2b0ac4d3e9a9d91b8cca2d8122cebfac672/ex30-companion-aaos/pi_bridge/protocol.md#nav--experimental-opt-in-turn-by-turn-maneuver-update)
 
 ### Raspberry Pi runner
 

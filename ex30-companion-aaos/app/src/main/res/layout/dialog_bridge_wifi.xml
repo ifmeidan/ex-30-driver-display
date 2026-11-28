@@ -10,6 +10,15 @@
         android:paddingVertical="8dp">
 
         <EditText
+            android:id="@+id/host_input"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/pi_host_hint"
+            android:imeOptions="actionNext"
+            android:inputType="textUri"
+            android:singleLine="true" />
+
+        <EditText
             android:id="@+id/ssid"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
