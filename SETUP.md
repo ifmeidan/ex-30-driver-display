@@ -138,9 +138,7 @@ so the head unit's GPS time is used to set it on every drive:
 sudo timedatectl set-timezone <your/timezone>
 ```
 
-Reboot (`sudo reboot`). The display should come up on its own, show the
-boot animation, and sit on the loading screen — it's waiting for the car
-now. Useful checks:
+Reboot (`sudo reboot`). The VOLVO wordmark opens the **Connections** screen, which shows OBD vehicle data and the AAOS cabin link. The dashboard opens once both links connect, or after 30 seconds if a link is still missing. To check the receiver service, run the commands below.
 
 ```bash
 systemctl status rfcomm-bind driver-display
@@ -165,9 +163,7 @@ closed testing track.
 > **To join**: open an issue on this repository (or contact
 > [@ifmeidan](https://github.com/ifmeidan)) with the Google account
 > email you use on the car's Google Play, and you'll be added to the
-> testing track. Once Google Play's closed-testing conditions are met,
-> the app will be publicly available to all users — no signup needed,
-> and testers keep getting updates either way.
+> testing track.
 
 After you're enrolled: on the car's center screen, open **Google Play**,
 search for **EX30 Companion**, install.
@@ -226,7 +222,7 @@ versions showing only a host field use this method.
 
 ### Share Google Maps navigation
 
-Use the Companion and Pi runner from this local branch together. On the Pi, launch the runner with `--aaos-nav`. While parked, configure the host in **Wi-Fi settings**, turn on **Google Maps navigation** and allow Companion in Android's **Notification Access** settings. Drivers upgrading from a version that sent maneuver codes must enable sharing again.
+Companion 1.0.9 and the matching Pi runner use a new notification format. Update both endpoints together when upgrading from 1.0.8. On the Pi, launch the runner with `--aaos-nav`. While parked, configure the host in **Wi-Fi settings**, turn on **Google Maps navigation** and allow Companion in Android's **Notification Access** settings. Drivers upgrading from a version that sent maneuver codes must enable sharing again.
 
 Start guidance in Google Maps. The Pi drive screen shows the distance, road, ETA and turn artwork Maps supplies. A road-only update clears the earlier arrow and ETA. Selecting P shows trip totals. Turning off the Companion switch clears the guidance. [Wire fields and receiver API](ex30-companion-aaos/pi_bridge/protocol.md#nav--the-current-google-maps-navigation-notification)
 
@@ -249,11 +245,11 @@ Start guidance in Google Maps. The Pi drive screen shows the distance, road, ETA
 | `VEHICLE DATA` never connects | `sudo systemctl status rfcomm-bind`; re-pair with `bluetoothctl` (PIN `1234`); car must be awake |
 | `CABIN LINK` never connects | Check receiver power, the configured host, and the connected SSID in car Wi-Fi settings. For a named profile, also check device Location and Companion's precise, all-the-time location permission. |
 | The Pi started listening after the automatic retries ended | With the Pi ready and the car parked, tap **Wi-Fi settings → Save and connect** for an immediate attempt. **Wi-Fi available** means the car found a matching network. A `hello` in the Pi's bridge JSONL confirms the receiver connection. |
-| A navigation integration shows no guidance or turn arrow | Check the sharing switch, Notification Access, the runner’s `--aaos-nav` flag and an active Maps route. An active notification may contain only text, or only the current road. Read the available fields via the receiver API. |
+| The dashboard shows no guidance or turn arrow | Selecting P opens the trip summary. In drive, check the sharing switch, Notification Access, the runner’s `--aaos-nav` flag and an active Maps route. Some Maps notifications contain only text or the current road. [Examples](ex30-companion-runner/docs/navigation_display.md) |
 | The car joins a different network | Open the saved Pi network in car Wi-Fi settings and check **Auto-connect**. Select the Pi network manually if the head unit continues to prefer another saved network. |
 | Display blank | `journalctl -u driver-display -f`; HDMI ribbon seated? `display_auto_detect=0` present in `/boot/firmware/config.txt`? cage needs seatd — `systemctl status seatd` |
 | Clock wrong on the display | `./scripts/install_clock_sync.sh` run? Timezone set? It corrects within seconds of the first AAOS frame |
-| Speed shows `–` | The AAOS bridge is stale (15 s without frames) — speed is AAOS-only by design (see the README source table). Check the AAOS dot bottom-left, the head unit's WiFi, and the app's battery-optimization setting |
-| Values look stale | Only the power/regen gauge falls back to OBD2 when the bridge is stale; SoC/ambient hold their last value and range hides. Brake, battery temp and odometer are always OBD2 |
+| Speed shows `–` | The AAOS bridge is stale (15 s without frames) — speed is AAOS-only by design (see the README source table). Check the dashboard’s AAOS link status, the head unit’s Wi-Fi and Companion’s battery-optimization setting |
+| Values look stale | Only the power/regen gauge falls back to OBD2 when the bridge is stale; SoC retains its last reading, ambient remains available while OBD is connected, and the car’s range shows a dash. Brake, battery temp and odometer are always OBD2 |
 
 The Pi records connection events and vehicle telemetry in `logs/aaos_bridge_YYYYMMDD.jsonl`. The current Maps notification stays in memory and is excluded from Pi logs and drive CSVs.

@@ -1,21 +1,6 @@
-# EX30 Companion — AAOS app
+# EX30 Companion for Android Automotive
 
-The Android Automotive OS (AAOS) half of the
-[EX30 driver display project](../README.md): an app that runs on the
-Volvo EX30's head unit, subscribes to a small read-only set of vehicle
-properties through the public `android.car` API, and streams them over
-the car's WiFi to the Raspberry Pi display
-([`../ex30-companion-runner/`](../ex30-companion-runner/)).
-
-This folder is published primarily as a **methodology reference** — so
-you can see exactly how the app was built, which properties the retail
-EX30 actually grants, and how the bridge works. You don't need to build
-it yourself: the app is distributed through Google Play (closed beta
-today, public once the conditions are met — see the
-[setup guide](../SETUP.md)).
-
-For changes to Wi-Fi, Android compatibility and optional features in each build,
-see the [AAOS and Raspberry Pi runner version notes](../CHANGELOG.md).
+EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle properties and optional Google Maps notifications over local Wi-Fi to the Raspberry Pi driver display. Testers install the app through the car’s Google Play closed testing track. [Driver display](../README.md) · [Setup](../SETUP.md) · [Version 1.0.9 release notes](../CHANGELOG.md)
 
 ## What it does
 
@@ -27,7 +12,7 @@ see the [AAOS and Raspberry Pi runner version notes](../CHANGELOG.md).
 - Streams them as line-delimited JSON over TCP to the Pi at `:7878` —
   wire protocol in [`pi_bridge/protocol.md`](pi_bridge/protocol.md).
 - Starts connecting 15 seconds after startup, wake or a dropped connection, then retries every five seconds for 30 seconds.
-- The parked setup screen shows **Wi-Fi settings** and **Google Maps navigation**. On this local branch, the switch shares available notification text, ETA and artwork with the selected Pi. Use the matching Pi runner with `--aaos-nav`. [Setup guide](../SETUP.md#share-google-maps-navigation)
+- The parked setup screen shows **Wi-Fi settings** and **Google Maps navigation**. In version 1.0.9, the switch shares the current notification’s text, ETA and artwork with the selected Pi. Use the matching Pi runner with `--aaos-nav`. [Setup guide](../SETUP.md#share-google-maps-navigation)
 - Goes quiet when you leave the car (ignition/screen-off detection) so
   it never drains the 12 V battery or holds the vehicle network awake;
   stays up while charging so the Pi can render the charging screen.
@@ -37,13 +22,13 @@ see the [AAOS and Raspberry Pi runner version notes](../CHANGELOG.md).
 
 ### Parked setup on Android Automotive 15
 
-These screenshots show the local branch running on the generic API 35 emulator.
+These in-app captures show Companion 1.0.9 on a generic Android Automotive 15 emulator.
 
-- [Companion home](docs/screenshots/companion-home.png)
-- [Wi-Fi settings and receiver address](docs/screenshots/companion-wifi.png)
-- [Google Maps navigation enabled](docs/screenshots/companion-nav-on.png)
+| Parked setup | Wi-Fi settings |
+|---|---|
+| ![Companion home with receiver Wi-Fi settings and optional Maps sharing](docs/play-store/landscape/01-parked-setup.png) | ![Wi-Fi setup with the local receiver address and network settings](docs/play-store/landscape/03-wifi-settings.png) |
 
-The [Google Play screenshot set](docs/play-store/README.md) shows four app screens in both automotive orientations.
+The full gallery includes the first-run vehicle access explanation and the parked home with sharing enabled, in portrait and landscape. [All eight Google Play screenshots](docs/play-store/README.md)
 
 ## Layout
 

@@ -4,17 +4,23 @@ This history covers Companion builds and Raspberry Pi runner changes since the f
 
 To check your installed Companion version, open **Settings → Apps → EX30 Companion** on the head unit.
 
-## Unreleased · Local Maps notification forwarding
+## 29 November 2026 · Companion 1.0.9 (build 23) · prepared for closed testing
 
-Companion forwards the available Maps text, ETA, accessible fields and artwork to the chosen Pi. The receiver keeps the current presentation in memory. Update both endpoints together, start the runner with `--aaos-nav` and turn on **Google Maps navigation** on the head unit. [Setup and protocol](SETUP.md#share-google-maps-navigation)
+### Android Automotive Companion
 
-The Companion screen now contains Wi-Fi settings and the Maps sharing switch. The parked diagnostics screen, history recorder and simulator controls have been removed. After startup, wake or loss of the connection, automatic attempts begin at 15 seconds and repeat every 5 seconds through 45 seconds. **Save and connect** starts an immediate attempt. Granting vehicle permissions makes newly available readings eligible for forwarding on the current connection.
+- From the parked home screen, open **Wi-Fi settings** to choose the Pi, or turn on **Google Maps navigation** to share guidance. The old diagnostics, navigation history and simulator controls have been removed. [Companion screenshots](ex30-companion-aaos/docs/play-store/README.md)
+- With notification access granted, Companion forwards the available Maps text, street or destination name, ETA and original guidance artwork to the selected Pi. A road-only update clears the old arrow and ETA. The receiver keeps the current notification in memory and excludes route content from logs.
+- After startup, wake or a dropped connection, automatic Wi-Fi attempts begin at 15 seconds and repeat every five seconds through 45 seconds. **Save and connect** starts an immediate attempt. Granting vehicle permissions makes the newly available readings eligible for forwarding on the current connection.
 
 ### Raspberry Pi dashboard
 
-The drive screen renders the original Maps guidance artwork, distance, road and ETA when supplied. A text-only or road-only notification replaces the previous cue. P opens the trip and session summary. The two range estimates align on the left, the gear indicator keeps its position, and the odometer shares the trip readings’ baseline and size.
+- While driving, the right panel displays the current Maps notification. Selecting P shows trip and session totals. Range estimates align under the battery. The odometer shares the trip readings’ baseline and size. [Six route examples and a live Android Automotive 15 check](ex30-companion-runner/docs/navigation_display.md)
+- The VOLVO startup wordmark leads into separate OBD and cabin connection indicators. Plugging in shows measured charging power and its curve. Cabin-link loss blanks the power reading and pauses sampling.
+- Above 50 °C, the measured pack temperature appears in amber. Above 60 °C, the centered warning preserves speed and gear while driving, or charge level and kW while charging. [Dashboard gallery](ex30-companion-runner/docs/modern_ui.md)
 
-Startup, connections and charging use the same display design. An elevated battery temperature adds an amber indicator above 50 °C. Above 60 °C, a centered warning keeps speed and gear visible when driving, or charge level and kW visible when plugged in. Charging power and its curve pause on cabin-link loss. [Dashboard guide and captures](ex30-companion-runner/docs/modern_ui.md)
+**Upgrade from 1.0.8**
+
+Update Companion and the Pi runner together to use the new notification format. Start the runner with `--aaos-nav`, then enable **Google Maps navigation** again while parked and grant Android Notification Access. [Navigation setup](SETUP.md#share-google-maps-navigation) · [PR #14](https://github.com/ifmeidan/ex-30-driver-display/pull/14)
 
 ## 28 November 2026 · Quiet Wi-Fi reconnect and parked navigation history
 

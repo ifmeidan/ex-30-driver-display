@@ -27,8 +27,8 @@ android {
         // requirement, satisfied via FOREGROUND_SERVICE_CONNECTED_DEVICE +
         // android:foregroundServiceType="connectedDevice" on BridgeService.
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.0.8"
+        versionCode = 23
+        versionName = "1.0.9"
     }
 
     signingConfigs {

@@ -1,6 +1,6 @@
 # Pi dashboard
 
-The runner renders a 1920 × 480 Qt Quick dashboard. The images below are native-resolution captures from the application on a Mac. On the Pi, the same scene rotates 90° counterclockwise inside the panel’s 480 × 1920 window.
+The runner renders a 1920 × 480 Qt Quick dashboard. The images below are native-resolution captures from the 1.0.9 release checkout running on a Mac. On the Pi, the same scene rotates 90° counterclockwise inside the panel’s 480 × 1920 window.
 
 ## Startup and connections
 
@@ -8,7 +8,7 @@ The silver VOLVO wordmark fades in over 1.45 seconds. The **Connections** screen
 
 | Startup | Connections |
 |---|---|
-| ![Startup wordmark](modern_ui_preview/2-boot-wordmark.png) | ![OBD connected, waiting for AAOS](modern_ui_preview/3-loading.png) |
+| ![Startup wordmark](screenshots/v1.0.9/startup-volvo-wordmark.png) | ![AAOS cabin link connected and waiting for OBD](screenshots/v1.0.9/connections-cabin-ready.png) |
 
 ## Current drive screen
 
@@ -16,7 +16,7 @@ Battery charge and measured pack temperature sit on the left. The center shows t
 
 | Drive with Maps | Parked trip summary |
 |---|---|
-| ![Freeway exit in daylight](navigation_preview/freeway-exit.png) | ![Parked trip summary](modern_ui_preview/parked.png) |
+| ![Freeway exit in daylight](screenshots/v1.0.9/drive-day-freeway-exit.png) | ![Parked trip summary](screenshots/v1.0.9/parked-trip-summary.png) |
 
 The 0% range estimate starts under the battery, with the 10% reserve estimate beside it. The gear indicator stays centered. Average consumption, distance since charge and odometer share a baseline on the right. The ambient temperature and clock share the top-right corner. The battery and guidance use matching 72 px outside margins.
 
@@ -28,11 +28,11 @@ Plugging in switches to charge level on the left, measured charging power agains
 
 | Charging | Critical temperature while charging |
 |---|---|
-| ![Charging at night](modern_ui_preview/6-charging-night.png) | ![Critical warning with charge level and power](modern_ui_preview/charging-critical.png) |
+| ![Charging at night](screenshots/v1.0.9/charging-night-curve.png) | ![Critical warning with charge level and power](screenshots/v1.0.9/charging-critical-battery-temperature.png) |
 
 | Elevated temperature while driving | Critical temperature while driving |
 |---|---|
-| ![Amber battery heat reading](modern_ui_preview/drive-warm.png) | ![Centered critical warning and driving instruments](modern_ui_preview/drive-critical.png) |
+| ![Amber battery heat reading](screenshots/v1.0.9/drive-elevated-battery-temperature.png) | ![Centered critical warning and driving instruments](screenshots/v1.0.9/drive-critical-battery-temperature.png) |
 
 The dashboard’s visual alert levels use the measured pack temperature. Above 50 °C the amber heat icon pulses. Above 60 °C a steady warning occupies the center. The drive screen keeps speed, charge level and gear visible. The charging screen keeps charge level and kW visible. Returning to the lower temperature range restores the corresponding layout.
 

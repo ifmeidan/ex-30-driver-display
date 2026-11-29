@@ -127,8 +127,7 @@ Off by default on both ends. To test in a parked car or on the bench:
 
 1. **On the head unit**, open **Wi-Fi settings** and set the local Pi host.
    Turn on **Google Maps navigation** and grant Android Notification Access
-   when prompted. The same switch turns sharing off. Use both endpoints from
-   this branch and enable sharing again when upgrading from maneuver codes.
+   when prompted. The same switch turns sharing off. Use Companion 1.0.9 with its matching Pi runner and enable sharing again when upgrading from 1.0.8.
 2. **On the Pi**
    - Pass `--aaos-nav` to `main.py` (or `python -m aaos_bridge.receiver --aaos-nav`)
      to enable processing of `type: "nav"` frames.

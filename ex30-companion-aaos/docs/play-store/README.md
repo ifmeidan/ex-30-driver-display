@@ -1,6 +1,6 @@
 # Google Play automotive screenshots
 
-These eight PNGs show EX30 Companion running on generic Android Automotive OS 15 emulators. The images keep the system bars and the app at its native display size. The Wi-Fi form uses example receiver settings.
+These eight screenshots come from the signed EX30 Companion 1.0.9 release APK (build 23) on the generic Android Automotive OS 15 landscape and portrait emulators. Each 24-bit PNG preserves the full display and system bars at native resolution. The Wi-Fi form shows example receiver settings.
 
 | Screen | Portrait · 800 × 1280 | Landscape · 1024 × 768 |
 | --- | --- | --- |

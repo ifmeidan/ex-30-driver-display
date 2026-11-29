@@ -1,6 +1,6 @@
 # AAOS ↔ Pi Bridge Protocol
 
-**Navigation format**: complete Maps notification presentations on this branch. The vehicle telemetry `hello.schema_version` remains `1`.
+**Navigation format**: complete Maps notification presentations in Companion 1.0.9. The vehicle telemetry `hello.schema_version` remains `1`.
 **Direction**: car → Pi only. Pi never sends to car.
 **Transport**: WiFi TCP, line-delimited JSON. BT SPP fallback (later phase) uses
 the same JSON framing over the serial stream.
@@ -31,7 +31,7 @@ The telemetry queue holds up to 192 frames and discards its oldest frame on over
 {
   "type": "hello",
   "ts": 1714723200000,
-  "app_version": "1.0.8",
+  "app_version": "1.0.9",
   "schema_version": 1,
   "fields_subscribed": ["speed_aaos", "soc_aaos", "gear"]
 }
@@ -81,7 +81,7 @@ After 15 seconds without an accepted telemetry or connection frame, the Pi marks
 
 ### `nav` — the current Google Maps navigation notification
 
-The driver chooses a local Pi host, turns on **Google Maps navigation** and grants Android Notification Access. The Pi receiver enables this feature with `--aaos-nav`. Install both ends from this branch. The switch authorizes sending notification content to that host, including road and destination names, distance, ETA and imagery. Upgrading from token-only directions requires a fresh opt-in.
+The driver chooses a local Pi host, turns on **Google Maps navigation** and grants Android Notification Access. The Pi receiver enables this feature with `--aaos-nav`. Pair Companion 1.0.9 with the matching Pi runner. The switch authorizes sending notification content to that host, including road and destination names, distance, ETA and imagery. Upgrading from token-only directions requires a fresh opt-in.
 
 Each active frame replaces the previous presentation in its entirety. Field names preserve where each value appeared in the Android notification. For example, if the posted title is a distance and the route summary is in subtext, the receiver gets both original strings:
 

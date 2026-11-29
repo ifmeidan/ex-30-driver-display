@@ -1,16 +1,20 @@
 # EX30 Driver Display
 
-A DIY driver display for the **Volvo EX30** — the one instrument the car
-doesn't have. A Raspberry Pi drives an ultra-wide 8.8″ panel behind the
-steering wheel, rendering speed, battery, power/regen, and trip data at
-60 FPS from two live sources: the car's OBD2 port and an Android
-Automotive companion app running on the head unit itself.
+A Raspberry Pi drives an 8.8″ display behind the Volvo EX30’s steering wheel. It combines read-only OBD2 measurements with speed, range, gear and optional Google Maps guidance sent over local Wi-Fi by EX30 Companion on the car’s Android Automotive head unit. [Setup guide](SETUP.md) · [Version 1.0.9 release notes](CHANGELOG.md)
 
-[Version notes and upgrade instructions](CHANGELOG.md)
+![Driving at 72 km/h with 68% battery and a right exit in 0.6 mi for Shoreline Blvd](ex30-companion-runner/docs/screenshots/v1.0.9/drive-day-freeway-exit.png)
 
-![Drive screen, day](ex30-companion-runner/docs/modern_ui_preview/4-drive-day.png)
-![Drive screen, night](ex30-companion-runner/docs/modern_ui_preview/5-drive-night-braking.png)
-![Charging screen](ex30-companion-runner/docs/modern_ui_preview/6-charging-night.png)
+The 1920 × 480 drive screen puts the battery and range on the left, speed and gear in the center, and the current Maps instruction on the right. This capture pairs a real public-route notification from stock Google Maps on Android Automotive 15 with simulated vehicle readings. [Live emulator comparison and six route examples](ex30-companion-runner/docs/navigation_display.md)
+
+| Night guidance | Parked trip summary |
+|---|---|
+| ![Roundabout artwork and a 500-foot instruction beside the speedometer in night mode](ex30-companion-runner/docs/screenshots/v1.0.9/drive-night-roundabout.png) | ![Trip and session energy totals beside the stationary speedometer in P](ex30-companion-runner/docs/screenshots/v1.0.9/parked-trip-summary.png) |
+
+| Charging | Critical battery temperature |
+|---|---|
+| ![68.4% charge, measured charging curve and 84 kW](ex30-companion-runner/docs/screenshots/v1.0.9/charging-night-curve.png) | ![62 °C pack warning with driving speed, charge level and gear visible](ex30-companion-runner/docs/screenshots/v1.0.9/drive-critical-battery-temperature.png) |
+
+Selecting P opens the trip summary. Plugging in shows the charging curve and live power. Above 50 °C the pack temperature indicator pulses amber. Above 60 °C a centered warning keeps the driving or charging readings visible. [Dashboard and temperature warning screens](ex30-companion-runner/docs/modern_ui.md)
 
 ## Why
 
@@ -143,14 +147,11 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 Hotkeys: number keys load drive/charging presets, `F` cycles day/night,
 `A` toggles the auto-drive simulator, `B`/`N` blinkers, `L`/`R` blind
-spots, `Space` skips boot. All screenshots in this README come from
-`demo_modern.py --capture`.
+spots, `Space` skips boot. Use `demo_modern.py --capture DIR` to save native-size startup and dashboard images.
 
-| | |
+| Startup | Connections |
 |---|---|
-| ![Startup wordmark](ex30-companion-runner/docs/modern_ui_preview/2-boot-wordmark.png) | ![Vehicle data and cabin link](ex30-companion-runner/docs/modern_ui_preview/3-loading.png) |
-
-See the [dashboard screens](ex30-companion-runner/docs/modern_ui.md) and [six Google Maps notification examples](ex30-companion-runner/docs/navigation_display.md).
+| ![Startup wordmark](ex30-companion-runner/docs/screenshots/v1.0.9/startup-volvo-wordmark.png) | ![Cabin link connected while the runner waits for OBD vehicle data](ex30-companion-runner/docs/screenshots/v1.0.9/connections-cabin-ready.png) |
 
 ## Parked-car power & sleep protection
 
@@ -200,20 +201,9 @@ reverse-engineered into a data source:
 
 ## Getting the AAOS app
 
-The EX30 Companion app is distributed through the **Google Play closed testing
-track**. To see what changed in your build and how to set it up, read the
-[AAOS and Raspberry Pi runner version notes](CHANGELOG.md).
+EX30 Companion uses the **Google Play closed testing track**. In the parked app, **Wi-Fi settings** selects the Pi receiver and **Google Maps navigation** controls notification sharing. [Companion screens in portrait and landscape](ex30-companion-aaos/docs/play-store/README.md)
 
-**To join**: open an issue on this repository (or contact
-[@ifmeidan](https://github.com/ifmeidan)) with the Google account email
-you use in the car, and you'll be added to the testing track. You'll
-then find *EX30 Companion* in Google Play **on the car's own screen**.
-
-Closed testing is a Google Play requirement for new apps, not a
-statement about stability — it needs a minimum number of testers opted
-in for a continuous period before the app can be promoted. Once that's
-satisfied, the app becomes **publicly available on Google Play** with no
-signup, and testers keep receiving updates automatically.
+To request access, open a repository issue or contact the maintainer. Enroll with the Google account used in the car, then open Google Play on the car’s screen and search for **EX30 Companion**. [Issues](https://github.com/ifmeidan/ex-30-driver-display/issues) · [Maintainer](https://github.com/ifmeidan)
 
 **Running without the app (OBD2-only)**: the display works before you're
 enrolled, but with a reduced set — brake gauge, power/regen, HV battery
