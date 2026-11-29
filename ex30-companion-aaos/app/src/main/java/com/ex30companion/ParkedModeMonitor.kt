@@ -65,17 +65,11 @@ class ParkedModeMonitor(private val context: Context, scope: CoroutineScope) {
         )
         scope.launch {
             VehicleStateRepository.state.collect { snapshot ->
-                snapshot[VehiclePropertyIds.IGNITION_STATE]?.let { s ->
-                    if (s.status == PropertyStatus.OK && s.value != null) {
-                        ignition = (WireFieldMapper.map(
-                            VehiclePropertyIds.IGNITION_STATE, s.value,
-                        )?.value as? String).orEmpty()
-                    }
+                snapshot[VehiclePropertyIds.IGNITION_STATE]?.let { sample ->
+                    ignition = (WireFieldMapper.map(VehiclePropertyIds.IGNITION_STATE, sample.value)?.value as? String).orEmpty()
                 }
-                snapshot[VehiclePropertyIds.EV_CHARGE_PORT_CONNECTED]?.let { s ->
-                    val v = s.value
-                    if (s.status == PropertyStatus.OK && v is Boolean) charging = v
-                }
+                val port = snapshot[VehiclePropertyIds.EV_CHARGE_PORT_CONNECTED]?.value
+                if (port is Boolean) charging = port
                 recompute()
             }
         }

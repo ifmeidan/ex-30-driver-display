@@ -21,7 +21,8 @@ class CarPropertyService(private val context: Context) {
 
     private var car: Car? = null
     private var manager: CarPropertyManager? = null
-    @Volatile private var parked = false
+    private var parked = false
+    private val waitingForPermission = mutableSetOf<PropertyCatalog.Entry>()
 
     fun start() {
         if (car != null) return
@@ -43,7 +44,6 @@ class CarPropertyService(private val context: Context) {
     fun setParked(nowParked: Boolean) {
         if (nowParked == parked) return
         parked = nowParked
-        if (nowParked) VehicleStateRepository.clearParkingSignals()
         val mgr = manager ?: return
         for (entry in PropertyCatalog.entries) {
             if (entry.propertyId in KEEP_WHILE_PARKED) continue
@@ -55,6 +55,13 @@ class CarPropertyService(private val context: Context) {
         }
     }
 
+    fun refreshPermissions() {
+        val mgr = manager ?: return
+        for (entry in waitingForPermission.toList()) {
+            if (!parked || entry.propertyId in KEEP_WHILE_PARKED) register(mgr, entry)
+        }
+    }
+
     fun stop() {
         manager?.let { mgr ->
             try { mgr.unregisterCallback(callback) } catch (_: Throwable) {}
@@ -62,127 +69,66 @@ class CarPropertyService(private val context: Context) {
         try { car?.disconnect() } catch (_: Throwable) {}
         car = null
         manager = null
-        VehicleStateRepository.clearParkingSignals()
+        waitingForPermission.clear()
     }
 
     private fun register(mgr: CarPropertyManager, entry: PropertyCatalog.Entry) {
-        // Permission check first so we report PERMISSION_DENIED instead of a
-        // generic "not supported" when the user denied a Dangerous prompt.
-        val granted = ContextCompat.checkSelfPermission(context, entry.permission) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!granted) {
-            VehicleStateRepository.updateFromVehicle(
-                entry.propertyId,
-                PropertySample(
-                    status = PropertyStatus.PERMISSION_DENIED,
-                    timestampMs = System.currentTimeMillis(),
-                    detail = entry.permission,
-                ),
-            )
+        val id = entry.propertyId
+        if (ContextCompat.checkSelfPermission(context, entry.permission) != PackageManager.PERMISSION_GRANTED) {
+            waitingForPermission.add(entry)
+            VehicleStateRepository.updateFromVehicle(id, null)
             return
         }
+        waitingForPermission.remove(entry)
 
         val config = try {
-            mgr.getCarPropertyConfig(entry.propertyId)
-        } catch (_: Throwable) {
+            mgr.getCarPropertyConfig(id)
+        } catch (_: RuntimeException) {
             null
         }
         if (config == null) {
-            VehicleStateRepository.updateFromVehicle(
-                entry.propertyId,
-                PropertySample(
-                    status = PropertyStatus.NOT_SUPPORTED,
-                    timestampMs = System.currentTimeMillis(),
-                    detail = "config null on this build",
-                ),
-            )
+            VehicleStateRepository.updateFromVehicle(id, null)
             return
         }
 
-        // STATIC properties (e.g. INFO_EV_BATTERY_CAPACITY) don't fire
-        // callbacks reliably on AAOS — read once at registration and skip
-        // the callback wiring entirely.
+        // A STATIC property supplies one reading and does not need a callback.
         if (config.changeMode == CarPropertyConfig.VEHICLE_PROPERTY_CHANGE_MODE_STATIC) {
-            try {
-                val v = mgr.getProperty<Any>(entry.propertyId, 0)
-                VehicleStateRepository.updateFromVehicle(
-                    entry.propertyId,
-                    PropertySample(
-                        value = v.value,
-                        timestampMs = System.currentTimeMillis(),
-                        status = PropertyStatus.OK,
-                    ),
-                )
-            } catch (t: Throwable) {
-                VehicleStateRepository.updateFromVehicle(
-                    entry.propertyId,
-                    PropertySample(
-                        status = PropertyStatus.ERROR,
-                        timestampMs = System.currentTimeMillis(),
-                        detail = t.javaClass.simpleName + ": " + t.message,
-                    ),
-                )
+            val sample = try {
+                mgr.getProperty<Any>(id, 0)
+            } catch (_: RuntimeException) {
+                null
             }
+            val value = sample?.takeIf { it.status == CarPropertyValue.STATUS_AVAILABLE }?.value
+            VehicleStateRepository.updateFromVehicle(id, value)
             return
         }
 
         val rate = when (config.changeMode) {
             CarPropertyConfig.VEHICLE_PROPERTY_CHANGE_MODE_CONTINUOUS -> {
-                val cap = CONTINUOUS_RATE_CAP_HZ[entry.propertyId] ?: DEFAULT_CONTINUOUS_RATE_HZ
+                val cap = CONTINUOUS_RATE_CAP_HZ[id] ?: DEFAULT_CONTINUOUS_RATE_HZ
                 config.maxSampleRate
                     .coerceAtMost(cap)
                     .coerceAtLeast(config.minSampleRate)
             }
             else -> CarPropertyManager.SENSOR_RATE_ONCHANGE
         }
-        val ok = try {
-            mgr.registerCallback(callback, entry.propertyId, rate)
-        } catch (t: Throwable) {
-            VehicleStateRepository.updateFromVehicle(
-                entry.propertyId,
-                PropertySample(
-                    status = PropertyStatus.ERROR,
-                    timestampMs = System.currentTimeMillis(),
-                    detail = t.javaClass.simpleName + ": " + t.message,
-                ),
-            )
-            return
+        val registered = try {
+            mgr.registerCallback(callback, id, rate)
+        } catch (_: RuntimeException) {
+            false
         }
-        if (!ok) {
-            VehicleStateRepository.updateFromVehicle(
-                entry.propertyId,
-                PropertySample(
-                    status = PropertyStatus.ERROR,
-                    timestampMs = System.currentTimeMillis(),
-                    detail = "registerCallback returned false",
-                ),
-            )
-        }
+        if (!registered) VehicleStateRepository.updateFromVehicle(id, null)
     }
 
     private val callback = object : CarPropertyManager.CarPropertyEventCallback {
         override fun onChangeEvent(value: CarPropertyValue<*>) {
             if (manager == null || (parked && value.propertyId !in KEEP_WHILE_PARKED)) return
-            val available = value.status == CarPropertyValue.STATUS_AVAILABLE
-            VehicleStateRepository.updateFromVehicle(
-                value.propertyId,
-                PropertySample(
-                    value = if (available) value.value else null,
-                    timestampMs = System.currentTimeMillis(),
-                    status = if (available) PropertyStatus.OK else PropertyStatus.ERROR,
-                ),
-            )
+            val sample = if (value.status == CarPropertyValue.STATUS_AVAILABLE) value.value else null
+            VehicleStateRepository.updateFromVehicle(value.propertyId, sample)
         }
 
         override fun onErrorEvent(propId: Int, zone: Int) {
-            VehicleStateRepository.updateFromVehicle(
-                propId,
-                PropertySample(
-                    status = PropertyStatus.ERROR,
-                    timestampMs = System.currentTimeMillis(),
-                    detail = "VHAL error event (zone=$zone)",
-                ),
-            )
+            VehicleStateRepository.updateFromVehicle(propId, null)
         }
     }
 

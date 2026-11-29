@@ -1,0 +1,74 @@
+import base64
+import json
+
+import pytest
+
+pytest.importorskip("PySide6")
+from PySide6.QtCore import QBuffer, QIODevice, QSize
+from PySide6.QtGui import QColor, QImage
+
+from aaos_bridge.navigation_display import NavigationDisplay
+from ui.modern.navigation import NavigationArtwork, dashboard_guidance
+
+
+def display(**fields):
+    return NavigationDisplay.from_wire(fields, json.dumps({"notification": fields}))
+
+
+def artwork(source, color):
+    image = QImage(3, 2, QImage.Format.Format_RGBA8888)
+    image.fill(QColor("transparent"))
+    image.setPixelColor(1, 0, color)
+    image.setPixelColor(1, 1, QColor(color.red(), color.green(), color.blue(), 128))
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, "PNG")
+    return {"source": source, "width": 3, "height": 2,
+            "png": base64.b64encode(buffer.data().data()).decode("ascii")}
+
+
+def test_maps_pixels_survive_at_night_and_white_mask_keeps_its_alpha_in_daylight():
+    provider = NavigationArtwork()
+    badge = artwork("small", QColor("red"))
+    arrow = artwork("maneuver", QColor("white"))
+    cue = dashboard_guidance(display(title="500 ft", text="Rhode Island Ave NW",
+                                     subText="3 min · 0.4 mi · 5:19 PM ETA",
+                                     images=[badge, arrow]), provider)
+    assert cue["title"] == "500 ft" and cue["street"] == "Rhode Island Ave NW"
+    assert cue["summary"] == "3 min · 0.4 mi · 5:19 PM ETA"
+    generation = cue["artwork"]
+    size = QSize()
+    day = provider.requestImage(f"{generation}/day", size, QSize())
+    night = provider.requestImage(f"{generation}/night", size, QSize())
+    assert size == QSize(3, 2)
+    assert day.pixelColor(1, 0).name() == "#22566a"
+    assert night.pixelColor(1, 0).name() == "#ffffff"
+    for image in (day, night):
+        assert image.pixelColor(0, 0).alpha() == 0
+        assert image.pixelColor(1, 1).alpha() == 128
+    # ETA-only updates reuse the same image in Qt.
+    assert dashboard_guidance(display(text="New ETA", images=[arrow]), provider)["artwork"] == generation
+
+
+def test_new_road_or_inactive_notification_clears_all_previous_art_and_trip_text():
+    provider = NavigationArtwork()
+    image = artwork("large", QColor("#d55925"))
+    first = dashboard_guidance(display(text="11 St NW & Q St NW", subText="1 min · 400 ft · 5:12 PM ETA",
+                                       images=[image]), provider)
+    assert first["title"] == "" and first["street"] == "11 St NW & Q St NW"
+    assert provider.requestImage(f"{first['artwork']}/day", QSize(), QSize()).pixelColor(1, 0).name() == "#d55925"
+    assert dashboard_guidance(display(title="US-101 S"), provider) == {
+        "title": "US-101 S", "street": "", "summary": "", "artwork": 0}
+    assert provider.requestImage(f"{first['artwork']}/night", QSize(), QSize()).isNull()
+    assert dashboard_guidance(None, provider) == {"title": "", "street": "", "summary": "", "artwork": 0}
+
+
+def test_skip_badges_action_labels_and_repeated_summary_when_using_text_fallbacks():
+    provider = NavigationArtwork()
+    badge = {**artwork("action", QColor("#827bdd")), "resource": "maps:drawable/settings"}
+    scaled_badge = {**artwork("large", QColor("gray")), "resource": badge["resource"]}
+    system = {**artwork("picture", QColor("blue")), "resource": "android:drawable/ic_settings"}
+    cue = dashboard_guidance(display(carTitle="300 ft", renderedTexts=["Exit navigation", "4:06 PM ETA", "<Main & 1st>"],
+                                     summaryText="4:06 PM ETA", actionLabels=["Exit navigation"],
+                                     images=[badge, {**badge, "source": "large"}, scaled_badge, system]), provider)
+    assert cue == {"title": "300 ft", "street": "<Main & 1st>", "summary": "4:06 PM ETA", "artwork": 0}

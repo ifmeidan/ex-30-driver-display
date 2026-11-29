@@ -1,6 +1,6 @@
 # Privacy Policy — EX30 Companion
 
-**Last updated**: 28 November 2026
+**Last updated**: 29 November 2026
 
 EX30 Companion ("the app") is a free, open-source companion app for the
 Raspberry Pi EX30 driver display project. This policy describes what data the
@@ -26,39 +26,24 @@ and includes:
 - Outside temperature, night-mode flag
 - EV battery level (state of charge), battery capacity, instantaneous charge
   rate, range remaining
-- Charge port open / connected state
+- Charge-port connection state
 - Ignition state
 
 The app **does not** access:
 
-- GPS coordinates or location history
+- The head unit’s GPS sensor or its stored location history
 - Microphone, camera, contacts, calendar, SMS, call log
 - Any account / identity / advertising identifier
 - The Vehicle Identification Number (VIN) or any other identifier that could
   be linked to a specific car or owner
 
-### Optional turn-by-turn maneuver forwarding (experimental, off by default)
+### Optional Google Maps notification forwarding
 
-By default (`Nav: OFF`), the app does not read any notifications. If the user
-explicitly enables the in-app `Nav` toggle and grants Android Notification
-Access to the app in system settings:
+Sharing is off by default. The driver selects a local receiver, turns on **Google Maps navigation** in Companion and grants Android Notification Access. This shares the current Google Maps guidance notification, including its final update, with the selected receiver.
 
-- The app transiently inspects ongoing navigation guidance notifications from
-  Google Maps (`com.google.android.apps.maps`) in memory. It also checks a final
-  update to the tracked notification for an explicit arrival.
-- Only four sanitized fields are extracted and forwarded to the local receiver:
-  the canonical next-maneuver direction token (`turn_left`, `turn_right`,
-  `roundabout`, etc.), the next-maneuver distance (e.g. `"300 m"`), the
-  roundabout exit number (`1..9`), and the arrival/destination-side token
-  (`destination`, `destination_left`, `destination_right`).
-- Street names, destination names/addresses, ETA, and raw notification text are
-  discarded immediately in memory and are **never** retained, transmitted on the
-  wire, or written to Pi disk logs.
-- A separate **Nav Debug** switch enables local history. The driver can turn
-  recording on while parked and review it after a drive. Entries contain a
-  timestamp, the recognized guidance fields, and, for unrecognized cues,
-  the kinds of notification fields or icons available. Raw text and images
-  stay out of the history.
+The notification can include distance, street and destination names or addresses, ETA, remaining journey time, accessible action labels, original Maps artwork, and other portable data Maps includes with the guidance. Companion reads these fields in memory and sends them over the local bridge. The Pi replaces its in-memory presentation on each update and clears it when Maps removes the notification, updates time out or the connection closes. Pi bridge logs and drive CSV files exclude it.
+
+Drivers upgrading from the token-only version must turn the switch on again to share the expanded information.
 
 ## What the app does with that data
 
@@ -76,8 +61,7 @@ software.
 - No data is sent to any server operated by the app developer or any third
   party. The source code contains no analytics SDK, no ad SDK, no crash
   reporter, and no telemetry of any kind.
-- Vehicle telemetry is processed in memory. Optional navigation history
-  stays on the head unit in the app's private storage.
+- Vehicle telemetry and Maps guidance are processed in memory.
 
 ## What the app does **not** do
 
@@ -86,9 +70,7 @@ software.
   any vehicle write call appears in the source. See
   [`app/build.gradle.kts`](https://github.com/ifmeidan/ex-30-driver-display/blob/main/ex30-companion-aaos/app/build.gradle.kts).
 - It does not send commands to any vehicle subsystem.
-- It does not show changing data while the vehicle is in motion. The live
-  property list is gated behind `PARKING_BRAKE_ON == true` or
-  `GEAR_SELECTION == PARK`.
+- The Companion screen contains Wi-Fi settings and the Nav sharing switch.
 - It does not communicate with any internet service. The only network calls
   are TCP connections to the user-supplied local address.
 
@@ -99,9 +81,9 @@ purpose stated:
 
 | Permission | Why |
 |---|---|
-| `android.car.permission.CAR_POWERTRAIN` | Read gear position, parking brake. |
+| `android.car.permission.CAR_POWERTRAIN` | Read gear position, parking brake and ignition. |
 | `android.car.permission.CAR_EXTERIOR_ENVIRONMENT` | Read outside temperature, night mode. |
-| `android.car.permission.CAR_ENERGY_PORTS` | Read charge port open / connected state. |
+| `android.car.permission.CAR_ENERGY_PORTS` | Read charge-port connection state. |
 | `android.car.permission.CAR_ENERGY` | Read battery level, charge rate, range. |
 | `android.car.permission.CAR_SPEED` | Read vehicle speed. |
 | `android.car.permission.CAR_INFO` | Read battery pack capacity (used to compute SoC %). |
@@ -110,7 +92,7 @@ purpose stated:
 | `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `ACCESS_BACKGROUND_LOCATION` *(optional, named Wi-Fi profiles)* | Android gates the connected network name behind precise location access. Companion compares that name with the configured Pi network, including while the activity is closed. It does not request geographic coordinates. |
 | `android.permission.FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `POST_NOTIFICATIONS` | Keep the bridge running while the app is in the background; show an ongoing notification so the user can see and stop it. |
 | `android.permission.RECEIVE_BOOT_COMPLETED` | Restart the bridge automatically when the head unit boots, so the display works without opening the app each trip. |
-| `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE` *(optional, user-granted in Settings)* | Used only when the user enables the `Nav` opt-in toggle, to read Google Maps guidance and its final arrival update in memory. |
+| Notification Access *(optional, user-granted in Settings)* | Lets Companion receive notifications from Android and read eligible Maps guidance while sharing is enabled. The service requires Android's `BIND_NOTIFICATION_LISTENER_SERVICE` binding permission. |
 
 ## Data retention and deletion
 
@@ -124,14 +106,7 @@ app removes its local settings. To remove the system's saved network, choose
 **Forget** in the head unit's Wi-Fi settings.
 
 The app keeps vehicle telemetry and navigation cues in memory for forwarding
-to the user-supplied local address. With **Nav Debug** recording enabled,
-the latest 500 navigation events also persist in private, backup-excluded
-storage on the head unit. New entries replace the oldest at the limit.
-Stopping recording preserves the history for review. Clearing history in
-**Nav Debug**, clearing app storage, or uninstalling the app removes it.
-If a developer explicitly enables the
-`Ex30Nav` debug tag, sanitized cues and notification field availability can
-also appear in the local Android diagnostic log.
+to the user-supplied local address. The app does not record navigation history. Clearing app storage or uninstalling also removes local field history saved by older versions.
 
 ## Children
 

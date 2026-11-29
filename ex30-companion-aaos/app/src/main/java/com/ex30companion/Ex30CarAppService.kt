@@ -19,7 +19,7 @@ import androidx.car.app.validation.HostValidator
  * declared in the manifest for the Automotive OS listing (see the
  * <intent-filter> on this service in AndroidManifest.xml).
  *
- * The actual driver display is [MainActivity]; this templated surface is
+ * The setup screen is [MainActivity]; this templated surface is
  * intentionally a single static screen and does not duplicate that UI.
  */
 class Ex30CarAppService : CarAppService() {
@@ -46,7 +46,7 @@ private class Ex30Screen(carContext: CarContext) : Screen(carContext) {
             .addRow(
                 Row.Builder()
                     .setTitle("EX30 Companion")
-                    .addText("Open EX30 Companion from the home screen for the driver display.")
+                    .addText("Open EX30 Companion from the home screen for Wi-Fi and navigation settings.")
                     .build()
             )
             .build()

@@ -6,9 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-class NavArrivalDeliveryTest {
+class NavFinalUpdateTest {
     private val publisher = NavFramePublisher()
-    private val arrival = NavState(active = true, maneuver = "destination", arrival = "destination_right")
+    private val finalPost = NavState("""{"text":"Final message"}""", finalUpdate = true)
 
     @Before
     fun resetRepository() {
@@ -20,35 +20,35 @@ class NavArrivalDeliveryTest {
         requireNotNull(NavStateRepository.applyRefreshIfUnchanged(NavStateRepository.currentSeq(), NavState()))
 
     @Test
-    fun removalSeenBeforeCollectorRunsStillDeliversArrivalThenClear() {
-        NavStateRepository.update(arrival)
+    fun removalSeenBeforeCollectorRunsStillDeliversFinalPostThenClear() {
+        NavStateRepository.update(finalPost)
         publisher.stageChange(removeNotification(), optedIn = true)
-        assertTrue(publisher.pollLine()!!.contains(""""arrival":"destination_right""""))
+        assertTrue(publisher.pollLine()!!.contains(""""text":"Final message""""))
         assertTrue(publisher.pollLine()!!.contains(""""active":false"""))
         assertNull(publisher.pollLine())
     }
 
     @Test
-    fun arrivalAlreadyWrittenIsNotReplayedOnRemoval() {
-        publisher.stageChange(NavStateRepository.update(arrival), optedIn = true)
-        assertTrue(publisher.pollLine()!!.contains("destination_right"))
+    fun finalPostAlreadyWrittenIsNotReplayedOnRemoval() {
+        publisher.stageChange(NavStateRepository.update(finalPost), optedIn = true)
+        assertTrue(publisher.pollLine()!!.contains("Final message"))
         publisher.stageChange(removeNotification(), optedIn = true)
         assertTrue(publisher.pollLine()!!.contains(""""active":false"""))
         assertNull(publisher.pollLine())
     }
 
     @Test
-    fun optOutAndReconnectDiscardPendingArrival() {
-        NavStateRepository.update(arrival)
+    fun optOutAndReconnectDiscardPendingFinalPost() {
+        NavStateRepository.update(finalPost)
         val removed = removeNotification()
         publisher.stageChange(removed, optedIn = true)
         publisher.stageReconnectSeed(removed, optedIn = true)
         // A collector catching up after the reconnect must respect the seed.
         publisher.stageChange(removed, optedIn = true)
-        assertFalse(publisher.pollLine()!!.contains("destination_right"))
+        assertFalse(publisher.pollLine()!!.contains("Final message"))
         assertNull(publisher.pollLine())
 
-        NavStateRepository.update(arrival)
+        NavStateRepository.update(finalPost)
         publisher.stageChange(removeNotification(), optedIn = true)
         publisher.stageOptOutClear(NavStateRepository.clear())
         assertTrue(publisher.pollLine()!!.contains(""""active":false"""))
@@ -56,55 +56,55 @@ class NavArrivalDeliveryTest {
     }
 
     @Test
-    fun removedOwnerArrivalPrecedesActiveFallbackEvenIfRenewalWinsTheRace() {
-        val oldTurn = NavState(active = true, maneuver = "turn_left")
+    fun removedOwnerFinalPostPrecedesActiveFallbackEvenIfRenewalWinsTheRace() {
+        val oldTurn = NavState("""{"text":"older display"}""")
         NavNotificationSelector.shouldAcceptPost("A")
         NavNotificationSelector.shouldAcceptPost("B")
-        assertTrue(NavNotificationSelector.consumeFinal("B"))
-        NavStateRepository.update(arrival)
+        NavStateRepository.update(finalPost)
         val removedOwner = NavNotificationSelector.remove("B")
-        val fallback = NavNotificationSelector.selectActive(listOf("A" to oldTurn)).second
+        assertTrue(NavNotificationSelector.selectActive(listOf("A")) == "A")
+        val fallback = oldTurn
         val version = requireNotNull(NavStateRepository.applyRefreshIfUnchanged(
             NavStateRepository.currentSeq(), fallback, trackedKeyRemoved = removedOwner,
         ))
         assertTrue(publisher.stageRenewal(version, optedIn = true))
         publisher.stageChange(version, optedIn = true)
         assertTrue(publisher.stageRenewal(version, optedIn = true))
-        assertTrue(publisher.pollLine()!!.contains("destination_right"))
-        assertTrue(publisher.pollLine()!!.contains("turn_left"))
+        assertTrue(publisher.pollLine()!!.contains("Final message"))
+        assertTrue(publisher.pollLine()!!.contains("older display"))
         assertNull(publisher.pollLine())
         publisher.stageRenewal(version, optedIn = true)
-        assertTrue(publisher.pollLine()!!.contains("turn_left"))
+        assertTrue(publisher.pollLine()!!.contains("older display"))
         assertNull(publisher.pollLine())
     }
 
     @Test
-    fun emptySnapshotBeforeRemovalDoesNotDuplicateArrivalWhenFallbackIsRenewed() {
-        NavStateRepository.update(arrival)
+    fun emptySnapshotBeforeRemovalDoesNotDuplicateFinalPostWhenFallbackIsRenewed() {
+        NavStateRepository.update(finalPost)
         publisher.stageChange(removeNotification(), optedIn = true)
-        assertTrue(publisher.pollLine()!!.contains("destination_right"))
+        assertTrue(publisher.pollLine()!!.contains("Final message"))
         val fallback = requireNotNull(NavStateRepository.applyRefreshIfUnchanged(
-            NavStateRepository.currentSeq(), NavState(active = true, maneuver = "turn_right"), trackedKeyRemoved = true,
+            NavStateRepository.currentSeq(), NavState("""{"text":"newest display"}"""), trackedKeyRemoved = true,
         ))
         publisher.stageChange(fallback, optedIn = true)
-        assertTrue(publisher.pollLine()!!.contains("turn_right"))
+        assertTrue(publisher.pollLine()!!.contains("newest display"))
         assertNull(publisher.pollLine())
     }
 
     @Test
-    fun ordinaryActiveStepChangeDoesNotReplayPreviousArrival() {
-        NavStateRepository.update(arrival)
+    fun ordinaryActiveStepChangeDoesNotReplayPreviousFinalPost() {
+        NavStateRepository.update(finalPost)
         val step = requireNotNull(NavStateRepository.applyRefreshIfUnchanged(
-            NavStateRepository.currentSeq(), NavState(active = true, maneuver = "turn_right"),
+            NavStateRepository.currentSeq(), NavState("""{"text":"newest display"}"""),
         ))
         publisher.stageChange(step, optedIn = true)
-        assertTrue(publisher.pollLine()!!.contains("turn_right"))
+        assertTrue(publisher.pollLine()!!.contains("newest display"))
         assertNull(publisher.pollLine())
     }
 
     @Test
-    fun removalWithoutArrivalOnlyClears() {
-        NavStateRepository.update(NavState(active = true, maneuver = "turn_right"))
+    fun removalWithoutFinalPostOnlyClears() {
+        NavStateRepository.update(NavState("""{"text":"newest display"}"""))
         publisher.stageChange(removeNotification(), optedIn = true)
         assertTrue(publisher.pollLine()!!.contains(""""active":false"""))
         assertNull(publisher.pollLine())

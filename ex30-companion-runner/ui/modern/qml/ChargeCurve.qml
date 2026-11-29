@@ -1,82 +1,71 @@
 import QtQuick
 import EX30 1.0
 
-// Charging curve: kW (y, 0–180) over SoC % (x, 0–100). Hairline grid drawn
-// with cheap Rectangles; the curve itself is a Canvas repainted only when a
-// new sample lands (every ~2s while charging), so GPU cost stays near zero.
+// A session can start anywhere on the SoC axis. Keep its measured samples
+// in view and expand the axes to round values as the session progresses.
 Item {
     id: chart
-    width: 980
-    height: 310
 
-    readonly property real maxKw: 180
-    readonly property var xTicks: [0, 25, 50, 75, 100]
-    readonly property var yTicks: [0, 50, 100, 150]
+    readonly property var samples: vehicle.chargeHistory
+    readonly property var limits: {
+        let low = 100, high = 0, peak = 160
+        for (const sample of samples) {
+            low = Math.min(low, sample[0])
+            high = Math.max(high, sample[0])
+            peak = Math.max(peak, sample[1])
+        }
+        const start = samples.length ? Math.min(90, Math.max(0, Math.floor(low / 10) * 10)) : 0
+        const end = samples.length ? Math.min(100, Math.max(start + 10, Math.ceil(high / 10) * 10)) : 100
+        return { start: start, end: end, peak: Math.ceil(peak / 40) * 40 }
+    }
+    function xPix(soc) { return width * (soc - limits.start) / (limits.end - limits.start) }
+    function yPix(kw) { return height * (1 - Math.max(0, kw) / limits.peak) }
 
-    function xPix(soc) { return soc / 100 * width }
-    function yPix(kw) { return height - Math.min(kw, maxKw) / maxKw * height }
-    // Canvas wants CSS color strings; QML color → rgba() explicitly
-    function rgba(c, a) {
-        return "rgba(" + Math.round(c.r * 255) + "," + Math.round(c.g * 255)
-               + "," + Math.round(c.b * 255) + "," + a + ")"
-    }
-
-    // Grid
-    Repeater {
-        model: chart.xTicks
-        Rectangle {
-            required property int modelData
-            x: chart.xPix(modelData)
-            width: 1
-            height: chart.height
-            color: Theme.hairline
-        }
-    }
-    Repeater {
-        model: chart.yTicks
-        Rectangle {
-            required property int modelData
-            y: chart.yPix(modelData)
-            width: chart.width
-            height: 1
-            color: Theme.hairline
-        }
-    }
-
-    // Tick labels
-    Repeater {
-        model: chart.xTicks
-        Text {
-            required property int modelData
-            x: chart.xPix(modelData) - width / 2
-            y: chart.height + 12
-            text: modelData + "%"
-            color: Theme.subtext
-            font.family: Theme.sans
-            font.pixelSize: 16
-            font.features: ({ "tnum": 1 })
-        }
-    }
-    Repeater {
-        model: chart.yTicks
-        Text {
-            required property int modelData
-            x: -width - 16
-            y: chart.yPix(modelData) - height / 2
-            text: modelData
-            color: Theme.subtext
-            font.family: Theme.sans
-            font.pixelSize: 16
-            font.features: ({ "tnum": 1 })
-        }
+    Text {
+        y: -26 - baselineOffset
+        text: "Charging curve"
+        font.family: Theme.displayFont
+        font.pixelSize: 27
+        color: Theme.text
     }
     Text {
-        x: -46
-        y: -34
+        anchors.right: parent.right
+        y: -26 - baselineOffset
         text: "kW"
+        font.family: Theme.displayFont
+        font.pixelSize: 21
         color: Theme.subtext
-        font.family: Theme.sans
-        font.pixelSize: 16
+    }
+    Repeater {
+        model: 3
+        Rectangle {
+            id: grid
+            required property int index
+            y: index * chart.height / 2
+            width: chart.width; height: 1
+            color: Theme.hairline
+
+            Text {
+                anchors.right: parent.left; anchors.rightMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                text: (2 - grid.index) * chart.limits.peak / 2
+                font.family: Theme.displayFont
+                font.pixelSize: 17
+                color: Theme.subtext
+            }
+        }
+    }
+    Repeater {
+        model: 3
+        Text {
+            required property int index
+            x: index * chart.width / 2 - width / 2
+            y: chart.height + 10
+            text: (chart.limits.start + index * (chart.limits.end - chart.limits.start) / 2) + "%"
+            font.family: Theme.displayFont
+            font.pixelSize: 18
+            color: Theme.subtext
+        }
     }
 
     Canvas {
@@ -85,88 +74,47 @@ Item {
         antialiasing: true
 
         Connections {
-            target: vehicle
-            function onChargeHistoryChanged() { curve.requestPaint() }
+            target: chart
+            function onSamplesChanged() { curve.requestPaint() }
         }
         Connections {
             target: Theme
-            function onDayChanged() { curve.requestPaint() }
+            function onGreenChanged() { curve.requestPaint() }
         }
-
+        onVisibleChanged: if (visible) requestPaint()
         onPaint: {
-            var ctx = getContext("2d")
+            const ctx = getContext("2d")
             ctx.reset()
-            var pts = vehicle.chargeHistory
-            if (!pts || pts.length < 2)
+            if (chart.samples.length < 2)
                 return
-
-            // Area fill
-            var grad = ctx.createLinearGradient(0, 0, 0, height)
-            grad.addColorStop(0, chart.rgba(Theme.green, 0.22))
-            grad.addColorStop(1, chart.rgba(Theme.green, 0.02))
+            const first = chart.samples[0], last = chart.samples[chart.samples.length - 1]
             ctx.beginPath()
-            ctx.moveTo(chart.xPix(pts[0][0]), height)
-            for (var i = 0; i < pts.length; i++)
-                ctx.lineTo(chart.xPix(pts[i][0]), chart.yPix(pts[i][1]))
-            ctx.lineTo(chart.xPix(pts[pts.length - 1][0]), height)
-            ctx.closePath()
-            ctx.fillStyle = grad
-            ctx.fill()
-
-            // Line
-            ctx.beginPath()
-            for (var j = 0; j < pts.length; j++) {
-                var px = chart.xPix(pts[j][0])
-                var py = chart.yPix(pts[j][1])
-                if (j === 0) ctx.moveTo(px, py)
-                else ctx.lineTo(px, py)
+            ctx.moveTo(chart.xPix(first[0]), chart.yPix(first[1]))
+            for (let i = 1; i < chart.samples.length; i++) {
+                const sample = chart.samples[i]
+                ctx.lineTo(chart.xPix(sample[0]), chart.yPix(sample[1]))
             }
-            ctx.strokeStyle = chart.rgba(Theme.green, 1)
-            ctx.lineWidth = 3
+            ctx.strokeStyle = Theme.green
+            ctx.lineWidth = 4
             ctx.lineJoin = "round"
-            ctx.lineCap = "round"
             ctx.stroke()
+
+            ctx.lineTo(chart.xPix(last[0]), height)
+            ctx.lineTo(chart.xPix(first[0]), height)
+            ctx.closePath()
+            const fill = ctx.createLinearGradient(0, 0, 0, height)
+            fill.addColorStop(0, Qt.alpha(Theme.green, 0.3))
+            fill.addColorStop(1, Qt.alpha(Theme.green, 0.01))
+            ctx.fillStyle = fill
+            ctx.fill()
         }
     }
-
-    // Live tip dot with pulse ring
-    Item {
-        id: tip
-        readonly property var last: vehicle.chargeHistory.length > 0
-            ? vehicle.chargeHistory[vehicle.chargeHistory.length - 1] : null
+    Rectangle {
+        readonly property var last: chart.samples.length ? chart.samples[chart.samples.length - 1] : null
         visible: last !== null
-        x: last ? chart.xPix(last[0]) : 0
-        y: last ? chart.yPix(last[1]) : 0
-
-        Rectangle {
-            anchors.centerIn: parent
-            width: 12
-            height: 12
-            radius: 6
-            color: Theme.green
-        }
-        Rectangle {
-            id: pulse
-            anchors.centerIn: parent
-            width: 12
-            height: 12
-            radius: width / 2
-            color: "transparent"
-            border.width: 2
-            border.color: Theme.green
-
-            ParallelAnimation {
-                running: tip.visible && vehicle.isCharging
-                loops: Animation.Infinite
-                NumberAnimation {
-                    target: pulse; property: "scale"
-                    from: 1; to: 3.2; duration: 1500; easing.type: Easing.OutQuad
-                }
-                NumberAnimation {
-                    target: pulse; property: "opacity"
-                    from: 0.8; to: 0; duration: 1500
-                }
-            }
-        }
+        width: 10; height: 10; radius: 5
+        x: (last ? chart.xPix(last[0]) : 0) - radius
+        y: (last ? chart.yPix(last[1]) : 0) - radius
+        color: Theme.green
     }
 }

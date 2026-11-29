@@ -3,11 +3,11 @@
 Implements the Pi side of ex30-companion-aaos/pi_bridge/protocol.md:
 - TCP server on 0.0.0.0:7878, one connection at a time (drops the previous
   on a new connect).
-- Reads line-delimited JSON, max 4 KB per line.
+- Reads line-delimited JSON (4 KiB for telemetry, 192 KiB for navigation).
 - For `state` frames, dispatches whitelisted wire fields into
   SharedVehicleData via update(**fields).
-- Logs every accepted message to logs/aaos_bridge_YYYYMMDD.jsonl so the
-  raw stream can be replayed.
+- Logs non-navigation telemetry to logs/aaos_bridge_YYYYMMDD.jsonl.
+  Opt-in navigation presentation data only lives in memory.
 - Marks the AAOS source stale (`aaos_stale=True`) after 15s without any
   message, matching the protocol's heartbeat contract.
 """
@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import socket
 import threading
 import time
@@ -26,8 +25,12 @@ from typing import Optional
 
 from shared.vehicle_data import SharedVehicleData
 from aaos_bridge.clock_sync import ClockSyncer
+from aaos_bridge.navigation_display import NavigationDisplay
 
 logger = logging.getLogger("aaos_bridge")
+
+# A new hello starts a fresh field subscription, independent of the previous session.
+UNKNOWN_LIVE_FIELDS = dict(speed_known=False, range_known=False, gear_known=False, charge_power_known=False)
 
 # Whitelist of wire field names the protocol allows in `state.fields`. Anything
 # outside this set is dropped with a warning — the Pi must not let a future
@@ -48,34 +51,9 @@ WIRE_FIELDS = frozenset({
     "pack_capacity_wh", 
 })
 
-NAV_MANEUVERS = frozenset({
-    "straight",
-    "turn_left",
-    "turn_right",
-    "slight_left",
-    "slight_right",
-    "sharp_left",
-    "sharp_right",
-    "uturn",
-    "roundabout",
-    "merge",
-    "exit_left",
-    "exit_right",
-    "destination",
-    "none",
-})
-
-NAV_ARRIVALS = frozenset({
-    "destination",
-    "destination_left",
-    "destination_right",
-    "none",
-})
-
-NAV_DISTANCE_RE = re.compile(r"^\d+(?:[.,]\d+)?\s*(?:km|m|mi|ft|yd)$", re.IGNORECASE)
-
 DEFAULT_PORT = 7878
 MAX_LINE_BYTES = 4096
+MAX_NAV_LINE_BYTES = 192 * 1024
 STALE_AFTER_S = 15.0
 ACCEPT_TIMEOUT_S = 1.0
 
@@ -110,7 +88,6 @@ class AaosBridgeReceiver:
         clock_syncer: Optional[ClockSyncer] = None,
         nav_enabled: bool = False,
         nav_stale_after_s: Optional[float] = None,
-        nav_diag: bool = False,
     ) -> None:
         self._shared = shared
         self._host = host
@@ -121,7 +98,6 @@ class AaosBridgeReceiver:
         self._clock_syncer = clock_syncer if clock_syncer is not None else ClockSyncer()
         self._nav_enabled = nav_enabled
         self._nav_stale_after_s = stale_after_s if nav_stale_after_s is None else nav_stale_after_s
-        self._nav_diag = nav_diag
         self._nav_last_ts: float = 0.0
         # Receiver-local energy integration state for battery_power_mw.
         # Resets when the receiver instance is constructed; not persisted
@@ -182,9 +158,9 @@ class AaosBridgeReceiver:
                 except OSError:
                     logger.exception("accept failed")
                     continue
-                threading.Thread(
-                    target=self._handle, args=(conn, addr), daemon=True
-                ).start()
+                # Establish ownership in accept order, before the handlers may race.
+                self._activate_connection(conn, addr)
+                threading.Thread(target=self._handle, args=(conn, addr), daemon=True).start()
         finally:
             try:
                 srv.close()
@@ -193,11 +169,11 @@ class AaosBridgeReceiver:
 
     # --- per-connection handler -------------------------------------------
 
-    def _handle(self, conn: socket.socket, addr) -> None:
+    def _activate_connection(self, conn: socket.socket, addr) -> None:
         with self._conn_lock:
             prev = self._active
             self._active = conn
-            self._clear_nav(reason="new_connection")
+            self._clear_nav()
         if prev is not None:
             logger.info("dropping previous connection in favor of %s", addr)
             try:
@@ -205,22 +181,24 @@ class AaosBridgeReceiver:
             except OSError:
                 pass
         logger.info("connected: %s", addr)
+
+    def _handle(self, conn: socket.socket, addr) -> None:
         try:
             stream = conn.makefile("rb")
             while not self._stop.is_set():
-                raw = stream.readline(MAX_LINE_BYTES + 1)
+                raw = stream.readline(MAX_NAV_LINE_BYTES + 1)
                 if not raw:
                     break
                 with self._conn_lock:
                     if self._active is not conn:
                         break
-                if len(raw) > MAX_LINE_BYTES:
+                if len(raw) > MAX_NAV_LINE_BYTES:
                     logger.warning("oversized line (%d bytes), dropping", len(raw))
                     # Drain to next newline so we don't desync on the next call.
                     while raw and not raw.endswith(b"\n"):
-                        raw = stream.readline(MAX_LINE_BYTES + 1)
+                        raw = stream.readline(MAX_NAV_LINE_BYTES + 1)
                     continue
-                self._process_line(raw.rstrip(b"\r\n"), conn=conn)
+                self._process_line(raw, conn=conn)
         except OSError as exc:
             logger.warning("connection error from %s: %s", addr, exc)
         finally:
@@ -231,18 +209,19 @@ class AaosBridgeReceiver:
             with self._conn_lock:
                 if self._active is conn:
                     self._active = None
-                    self._clear_nav(reason="disconnected")
+                    self._clear_nav()
             logger.info("disconnected: %s", addr)
 
     # --- frame handling ---------------------------------------------------
 
     def _process_line(self, raw: bytes, conn: Optional[socket.socket] = None) -> None:
-        if not raw:
+        if not raw or len(raw) > MAX_NAV_LINE_BYTES:
             return
         try:
-            msg = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            logger.warning("bad JSON line: %s", exc)
+            document = raw.decode("utf-8")
+            msg = json.loads(document)
+        except (ValueError, RecursionError):
+            logger.warning("bad JSON line, dropping")
             return
         if not isinstance(msg, dict):
             logger.warning("non-object frame, dropping")
@@ -252,26 +231,29 @@ class AaosBridgeReceiver:
             # Nav frames are strictly isolated from vehicle telemetry:
             # never touch clock_syncer, jsonl logging, or aaos_stale/last_msg_ts.
             if self._nav_enabled:
-                self._apply_nav(msg, conn=conn)
+                self._apply_nav(msg, document, conn=conn)
+            return
+        if len(raw) > MAX_LINE_BYTES or "notification" in msg:
             return
         if kind not in ("hello", "state", "heartbeat", "goodbye"):
-            logger.warning("unknown frame type: %r", kind)
+            logger.warning("unknown frame type, dropping")
             return
         with self._conn_lock:
             if conn is not None and self._active is not conn:
                 return
-            # Sync the wall-clock from `ts` BEFORE _mark_fresh() so the freshness
+            # Sync the wall-clock from `ts` before marking the session fresh so the freshness
             # timestamp is recorded against the (possibly just-corrected) clock.
             # Otherwise a 9h jump forward would make the very next stale-loop tick
             # mark the source stale immediately.
             self._clock_syncer.consider(msg.get("ts"))
             self._log_jsonl(msg)
-            self._mark_fresh()
+            self._shared.update(aaos_stale=False, aaos_last_msg_ts=time.time(),
+                                **(UNKNOWN_LIVE_FIELDS if kind == "hello" else {}))
 
             if kind == "state":
                 self._apply_state(msg)
             elif kind == "hello":
-                self._clear_nav(reason="hello", conn=conn)
+                self._clear_nav(conn)
                 subs = msg.get("fields_subscribed")
                 logger.info(
                     "hello v=%s schema=%s fields=%d",
@@ -280,82 +262,33 @@ class AaosBridgeReceiver:
                     len(subs) if isinstance(subs, list) else -1,
                 )
             elif kind == "goodbye":
-                self._clear_nav(reason=f"goodbye:{msg.get('reason', 'unknown')}", conn=conn)
+                self._clear_nav(conn)
                 logger.info("goodbye reason=%s", msg.get("reason"))
             # heartbeat: nothing to do beyond freshness, already handled.
 
-    def _apply_nav(self, msg: dict, conn: Optional[socket.socket] = None) -> None:
-        nav = msg.get("nav")
-        if not isinstance(nav, dict):
+    def _apply_nav(self, msg: dict, document: str, conn: Optional[socket.socket] = None) -> None:
+        active = msg.get("active")
+        if type(active) is not bool or msg.get("src") != "aaos":
+            return
+        if not active:
+            if "notification" not in msg:
+                self._clear_nav(conn)
+            return
+        display = NavigationDisplay.from_wire(msg.get("notification"), document)
+        if display is None:
             return
         with self._conn_lock:
             if conn is not None and self._active is not conn:
                 return
-            active = bool(nav.get("active", False))
-            if not active:
-                self._clear_nav(reason="nav_inactive", conn=conn)
-                return
-            maneuver = nav.get("maneuver")
-            if not isinstance(maneuver, str) or maneuver not in NAV_MANEUVERS:
-                maneuver = "none"
-            arrival = nav.get("arrival", "none")
-            if not isinstance(arrival, str) or arrival not in NAV_ARRIVALS:
-                arrival = "none"
-            raw_dist = nav.get("distance")
-            distance = ""
-            if isinstance(raw_dist, str):
-                cand = raw_dist.strip()[:16]
-                if NAV_DISTANCE_RE.match(cand):
-                    distance = cand
-            raw_exit = nav.get("exit", 0)
-            exit_num = (
-                raw_exit
-                if maneuver == "roundabout"
-                and isinstance(raw_exit, int)
-                and not isinstance(raw_exit, bool)
-                and 1 <= raw_exit <= 9
-                else 0
-            )
-            prev_tuple = (
-                self._shared.get("nav_active"),
-                self._shared.get("nav_maneuver"),
-                self._shared.get("nav_distance"),
-                self._shared.get("nav_arrival"),
-                self._shared.get("nav_exit"),
-            )
-            new_tuple = (True, maneuver, distance, arrival, exit_num)
             self._nav_last_ts = time.monotonic()
-            self._shared.update(
-                nav_active=True,
-                nav_maneuver=maneuver,
-                nav_distance=distance,
-                nav_arrival=arrival,
-                nav_exit=exit_num,
-            )
-            if self._nav_diag and new_tuple != prev_tuple:
-                logger.info(
-                    "nav state: active=True maneuver=%s distance=%r arrival=%s exit=%d",
-                    maneuver,
-                    distance,
-                    arrival,
-                    exit_num,
-                )
+            self._shared.replace_navigation_display(display)
 
-    def _clear_nav(self, reason: str = "cleared", conn: Optional[socket.socket] = None) -> None:
+    def _clear_nav(self, conn: Optional[socket.socket] = None) -> None:
         with self._conn_lock:
             if conn is not None and self._active is not conn:
                 return
-            was_active = bool(self._shared.get("nav_active"))
             self._nav_last_ts = 0.0
-            self._shared.update(
-                nav_active=False,
-                nav_maneuver="none",
-                nav_distance="",
-                nav_arrival="none",
-                nav_exit=0,
-            )
-            if self._nav_diag and was_active:
-                logger.info("nav cleared: reason=%s", reason)
+            self._shared.replace_navigation_display(None)
 
     def _apply_state(self, msg: dict) -> None:
         fields = msg.get("fields")
@@ -457,9 +390,6 @@ class AaosBridgeReceiver:
         # call above writes it directly. Nothing to do here.
         return out
 
-    def _mark_fresh(self) -> None:
-        self._shared.update(aaos_stale=False, aaos_last_msg_ts=time.time())
-
     # --- jsonl logger -----------------------------------------------------
 
     def _log_jsonl(self, msg: dict) -> None:
@@ -481,12 +411,10 @@ class AaosBridgeReceiver:
                 if last and time.time() - last > self._stale_after_s:
                     if not self._shared.get("aaos_stale"):
                         self._shared.update(aaos_stale=True)
-                        self._clear_nav(reason="aaos_stale")
+                        self._clear_nav()
                         logger.info("AAOS source marked stale (>%.0fs idle)", self._stale_after_s)
                 if self._nav_last_ts > 0.0 and (time.monotonic() - self._nav_last_ts) > self._nav_stale_after_s:
-                    if self._shared.get("nav_active"):
-                        self._clear_nav(reason="nav_timeout")
-                        logger.info("AAOS nav cue timed out (>%.1fs without nav renewal)", self._nav_stale_after_s)
+                    self._clear_nav()
 
 
 # --- standalone entry point (debug / dev) --------------------------------
@@ -500,7 +428,6 @@ def _main() -> int:
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--log-dir", default="logs")
     ap.add_argument("--aaos-nav", action="store_true", help="Enable experimental AAOS nav receiver (opt-in)")
-    ap.add_argument("--aaos-nav-diag", action="store_true", help="Log accepted nav state changes and clear reasons")
     args = ap.parse_args()
 
     logging.basicConfig(
@@ -514,7 +441,6 @@ def _main() -> int:
         port=args.port,
         log_dir=args.log_dir,
         nav_enabled=args.aaos_nav,
-        nav_diag=args.aaos_nav_diag,
     )
     rec.start()
     try:

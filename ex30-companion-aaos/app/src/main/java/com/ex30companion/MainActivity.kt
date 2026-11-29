@@ -13,42 +13,30 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.widget.Toast
-import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.LinearLayoutManager
 import com.ex30companion.databinding.ActivityMainBinding
 import com.ex30companion.databinding.DialogBridgeWifiBinding
 import java.security.GeneralSecurityException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
-    private lateinit var adapter: PropertyListAdapter
-    private val historyAdapter = NavDebugEntryAdapter()
-    private var historyUpdates: Job? = null
-    private var navIsOn = false
+    private var renderingNavStatus = false
     private val listenerAccessObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = renderNavStatus()
     }
-    private val historyBack = object : OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() = closeNavHistory()
-    }
-
     private enum class WifiSetup { CONNECT, ADD_IF_NEEDED, ADD }
     private var pendingWifiSetup = WifiSetup.CONNECT
+    private class WifiEditor(val dialog: AlertDialog, val fields: DialogBridgeWifiBinding)
+    private var wifiEditor: WifiEditor? = null
 
     private val wifiSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         BridgeService.connect(this)
@@ -72,9 +60,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val notificationAccess = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        // Some car settings activities always return CANCELED. Read the actual permission.
+        setNavEnabled(NavNotificationListenerService.isPermissionGranted(this))
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("pendingWifiSetup", pendingWifiSetup.name)
+        wifiEditor?.takeIf { it.dialog.isShowing }?.fields?.let { fields ->
+            outState.putBundle("wifiEditor", Bundle().apply {
+                putString("host", fields.hostInput.text.toString())
+                putString("ssid", fields.ssid.text.toString())
+                putBoolean("secured", fields.protectedNetwork.isChecked)
+            })
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -83,38 +83,23 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        adapter = PropertyListAdapter()
-        binding.list.layoutManager = LinearLayoutManager(this)
-        binding.list.adapter = adapter
-        setUpNavHistory()
-
-        binding.hostInput.setText(BridgeSettings.host(this).orEmpty())
-        binding.hostApply.setOnClickListener {
-            BridgeSettings.setHost(this, binding.hostInput.text.toString())
-            connectBridge()
-        }
         binding.wifiSetup.setOnClickListener { editWifi() }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 BridgeWifi.status.collect { renderWifiStatus(it) }
             }
         }
-        renderSoakStatus()
-        binding.soakToggle.setOnClickListener {
-            if (SyntheticLoadDriver.isRunning()) SyntheticLoadDriver.stop()
-            else SyntheticLoadDriver.start()
-            renderSoakStatus()
-        }
         renderNavStatus()
-        binding.navToggle.setOnClickListener {
-            onNavToggleClicked()
-        }
-        binding.navToggle.setOnLongClickListener {
-            BridgeSettings.setNavEnabled(this, false)
-            NavNotificationSelector.reset()
-            NavStateRepository.clear()
-            renderNavStatus()
-            true
+        binding.navToggle.setOnCheckedChangeListener { _, checked ->
+            if (renderingNavStatus) return@setOnCheckedChangeListener
+            when {
+                !checked -> setNavEnabled(false)
+                NavNotificationListenerService.isPermissionGranted(this) -> setNavEnabled(true)
+                else -> {
+                    renderNavStatus()
+                    openNotificationListenerSettings()
+                }
+            }
         }
 
         val missing = PropertyCatalog.dangerousPermissions.filter {
@@ -122,44 +107,26 @@ class MainActivity : AppCompatActivity() {
         }
         if (missing.isNotEmpty()) {
             startActivity(Intent(this, RationaleActivity::class.java))
-            // Continue to start the service so Normal-tier properties still
-            // flow and the user sees "permission denied" rows for the rest.
         }
 
         // Bridge + VHAL subscriptions live in the foreground service so they
         // outlive this activity.
         BridgeService.start(this)
-
-        val tickFlow = flow {
-            while (true) {
-                emit(System.currentTimeMillis())
-                delay(250)
-            }
-        }
-
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                combine(VehicleStateRepository.state, tickFlow) { state, now ->
-                    val rows = PropertyCatalog.entries.map { entry ->
-                        PropertyRow(entry, state[entry.propertyId] ?: PropertySample(), now)
-                    }
-                    rows to hasParkSignal(state)
-                }.collect { (rows, parked) ->
-                    adapter.submitList(rows)
-                    binding.list.visibility = if (parked) View.VISIBLE else View.GONE
-                    binding.parkedCard.visibility = if (parked) View.GONE else View.VISIBLE
-                    updateNavHistoryAccess()
-                }
-            }
-        }
+        savedInstanceState?.getBundle("wifiEditor")?.let(::editWifi)
     }
 
-    private fun editWifi() {
+    override fun onDestroy() {
+        wifiEditor?.dialog?.dismiss()
+        super.onDestroy()
+    }
+
+    private fun editWifi(draft: Bundle? = null) {
         val fields = DialogBridgeWifiBinding.inflate(layoutInflater)
         val savedSsid = BridgeSettings.ssid(this)
         val savedPassword = BridgeSettings.hasPassphrase(this)
-        fields.ssid.setText(savedSsid)
-        fields.protectedNetwork.isChecked = savedSsid == null || savedPassword
+        fields.hostInput.setText(draft?.getString("host") ?: BridgeSettings.host(this))
+        fields.ssid.setText(draft?.getString("ssid") ?: savedSsid)
+        fields.protectedNetwork.isChecked = draft?.getBoolean("secured") ?: (savedSsid == null || savedPassword)
         fun updateFields() {
             val name = fields.ssid.text.toString()
             fields.protectedNetwork.isEnabled = name.isNotEmpty()
@@ -184,7 +151,11 @@ class MainActivity : AppCompatActivity() {
             .apply { if (savedSsid != null) setNeutralButton(R.string.wifi_add_to_car, null) }
             .setNegativeButton(android.R.string.cancel, null)
             .create()
-        dialog.setOnDismissListener { fields.passphrase.text.clear() }
+        wifiEditor = WifiEditor(dialog, fields)
+        dialog.setOnDismissListener {
+            fields.passphrase.text.clear()
+            if (wifiEditor?.dialog === dialog) wifiEditor = null
+        }
         dialog.show()
         fun applyProfile(forceAdd: Boolean) {
             val ssid = fields.ssid.text.toString()
@@ -203,7 +174,7 @@ class MainActivity : AppCompatActivity() {
                 fields.passphrase.error = getString(R.string.wifi_password_invalid)
                 return
             }
-            val host = binding.hostInput.text.toString()
+            val host = fields.hostInput.text.toString()
             try {
                 if (keepPassword) BridgeSettings.setHost(this, host)
                 else BridgeSettings.setConnection(this, host, ssid, passphrase)
@@ -212,6 +183,7 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             dialog.dismiss()
+            renderWifiStatus(BridgeWifi.status.value)
             val setup = when {
                 ssid.isEmpty() -> WifiSetup.CONNECT
                 forceAdd -> WifiSetup.ADD
@@ -227,7 +199,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun connectBridge(setup: WifiSetup = WifiSetup.CONNECT) {
+    private fun connectBridge(setup: WifiSetup) {
         pendingWifiSetup = setup
         BridgeService.connect(this)
         if (setup == WifiSetup.CONNECT && BridgeSettings.host(this) == null) return
@@ -365,120 +337,44 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         contentResolver.unregisterContentObserver(listenerAccessObserver)
-        closeNavHistory()
         super.onStop()
     }
 
-    private fun setUpNavHistory() {
-        val screen = binding.navDebugHistory
-        screen.historyList.layoutManager = LinearLayoutManager(this)
-        screen.historyList.adapter = historyAdapter
-        onBackPressedDispatcher.addCallback(this, historyBack)
-        binding.navDebug.setOnClickListener { openNavHistory() }
-        screen.historyBack.setOnClickListener { closeNavHistory() }
-        screen.historyRecord.setOnClickListener {
-            if (checkNavHistoryAccess()) BridgeSettings.setNavDebugEnabled(this, screen.historyRecord.isChecked)
-        }
-        screen.historyClear.setOnClickListener {
-            if (checkNavHistoryAccess()) NavDebugHistory.clear(this)
-        }
-    }
-
-    private fun openNavHistory() {
-        if (!checkNavHistoryAccess()) return
-        val screen = binding.navDebugHistory
-        binding.dashboard.isVisible = false
-        screen.root.isVisible = true
-        screen.historyRecord.isChecked = BridgeSettings.navDebugEnabled(this)
-        screen.historyList.scrollToPosition(0)
-        historyBack.isEnabled = true
-        historyUpdates = lifecycleScope.launch {
-            NavDebugHistory.entries(this@MainActivity).collect { entries ->
-                historyAdapter.submitList(entries)
-                screen.historyClear.isEnabled = entries.isNotEmpty()
-                screen.historyEmpty.isVisible = entries.isEmpty()
-            }
-        }
-    }
-
-    private fun closeNavHistory() {
-        if (!historyBack.isEnabled) return
-        historyBack.isEnabled = false
-        historyUpdates?.cancel()
-        historyUpdates = null
-        binding.navDebugHistory.root.isVisible = false
-        binding.dashboard.isVisible = true
-        historyAdapter.submitList(emptyList())
-    }
-
-    private fun updateNavHistoryAccess() {
-        val allowed = navIsOn && VehicleStateRepository.parkedForNavHistory
-        binding.navDebug.isVisible = allowed
-        if (!allowed) closeNavHistory()
-    }
-
-    private fun checkNavHistoryAccess(): Boolean {
-        // Recheck permission and the latest vehicle samples at the time of the tap.
-        renderNavStatus()
-        return lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && binding.navDebug.isVisible
-    }
-
-    private fun renderSoakStatus() {
-        binding.soakToggle.text = if (SyntheticLoadDriver.isRunning()) "Soak: ON" else "Soak"
-    }
-
     private fun renderNavStatus() {
-        val enabled = BridgeSettings.navEnabled(this)
-        val granted = NavNotificationListenerService.isPermissionGranted(this)
-        navIsOn = enabled && granted
-        binding.navToggle.text = when {
-            !enabled -> "Nav: OFF"
-            !granted -> "Nav: Grant"
-            else -> "Nav: ON"
+        renderingNavStatus = true
+        try {
+            binding.navToggle.isChecked = BridgeSettings.navEnabled(this) &&
+                NavNotificationListenerService.isPermissionGranted(this)
+        } finally {
+            renderingNavStatus = false
         }
-        updateNavHistoryAccess()
     }
 
-    private fun onNavToggleClicked() {
-        val enabled = BridgeSettings.navEnabled(this)
-        val granted = NavNotificationListenerService.isPermissionGranted(this)
-        when {
-            !enabled -> {
-                BridgeSettings.setNavEnabled(this, true)
-                if (!granted) {
-                    openNotificationListenerSettings()
-                } else {
-                    NavNotificationListenerService.ensureRebind(this)
-                    NavStateRepository.revalidate()
-                }
-            }
-            !granted -> {
-                // Tapping while in "Nav: Grant" opens settings; long-press or
-                // tapping again after granting flips to ON, or turns OFF if already granted.
-                openNotificationListenerSettings()
-            }
-            else -> {
-                BridgeSettings.setNavEnabled(this, false)
-                NavNotificationSelector.reset()
-                NavStateRepository.clear()
-            }
+    private fun setNavEnabled(enabled: Boolean) {
+        BridgeSettings.setNavEnabled(this, enabled)
+        if (enabled) {
+            NavNotificationListenerService.ensureRebind(this)
+            NavStateRepository.revalidate()
+        } else {
+            NavNotificationSelector.reset()
+            NavStateRepository.clear()
         }
         renderNavStatus()
     }
 
     private fun openNotificationListenerSettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        } catch (_: Throwable) {
+        val access = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        val appSettings = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+        for (intent in listOf(access, appSettings)) {
             try {
-                startActivity(
-                    Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", packageName, null),
-                    ),
-                )
-            } catch (_: Throwable) {
+                notificationAccess.launch(intent)
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Some head units expose only the general app settings.
+            } catch (_: SecurityException) {
+                // The dedicated settings activity may be restricted to system apps.
             }
         }
+        Toast.makeText(this, R.string.nav_access_missing, Toast.LENGTH_LONG).show()
     }
 }

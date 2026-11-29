@@ -1,99 +1,66 @@
 import QtQuick
 import EX30 1.0
 
-// Charge-to-charge trip metrics (TripTracker) + session energy line.
 Item {
     id: panel
-    width: 330
-    height: 300
+    objectName: "parkedTripPanel"
+    width: 424
+    height: 304
+
+    component Caption: Text {
+        color: Theme.subtext
+        font.family: Theme.displayFont
+        font.pixelSize: 19
+        font.weight: Font.Medium
+        font.letterSpacing: 2
+    }
 
     component TripRow: Item {
-        property string label: ""
-        property string value: ""
-        property color valueColor: Theme.text
+        required property string label
+        required property string value
         width: panel.width
-        height: 37
-
+        height: 38
         Text {
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            text: label
+            text: parent.label
             color: Theme.subtext
-            font.family: Theme.sans
-            font.pixelSize: 16
-            font.weight: Font.DemiBold
-            font.letterSpacing: 2
+            font.family: Theme.displayFont
+            font.pixelSize: 23
         }
         Text {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            text: value
-            color: valueColor
-            font.family: Theme.sans
-            font.pixelSize: 24
-            font.weight: Font.Medium
+            text: parent.value
+            color: Theme.text
+            font.family: Theme.displayFont
+            font.pixelSize: 27
             font.features: ({ "tnum": 1 })
         }
     }
 
-    function n(v, dec) { return v < 0 ? "—" : v.toFixed(dec) }
+    function energy(kwh) { return kwh < 0 ? "—" : kwh.toFixed(1) + " kWh" }
 
-    Text {
-        id: caption
-        text: "TRIP"
-        color: Theme.subtext
-        font.family: Theme.sans
-        font.pixelSize: 15
-        font.weight: Font.DemiBold
-        font.letterSpacing: Theme.trackingCaps
-    }
-
+    Caption { text: "SINCE LAST CHARGE" }
     Column {
-        id: rows
-        y: 36
-        width: parent.width
-
+        y: 34
         TripRow {
-            label: "DISTANCE"
-            value: vehicle.tripKm < 0 ? "—"
-                 : Theme.fmtThousands(vehicle.tripKm) + " km"
+            label: "Distance"
+            value: vehicle.tripKm < 0 ? "—" : Theme.fmtThousands(vehicle.tripKm) + " km"
         }
+        TripRow { label: "Net energy"; value: panel.energy(vehicle.tripKwhUsed) }
+        TripRow { label: "Recovered"; value: panel.energy(vehicle.tripRegenKwh) }
         TripRow {
-            label: "ENERGY"
-            value: panel.n(vehicle.tripKwhUsed, 1) + " kWh"
-        }
-        TripRow {
-            label: "REGEN"
-            value: panel.n(vehicle.tripRegenKwh, 1) + " kWh"
-            valueColor: vehicle.tripRegenKwh > 0.05 ? Theme.green : Theme.text
-        }
-        TripRow {
-            label: "AVERAGE"
-            value: vehicle.tripEfficiency < 0 ? "—"
-                 : vehicle.tripEfficiency.toFixed(1) + " kWh/100"
-        }
-        TripRow {
-            label: "TO 10%"
-            value: vehicle.rangeTo10Km < 0 ? "—"
-                 : Theme.fmtThousands(vehicle.rangeTo10Km) + " km"
+            label: "Avg. consumption"
+            value: vehicle.tripEfficiency < 0 ? "—" : vehicle.tripEfficiency.toFixed(1) + " kWh/100 km"
         }
     }
 
-    Rectangle {
-        y: rows.y + rows.height + 12
-        width: parent.width
-        height: 1
-        color: Theme.hairline
-    }
-
-    Text {
-        y: rows.y + rows.height + 24
-        text: "session  " + vehicle.consumedKwh.toFixed(1) + " kWh · ↺ "
-              + vehicle.regenKwh.toFixed(1)
-        color: Theme.subtext
-        opacity: 0.85
-        font.family: Theme.sans
-        font.pixelSize: 17
-        font.features: ({ "tnum": 1 })
+    Rectangle { y: 194; width: parent.width; height: 1; color: Theme.hairline }
+    Caption { y: 205; text: "THIS SESSION" }
+    Column {
+        y: 239
+        TripRow { height: 33; label: "Energy used"; value: panel.energy(vehicle.consumedKwh) }
+        TripRow { height: 33; label: "Recovered"; value: panel.energy(vehicle.regenKwh) }
     }
 }

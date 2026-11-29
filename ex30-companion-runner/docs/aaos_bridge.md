@@ -5,7 +5,7 @@ The EX30 head unit runs the Android Automotive companion app
 properties via the `CarPropertyManager` API and pushes them to the Pi
 over TCP. This is the Pi-side receiver.
 
-**Wire protocol**: `ex30-companion-aaos/pi_bridge/protocol.md`.
+The sender and receiver use the [AAOS bridge protocol](../../ex30-companion-aaos/pi_bridge/protocol.md).
 
 ## Module
 
@@ -15,13 +15,13 @@ daemon thread.
 
 - TCP server on `0.0.0.0:7878`, single connection (drops the previous on
   a new connect — matches protocol).
-- Line-delimited JSON, max 4 KB per line. Bad lines logged and dropped.
+- Line-delimited UTF-8 JSON. Each telemetry frame accepts up to 4 KiB including its newline. Navigation frames accept up to 192 KiB to carry Maps imagery.
 - Whitelist of allowed wire fields enforced before any `setattr` on
   `VehicleData`, so a future schema bump can never silently set arbitrary
   attributes.
-- Every accepted frame is appended to
+- Accepted vehicle telemetry is appended to
   `logs/aaos_bridge_YYYYMMDD.jsonl` for offline replay.
-- After 15s without any frame (heartbeat, state, etc.), `aaos_stale`
+- After 15s without a telemetry frame (heartbeat, state, etc.), `aaos_stale`
   flips back to `True`.
 
 ## Field mapping — AAOS is the live source when connected
@@ -73,17 +73,14 @@ The 13 v1 wire fields land on `SharedVehicleData` two ways:
 ### UI bindings driven by AAOS
 
 - **Speed numeral**: `d.speed` (canonical, fed from `speed_display_aaos`).
-- **SoC ring + percent**: `d.soc` (canonical, fed from `soc_aaos`).
-- **Range tile** to the right of the SoC %, vertically tracking the SoC
-  text position so the pair moves together with battery level.
-  Hidden when the bridge is stale or no range is reported.
+- The charge percentage and horizontal bar use `d.soc`, derived from `soc_aaos`.
+- The footer shows the car’s range to 0% alongside the trip computer’s estimate to 10%. A stale or missing car range appears as a dash.
 - **Theme** (`_is_day`): when the bridge is fresh, `night_mode` from the
   head unit is the source of truth. When the bridge is stale, falls back
   to the local clock (`DAY_START_HOUR..NIGHT_START_HOUR`).
 - **Drive ↔ charging screen swap**: `d.is_charging` (canonical, fed from
   `charge_port_connected`).
-- **Charging power readout**: `d.charge_power_kw` (canonical, derived
-  from `battery_power_mw`).
+- Charging power comes from `d.charge_power_kw`, derived from `battery_power_mw`. It shows a dash and pauses curve sampling while the cabin feed is stale.
 
 The UI never branches on AAOS vs OBD — it just reads the canonical
 field. The receiver and the poller cooperate via `aaos_stale` to make
@@ -113,8 +110,7 @@ what happens per field:
   is confirmed and registered, but also `PollGroup.NONE`; on staleness the
   SoC display simply holds its last value. Promoting the DID back into a
   lane is a one-line `poll_group` change if you want a live OBD2 SoC.
-- **Range** is hidden while stale; **ambient temperature** and **gear**
-  hold their last value (there is no active OBD lane for either).
+- The car range shows a dash while stale. The last gear remains on the indicator. The parked summary requires a P reading on the current feed.
 
 ## Standalone / debugging
 
@@ -125,35 +121,37 @@ python -m aaos_bridge.receiver --port 7878 --log-dir logs
 Prints a snapshot summary every 5s. Useful when bench-testing the
 Android sender without the full UI.
 
-### Experimental turn-by-turn navigation (`nav` frames)
+### Google Maps notification forwarding (`nav` frames)
 
 Off by default on both ends. To test in a parked car or on the bench:
 
-1. **AAOS app opt-in & Notification Access:** Tap `Nav: OFF` in `EX30 Companion`
-   (`MainActivity`). If notification listener access is not yet granted, the app
-   opens AAOS Notification Access settings and shows `Nav: Grant`; once granted,
-   it shows `Nav: ON` (tap when `ON` or long-press at any time to reset to
-   `Nav: OFF`).
-2. **Pi receiver opt-in & diagnostic logging:**
+1. **On the head unit**, open **Wi-Fi settings** and set the local Pi host.
+   Turn on **Google Maps navigation** and grant Android Notification Access
+   when prompted. The same switch turns sharing off. Use both endpoints from
+   this branch and enable sharing again when upgrading from maneuver codes.
+2. **On the Pi**
    - Pass `--aaos-nav` to `main.py` (or `python -m aaos_bridge.receiver --aaos-nav`)
      to enable processing of `type: "nav"` frames.
-   - Pass `--aaos-nav-diag` (default off) to log accepted state transitions
-     (`nav state: active=True maneuver=... distance=... arrival=... exit=...`)
-     and clear reasons (`nav cleared: reason=...`) to the application log without
-     logging any raw notification text, street names, or addresses.
+   - Navigation updates, clears and notification contents remain outside the Pi logs.
    - `scripts/launch.sh` forwards all CLI arguments (`exec python main.py "$@"`),
      so on an installed Pi you can opt in under systemd by appending `--aaos-nav`
-     (and optionally `--aaos-nav-diag`) to `ExecStart` in
+     to `ExecStart` in
      `/etc/systemd/system/driver-display.service` (e.g.
      `ExecStart=/usr/bin/cage -- /path/to/scripts/launch.sh --aaos-nav`).
-3. **Isolation & privacy:**
-   - AAOS reads ongoing guidance from Google Maps (`com.google.android.apps.maps`)
-     and checks a final update to the tracked notification for an explicit arrival.
+3. **Reading the notification**
+   - AAOS forwards the current eligible Google Maps notification, including
+     posted text, accessible presentation fields, portable extras and PNG images.
+     Use `shared.navigation_display()` to read the latest received notification,
+     or `None` when guidance clears. Call `.as_dict()` on the returned object
+     for a detached copy. Each image carries its source, dimensions and standard
+     base64-encoded PNG. A notification carries only the fields Maps supplied.
    - `nav` frames never write to `logs/aaos_bridge_YYYYMMDD.jsonl` or
      `DriveLogger` CSVs, never trigger wall-clock sync, and never refresh
      vehicle telemetry staleness (`aaos_stale`).
-   - Active cues are revalidated against live `activeNotifications` every 5s on
-     AAOS and expire independently after 15s on the Pi if renewals stop.
+   - Companion checks the current notification every five seconds. The Pi clears
+     its copy when the session closes, guidance clears, or renewals stop for 15 seconds.
+     A Maps notification with only a road name replaces any earlier turn image and ETA.
+   - The Qt drive screen reads the current notification from this same API. Its right panel shows the available Maps text and guidance artwork. Selecting P shows trip and session totals. [Dashboard guide](modern_ui.md) · [Notification examples](navigation_display.md)
 
 ## Wall-clock sync
 
@@ -168,7 +166,7 @@ the receiver pulls from it instead of relying on NTP.
   attempt, shells out to `sudo -n /usr/local/sbin/aaos-set-time <epoch>`.
 - Auto-disabled (no-op) if the helper isn't installed; logs once at
   startup so it's obvious why the clock isn't moving.
-- Sync runs **before** `_mark_fresh()` so a forward-jump in wall-clock
+- Sync runs **before** marking the cabin feed fresh so a forward-jump in wall-clock
   doesn't make the staleness watchdog immediately mark the source stale.
 
 Privileged surface is intentionally minimal: a single root-owned shell
@@ -207,9 +205,12 @@ Pi's AP IP. OBD link is Bluetooth so the WiFi radio is free.
   remembered client SSIDs at boot.
 
 Save the Pi network in the head unit's Wi-Fi settings and enable auto-connect.
-Ten seconds after startup or wake, Companion starts watching the available
-Wi-Fi links. With a named profile, it opens the bridge socket when the joined
-SSID matches. Leave the SSID empty to use Wi-Fi selected manually in car settings.
+Companion starts connecting 15 seconds after startup, wake or loss of an
+established connection. It retries every five seconds through 45 seconds.
+When the timed attempts end, a newly available Wi-Fi link can start another
+window. **Wi-Fi settings → Save and connect** starts a manual attempt immediately.
+A named profile must match the joined SSID and security type. Leaving the SSID
+empty uses the Wi-Fi selected in car settings.
 
 If the head unit ever refuses to keep an internet-less network up
 despite the user tapping "Stay connected," the fallback would be a tiny

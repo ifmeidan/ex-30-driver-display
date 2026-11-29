@@ -46,17 +46,20 @@ constants used in `properties.md`; the snippet mirrors the app's actual
 
 | Permission | Tier | Granted by | Covers |
 |---|---|---|---|
-| `CAR_POWERTRAIN` | Normal | install | gear (current + selection), parking brake, ignition, EV regen level + stopping mode |
+| `CAR_POWERTRAIN` | Normal | install | current gear, selected gear, parking brake and ignition |
 | `CAR_EXTERIOR_ENVIRONMENT` | Normal | install | outside temp, night mode |
-| `CAR_ENERGY_PORTS` | Normal | install | charge port connected / open |
-| `CAR_ENERGY` | Dangerous | runtime | SoC, range, battery temp/capacity, charge state/time/limits/draw, regen state |
+| `CAR_ENERGY_PORTS` | Normal | install | charge-port connection |
+| `CAR_INFO` | Normal | install | battery pack capacity |
+| `CAR_ENERGY` | Dangerous | runtime | battery energy, instantaneous charge rate and range |
 | `CAR_SPEED` | Dangerous | runtime | speed (raw + display-calibrated) |
 
 ## Wi-Fi setup and SSID access
 
 During setup the driver saves the named network in Android. The system can
-then auto-join it on subsequent drives. The bridge waits ten seconds at startup
-or wake and checks the joined SSID before using a named profile. Permission
+then auto-join it on subsequent drives. On startup, wake or disconnection the
+first automatic attempt is at 15 seconds, followed by five-second retries
+through 45 seconds. The bridge checks the joined SSID and security type before
+using a named profile. Permission
 prompts and settings screens are confined to manual setup.
 
 Android classifies the SSID as location-sensitive. A named profile requires
@@ -65,6 +68,10 @@ unattended operation. The app uses the permission to compare network names.
 Host-only setups use the Wi-Fi selected by the driver and need no location
 grant. If the radio is off, the driver can enable it in car settings.
 
+## Optional Maps access
+
+Turning on **Google Maps navigation** opens Android's Notification Access settings if needed. The driver grants access to Companion's notification listener there. Companion reads eligible Google Maps guidance only while sharing is enabled. The manifest reserves listener binding for the Android system with `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE`. This access is separate from permission to show the foreground service's own status notification.
+
 ## Runtime permission request flow
 
 1. On launch, check `ContextCompat.checkSelfPermission` for each dangerous vehicle permission.
@@ -72,8 +79,8 @@ grant. If the radio is off, the driver can enable it in car settings.
    - What we read (broadly: vehicle telemetry — speed, gear, EV state, etc.)
    - That we **never** write to the car
    - That data leaves the car only over a local-network connection to the user's Pi
-3. `ActivityCompat.requestPermissions` for all missing in one prompt. AAOS shows
-   one consolidated dialog per permission group, so the actual prompt count is
-   smaller than the manifest list.
-4. If denied: feature degrades. App continues with whatever was granted; the raw
-   property list shows "permission denied" rows for the rest. Do not nag.
+3. **Grant access** requests the outstanding vehicle permissions through
+   Android's multiple-permission contract. After a grant, the running service
+   retries the previously blocked property subscriptions on the existing bridge connection.
+4. If the driver declines a permission, the bridge forwards the vehicle
+   properties it can still read.

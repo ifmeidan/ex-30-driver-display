@@ -37,11 +37,6 @@ from shared.vehicle_data import SharedVehicleData
 from ui.modern.app import ModernDisplayApp
 from ui.modern.backend import ConnectionStatus
 
-_AAOS_FRESH = {
-    "aaos_stale": False,
-    "pack_capacity_wh": 64000.0,
-}
-
 PRESETS = {
     1: {  # Normal cruising
         "speed": 82, "soc": 72.4, "battery_temp": 28.0,
@@ -52,7 +47,7 @@ PRESETS = {
         "blind_spot_left": False, "blind_spot_right": False,
         "blinker_left": False, "blinker_right": False,
         "is_charging": False,
-        "range_m_aaos": 312_000.0, **_AAOS_FRESH,
+        "range_m_aaos": 312_000.0,
     },
     2: {  # Hard acceleration
         "speed": 127, "soc": 65.0, "battery_temp": 34.0,
@@ -60,7 +55,7 @@ PRESETS = {
         "throttle_pct": 0.86, "regen_pct": 0.0, "brake_pct": 0.0,
         "gear": "D", "is_charging": False,
         "consumed_kwh": 5.44, "regen_kwh": 1.12,
-        "range_m_aaos": 245_000.0, **_AAOS_FRESH,
+        "range_m_aaos": 245_000.0,
     },
     3: {  # Regen braking
         "speed": 54, "soc": 71.8, "battery_temp": 30.0,
@@ -68,7 +63,7 @@ PRESETS = {
         "throttle_pct": 0.0, "regen_pct": 0.25, "brake_pct": 0.0,
         "gear": "D", "is_charging": False,
         "consumed_kwh": 3.21, "regen_kwh": 0.92,
-        "range_m_aaos": 308_000.0, **_AAOS_FRESH,
+        "range_m_aaos": 308_000.0,
     },
     4: {  # Parked
         "speed": 0, "soc": 85.0, "battery_temp": 24.0,
@@ -76,7 +71,7 @@ PRESETS = {
         "throttle_pct": 0.0, "regen_pct": 0.0, "brake_pct": 0.0,
         "gear": "P", "is_charging": False,
         "consumed_kwh": 0.0, "regen_kwh": 0.0,
-        "range_m_aaos": 380_000.0, **_AAOS_FRESH,
+        "range_m_aaos": 380_000.0,
     },
     5: {  # Low battery
         "speed": 45, "soc": 8.2, "battery_temp": 22.0,
@@ -84,7 +79,7 @@ PRESETS = {
         "throttle_pct": 0.1, "regen_pct": 0.0, "brake_pct": 0.0,
         "gear": "D", "is_charging": False,
         "consumed_kwh": 12.5, "regen_kwh": 3.1,
-        "range_m_aaos": 28_000.0, **_AAOS_FRESH,
+        "range_m_aaos": 28_000.0,
     },
     6: {  # Reverse
         "speed": 5, "soc": 90.0, "battery_temp": 26.0,
@@ -92,7 +87,7 @@ PRESETS = {
         "throttle_pct": 0.03, "regen_pct": 0.0, "brake_pct": 0.0,
         "gear": "R", "is_charging": False,
         "consumed_kwh": 0.01, "regen_kwh": 0.0,
-        "range_m_aaos": 400_000.0, **_AAOS_FRESH,
+        "range_m_aaos": 400_000.0,
     },
     7: {  # Charging — DC tapering
         "is_charging": True, "soc": 49.3, "battery_temp": 32.0,
@@ -103,7 +98,6 @@ PRESETS = {
         "throttle_pct": 0.0, "regen_pct": 0.0, "brake_pct": 0.0,
         "blind_spot_left": False, "blind_spot_right": False,
         "blinker_left": False, "blinker_right": False,
-        **_AAOS_FRESH,
     },
     8: {  # Charging — peak rate
         "is_charging": True, "soc": 22.0, "battery_temp": 28.0,
@@ -114,7 +108,6 @@ PRESETS = {
         "throttle_pct": 0.0, "regen_pct": 0.0, "brake_pct": 0.0,
         "blind_spot_left": False, "blind_spot_right": False,
         "blinker_left": False, "blinker_right": False,
-        **_AAOS_FRESH,
     },
     9: {  # Stress test
         "speed": 180, "soc": 100.0, "battery_temp": 55.0,
@@ -124,7 +117,7 @@ PRESETS = {
         "consumed_kwh": 99.99, "regen_kwh": 99.9,
         "blind_spot_left": True, "blind_spot_right": True,
         "blinker_left": True, "blinker_right": True,
-        "range_m_aaos": 420_000.0, **_AAOS_FRESH,
+        "range_m_aaos": 420_000.0,
     },
     0: {  # Hard braking
         "speed": 38, "soc": 70.0, "battery_temp": 31.0,
@@ -132,7 +125,7 @@ PRESETS = {
         "throttle_pct": 0.0, "regen_pct": 0.45, "brake_pct": 0.72,
         "gear": "D", "is_charging": False,
         "consumed_kwh": 4.10, "regen_kwh": 1.55,
-        "range_m_aaos": 290_000.0, **_AAOS_FRESH,
+        "range_m_aaos": 290_000.0,
     },
 }
 
@@ -142,7 +135,7 @@ TRIP_PRESETS = {
         "soc": 100.0, "odometer": 10000, "regen_kwh": 0.0,
         "consumed_kwh": 0.0, "power_kw": 0.0,
         "battery_temp": 24.0, "ambient_temp": 19.0,
-        "range_m_aaos": 480_000.0, **_AAOS_FRESH,
+        "range_m_aaos": 480_000.0,
     },
     "Y": {
         "is_charging": False, "speed": 72, "gear": "D",
@@ -150,7 +143,7 @@ TRIP_PRESETS = {
         "consumed_kwh": 8.4, "power_kw": 18.0,
         "throttle_pct": 0.18, "regen_pct": 0.0,
         "battery_temp": 28.0, "ambient_temp": 19.0,
-        "range_m_aaos": 408_000.0, **_AAOS_FRESH,
+        "range_m_aaos": 408_000.0,
     },
     "U": {
         "is_charging": False, "speed": 95, "gear": "D",
@@ -158,7 +151,7 @@ TRIP_PRESETS = {
         "consumed_kwh": 28.9, "power_kw": 22.0,
         "throttle_pct": 0.22, "regen_pct": 0.0,
         "battery_temp": 32.0, "ambient_temp": 21.0,
-        "range_m_aaos": 240_000.0, **_AAOS_FRESH,
+        "range_m_aaos": 240_000.0,
     },
 }
 
@@ -364,7 +357,11 @@ def main() -> int:
         controller._theme_force = 2
 
     if not args.fullscreen:
-        window.resize(240, 960) if args.rotate else window.resize(1440, 360)
+        if args.rotate:
+            size = (480, 1920) if args.capture else (240, 960)
+        else:
+            size = (1920, 480) if args.capture else (1440, 360)
+        window.resize(*size)
 
     # ── Mock connection timeline ─────────────────────────────────
     obd_delay = args.obd_delay
@@ -410,7 +407,6 @@ def main() -> int:
     if args.capture:
         os.makedirs(args.capture, exist_ok=True)
         controller.sim_enabled = False
-        shared.update(**PRESETS[4])
 
         def grab(name):
             img = window.grabWindow()
@@ -423,8 +419,7 @@ def main() -> int:
             shared.update(**{**PRESETS[preset], **extra})
 
         steps = [
-            (1200, lambda: grab("1-boot-mark")),
-            (3800, lambda: grab("2-boot-wordmark")),
+            (1150, lambda: grab("2-boot-wordmark")),
             (5800, lambda: grab("3-loading")),
             (8300, lambda: (setattr(window.model, "force_day", True),
                             load(1))),

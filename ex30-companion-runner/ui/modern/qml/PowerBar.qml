@@ -36,7 +36,7 @@ Item {
             // Whole kW only — the .1f decimal wiggled constantly at low power.
             text: Math.floor(Math.abs(bar.shownKw))
             color: bar.regen ? Theme.green : bar.draw ? Theme.blue : Theme.subtext
-            font.family: Theme.sans
+            font.family: Theme.displayFont
             font.pixelSize: 42
             font.weight: Font.Medium
             font.features: ({ "tnum": 1 })
@@ -48,7 +48,7 @@ Item {
             anchors.baseline: kwValue.baseline
             text: "kW"
             color: Theme.subtext
-            font.family: Theme.sans
+            font.family: Theme.displayFont
             font.pixelSize: 19
         }
     }
@@ -108,7 +108,7 @@ Item {
         text: "POWER"
         color: bar.regen ? Theme.green : bar.draw ? Theme.blue : Theme.subtext
         opacity: (bar.draw || bar.regen) ? 1 : 0.55
-        font.family: Theme.sans
+        font.family: Theme.displayFont
         font.pixelSize: 15
         font.weight: Font.DemiBold
         font.letterSpacing: 2.5

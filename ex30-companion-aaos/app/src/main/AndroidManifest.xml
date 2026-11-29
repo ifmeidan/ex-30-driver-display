@@ -14,7 +14,7 @@
         android:name="android.software.car.templates_host"
         android:required="true" />
 
-    <!-- Resolve named maneuver drawables on the opted-in Maps notification. -->
+    <!-- Resolve artwork supplied by Maps for the opted-in navigation notification. -->
     <queries>
         <package android:name="com.google.android.apps.maps" />
     </queries>
@@ -90,8 +90,7 @@
              Ex30CarAppService's templated Session. Play requires a templated
              Automotive OS app to declare it. Provided by androidx.car.app:
              app-automotive. Declared as a launcher so the templated surface is
-             reachable; MainActivity above stays the launcher for the custom
-             driver display. -->
+             reachable. MainActivity opens the parked Wi-Fi and Maps settings. -->
         <activity
             android:name="androidx.car.app.activity.CarAppActivity"
             android:exported="true"
@@ -116,8 +115,8 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
-        <!-- Experimental, opt-in notification listener for turn-by-turn
-             maneuver + distance only (see BridgeSettings.navEnabled). -->
+        <!-- With the driver's opt-in, the notification listener forwards current
+             Maps guidance to the configured local Pi (see BridgeSettings.navEnabled). -->
         <service
             android:name=".NavNotificationListenerService"
             android:exported="true"
