@@ -29,8 +29,8 @@ NIGHT_START_HOUR = 19
 # Sample the charging curve at most this often (seconds) while charging.
 CHARGE_SAMPLE_INTERVAL_S = 2.0
 
-# Allow missed slow-lane OBD polls before expiring a reading.
-SLOW_OBD_MAX_AGE_S = 60.0
+# Temperature is on the slow OBD lane; allow missed cycles before hiding it.
+TEMPERATURE_MAX_AGE_S = 60.0
 
 
 class ConnectionStatus:
@@ -128,7 +128,6 @@ class VehicleModel(_build_base()):
 
         # Charge-curve sampler state.
         self._charge_history: list[tuple[float, float]] = []
-        self._charge_capacity_wh: float | None = None
         self._was_in_charge = False
         self._last_charge_sample_t = 0.0
 
@@ -146,23 +145,10 @@ class VehicleModel(_build_base()):
             self._values[name] = value
             getattr(self, name + "Changed").emit()
 
-    @staticmethod
-    def _display_soc(d, obd, now):
-        if (obd == "connected" and d.soc_display is not None and d.soc_display_at is not None
-                and now - d.soc_display_at <= SLOW_OBD_MAX_AGE_S):
-            return d.soc_display
-        if not d.aaos_stale:
-            if d.soc_aaos is not None and d.usable_capacity_wh > 0:
-                return min(100.0, d.soc_aaos / d.usable_capacity_wh * 100.0)
-            if d.soc_known:
-                return d.soc
-        return None
-
     def _sample_charge_history(self, d) -> list:
         """Seed from shared charge_history on each charge-start transition,
         then append a (soc, charging kW) sample at most every CHARGE_SAMPLE_INTERVAL_S."""
         if d.is_charging and not self._was_in_charge:
-            self._charge_capacity_wh = None
             self._charge_history = list(d.charge_history)
             self._last_charge_sample_t = 0.0
         self._was_in_charge = d.is_charging
@@ -171,12 +157,9 @@ class VehicleModel(_build_base()):
         if d.is_charging and not d.aaos_stale and d.charge_power_known and d.soc_known:
             now = time.monotonic()
             if now - self._last_charge_sample_t >= CHARGE_SAMPLE_INTERVAL_S:
-                soc = d.soc
-                if d.soc_aaos is not None and d.soc_capacity_wh > 0:
-                    # Keep the x axis on one energy scale for this charge.
-                    self._charge_capacity_wh = self._charge_capacity_wh or d.soc_capacity_wh
-                    soc = min(100.0, d.soc_aaos / self._charge_capacity_wh * 100.0)
-                self._charge_history.append((soc, max(0.0, float(d.charge_power_kw))))
+                self._charge_history.append(
+                    (float(d.soc), max(0.0, float(d.charge_power_kw)))
+                )
                 self._last_charge_sample_t = now
 
         return self._charge_history if self._charge_history else d.charge_history
@@ -206,7 +189,7 @@ class VehicleModel(_build_base()):
             odometer=d.odometer,
             soc=d.soc if d.soc_known else None,
             energy_wh=d.soc_aaos,
-            fallback_capacity_wh=d.soc_capacity_wh,
+            fallback_capacity_wh=d.trip_fallback_capacity_wh,
             regen_kwh=d.regen_kwh,
             is_charging=d.is_charging,
             range_m_aaos=range_m or 0.0,
@@ -215,7 +198,6 @@ class VehicleModel(_build_base()):
         )
         now = time.monotonic()
         obd = self._conn.obd() if self._conn else "idle"
-        display_soc = self._display_soc(d, obd, now)
         history = self._sample_charge_history(d)
 
         self._set("gearAvailable", d.gear_known and not d.aaos_stale)
@@ -231,9 +213,9 @@ class VehicleModel(_build_base()):
         self._set("blinkerLeft", bool(d.blinker_left))
         self._set("blinkerRight", bool(d.blinker_right))
 
-        self._set("socAvailable", display_soc is not None)
-        self._set("socPct", display_soc if display_soc is not None else 0.0)
-        fresh_battery = d.battery_temp_at is not None and now - d.battery_temp_at <= SLOW_OBD_MAX_AGE_S
+        self._set("socAvailable", d.soc_known and not d.aaos_stale)
+        self._set("socPct", float(d.soc))
+        fresh_battery = d.battery_temp_at is not None and now - d.battery_temp_at <= TEMPERATURE_MAX_AGE_S
         self._set("batteryTempAvailable", fresh_battery and obd == "connected")
         self._set("ambientTempAvailable", d.ambient_temp_known and (obd == "connected" or not d.aaos_stale))
         self._set("batteryTemp", float(d.battery_temp))

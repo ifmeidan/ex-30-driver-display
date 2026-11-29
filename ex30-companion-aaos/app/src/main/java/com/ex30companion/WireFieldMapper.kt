@@ -17,7 +17,6 @@ object WireFieldMapper {
     internal val batteryWhFields = mapOf(
         VehiclePropertyIds.EV_BATTERY_LEVEL to "soc_aaos",
         VehiclePropertyIds.INFO_EV_BATTERY_CAPACITY to "pack_capacity_wh",
-        VehiclePropertyIds.EV_CURRENT_BATTERY_CAPACITY to "usable_capacity_wh",
     )
 
     fun map(propertyId: Int, raw: Any?): Wire? {

@@ -35,28 +35,28 @@ class VehicleStateRepositoryTest {
     }
 
     @Test fun batteryCapacityAndEnergyHaveIndependentDeltasAndExplicitLoss() {
-        val usable = VehiclePropertyIds.EV_CURRENT_BATTERY_CAPACITY
         val energy = VehiclePropertyIds.EV_BATTERY_LEVEL
         val nominal = VehiclePropertyIds.INFO_EV_BATTERY_CAPACITY
         val fields = PendingVehicleFields()
         try {
-            VehicleStateRepository.updateFromVehicle(usable, 60000f)
             VehicleStateRepository.updateFromVehicle(energy, 52200f)
-            VehicleStateRepository.updateFromVehicle(nominal, 63000f)
             fields.stageLatest(resendAll = true)
-            assertEquals(mapOf("soc_aaos" to 52200f, "usable_capacity_wh" to 60000f,
-                "pack_capacity_wh" to 63000f), fields.drain())
+            assertEquals(mapOf("soc_aaos" to 52200f), fields.drain())
 
-            VehicleStateRepository.updateFromVehicle(usable, null)
+            VehicleStateRepository.updateFromVehicle(nominal, 63000f)
+            fields.stageLatest()
+            assertEquals(mapOf("pack_capacity_wh" to 63000f), fields.drain())
+
+            VehicleStateRepository.updateFromVehicle(nominal, null)
             VehicleStateRepository.updateFromVehicle(energy, 0f)
             fields.stageLatest()
-            assertEquals(mapOf("soc_aaos" to 0f, "usable_capacity_wh" to null), fields.drain())
+            assertEquals(mapOf("soc_aaos" to 0f, "pack_capacity_wh" to null), fields.drain())
             fields.stageLatest(resendAll = true)
-            assertFalse(fields.drain().containsKey("usable_capacity_wh"))
-            assertEquals(null, WireFieldMapper.map(usable, 0f))
+            assertFalse(fields.drain().containsKey("pack_capacity_wh"))
+            assertEquals(null, WireFieldMapper.map(nominal, 0f))
             assertEquals(null, WireFieldMapper.map(energy, Float.NaN))
         } finally {
-            for (id in listOf(usable, energy, nominal)) VehicleStateRepository.updateFromVehicle(id, null)
+            for (id in listOf(energy, nominal)) VehicleStateRepository.updateFromVehicle(id, null)
         }
     }
 

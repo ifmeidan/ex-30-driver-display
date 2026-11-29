@@ -44,7 +44,7 @@ The 13 v1 wire fields land on `SharedVehicleData` two ways:
    | `charge_port_connected` (bool)                   | `is_charging`        | identity (drives the charging UI)   |
    | `battery_power_mw` (signed mW)                   | `charge_power_kw`    | mW ÷ 1e6 (signed; + = charging/regen) |
 
-   `pack_capacity_wh` carries the nominal new-pack capacity. Trip energy keeps this basis across display source changes. A later nominal-capacity sample recalculates the percentage from the latest energy in the same connection. The configured fallback defaults to 64 kWh. A legacy trip contains percentages only. The runner can show the configured-capacity estimate while waiting for nominal capacity, and keeps the saved percentages intact during that interval.
+   `pack_capacity_wh` carries the nominal usable capacity reported by Android. Companion sends it independently of remaining energy. The runner accepts either arrival order and updates the displayed percentage when either value changes. The configured pack size is available to the trip computer for energy estimates. The live charge gauge requires the vehicle’s report.
 
    Notes:
    - **Speed is display-only (no fallback)**: AOSP's `PERF_VEHICLE_SPEED`
@@ -68,14 +68,14 @@ The 13 v1 wire fields land on `SharedVehicleData` two ways:
 ### UI bindings driven by AAOS
 
 - **Speed numeral**: `d.speed` (canonical, fed from `speed_display_aaos`).
-- The battery percentage and bar use VCFRONT dashboard SoC while OBD is connected and the latest valid D901 reading is at most 60 seconds old. The fallbacks below apply to both drive and charging screens.
+- The drive and charging screens use the latest valid AAOS energy and nominal-capacity readings from the current connection. Zero Wh displays as 0%. A missing reading or stale cabin link shows a dash.
 - The footer shows the car’s range to 0%. The Pi independently estimates the distance to a 10% reserve from remaining energy and average consumption since charging.
 - **Theme** (`_is_day`): when the bridge is fresh, `night_mode` from the
   head unit is the source of truth. When the bridge is stale, falls back
   to the local clock (`DAY_START_HOUR..NIGHT_START_HOUR`).
 - **Drive ↔ charging screen swap**: `d.is_charging` (canonical, fed from
   `charge_port_connected`).
-- Charging power comes from `d.charge_power_kw`, derived from `battery_power_mw`. It shows a dash and pauses curve sampling while the cabin feed is stale. The charging graph plots incoming power against AAOS energy as a percentage of the nominal or configured capacity at its first sample. Keeping that denominator for the session preserves the curve through source changes.
+- Charging power comes from `d.charge_power_kw`, derived from `battery_power_mw`. It shows a dash and pauses curve sampling while the cabin feed is stale. The charging graph plots incoming power against the same AAOS charge percentage as the gauge. Sampling resumes when both charge inputs and charging power are available.
 
 ## OBD2 suppression while AAOS is fresh — and what "takeover" really covers
 
@@ -97,7 +97,7 @@ what happens per field:
   parked at `PollGroup.NONE` and never polled. On staleness the UI blanks
   the speed numeral to `–` (see `SpeedCluster.qml`) instead of freezing
   the last value or substituting the raw wheel speed.
-- **Battery percentage.** The slow OBD lane reads VCFRONT D901, the integer displayed by the Volvo cluster. A fresh cabin feed supplies a fallback from remaining energy divided by `usable_capacity_wh`, if available, then by nominal or configured capacity. With neither source the dashboard shows a dash. OBD restart clears its previous sample, and a new cabin connection clears its energy and capacity samples.
+- **Battery percentage.** A new cabin connection clears its previous energy and capacity. The dashboard waits for both AAOS fields. OBD voltage and current supply backup power readings in kW.
 - The car range shows a dash while stale. The last gear remains on the indicator. The parked summary requires a P reading on the current feed.
 
 ## Standalone / debugging

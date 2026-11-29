@@ -119,7 +119,7 @@ the multi-DID form. That cut brake-gauge latency from ~600–800 ms to
 
 | DID | Signal | Decode | Confirmation |
 |-----|--------|--------|--------------|
-| `D901` | SoC as displayed on dash | u8 = % | Matches dash. Note: answers on VCFRONT — on BECM the same DID NRCs (`7F 22 31`) |
+| `D901` | Research SoC signal | u8 = % | Observed at 100% in a Bluetooth capture. Production uses AAOS for charge. VCFRONT responds and BECM rejects it (`7F 22 31`) |
 
 ### 11-bit gateway — `ATSP6` / `ATSH7E3`
 
@@ -141,7 +141,9 @@ re-issue `ATSH7E3`, or the gateway queries go out with a stale header.
 
 ## What production actually polls
 
-AAOS supplies speed, range, ambient temperature, gear, charging state and a battery estimate. The runner polls the following signals over OBD.
+The AAOS companion app covers speed, SoC, range, ambient temperature,
+gear, and charging state with better latency than the dongle, so the
+production poller only queries what AAOS can't provide:
 
 | ECU | DID | Signal | Rate | Decode |
 |-----|-----|--------|------|--------|
@@ -150,9 +152,8 @@ AAOS supplies speed, range, ambient temperature, gear, charging state and a batt
 | BECM `D01635` | `4801` | HV voltage (power backup when AAOS stale) | MEDIUM | u16 ÷ 100 = V |
 | BECM `D01635` | `491B` | HV battery avg temperature | SLOW | u16 ÷ 100 − 50 = °C |
 | BECM `D01635` | `DD01` | Odometer | SLOW | 3-byte BE km |
-| VCFRONT `D01601` | `D901` | Dashboard state of charge | SLOW | u8, 0–100% |
 
 Everything else stays registered in `obd2/pids.py` as `PollGroup.NONE` —
 available to the research scripts, zero dongle traffic in daily use.
-Most poll cycles are ECU-E-only. BECM joins every fourth cycle and VCFRONT every twentieth cycle. The
-ECU-switch AT sequence runs without inter-command sleeps.
+Most poll cycles are ECU-E-only (BECM joins every 4th/20th cycle), and
+the ECU-switch AT sequence runs without inter-command sleeps.

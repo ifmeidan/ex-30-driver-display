@@ -194,7 +194,8 @@ class TripTracker:
             if legacy and not pack_capacity_wh:
                 # Cars without nominal capacity still get the configured
                 # estimate. It may drive a readout, never a persisted reset.
-                provisional_soc = soc
+                if fallback_capacity_wh > 0:
+                    provisional_soc = energy_wh / fallback_capacity_wh * 100.0
                 pack_capacity_wh = fallback_capacity_wh
                 soc = None
             else:

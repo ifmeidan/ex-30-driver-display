@@ -21,7 +21,6 @@ PARKING_BRAKE_ON                | Car.PERMISSION_POWERTRAIN            | keep-co
 
 EV_BATTERY_INSTANTANEOUS_CHARGE_RATE     | Car.PERMISSION_ENERGY                  | keep-confirmed
 EV_BATTERY_LEVEL                         | Car.PERMISSION_ENERGY                  | keep-confirmed
-EV_CURRENT_BATTERY_CAPACITY              | Car.PERMISSION_ENERGY                  | optional, current usable Wh when exposed by the VHAL
 PERF_VEHICLE_SPEED                       | Car.PERMISSION_SPEED                   | keep-confirmed
 PERF_VEHICLE_SPEED_DISPLAY               | Car.PERMISSION_SPEED                   | keep-confirmed
 RANGE_REMAINING                          | Car.PERMISSION_ENERGY                  | keep-confirmed

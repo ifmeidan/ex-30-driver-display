@@ -58,7 +58,6 @@ value per field wins. If nothing changed in the tick, no `state` is sent.
     "speed_display_aaos": 13.0,
     "soc_aaos": 52200,
     "pack_capacity_wh": 63000,
-    "usable_capacity_wh": 60000,
     "gear": "D",
     "gear_selected": "D",
     "parking_brake": false,
@@ -144,7 +143,7 @@ The first background request is 15 seconds after wake. Unsuccessful attempts ret
 
 ## Field map
 
-Support depends on the vehicle and its VHAL. The [property catalog](../docs/properties.md) records retail EX30 coverage and the optional current-capacity property.
+The catalog lists the vehicle properties supported by the retail EX30. [Property catalog](../docs/properties.md)
 
 The `_aaos` suffix is appended to fields where OBD2 is also a source on the Pi
 side, so the Pi can keep both streams distinct and the UI can show divergence
@@ -155,7 +154,6 @@ if it occurs. Fields without an OBD2 counterpart use the bare name.
 | `PERF_VEHICLE_SPEED` | `speed_aaos` | float | m/s, signed (negative = reverse) |
 | `PERF_VEHICLE_SPEED_DISPLAY` | `speed_display_aaos` | float | m/s, calibrated to dash speedo |
 | `EV_BATTERY_LEVEL` | `soc_aaos` | float | Remaining energy in Wh |
-| `EV_CURRENT_BATTERY_CAPACITY` | `usable_capacity_wh` | float | Current usable capacity in Wh, when supported |
 | `EV_BATTERY_INSTANTANEOUS_CHARGE_RATE` | `battery_power_mw` | float | mW, sign-flipped from VHAL: positive = charging/regen, negative = discharging |
 | `RANGE_REMAINING` | `range_m_aaos` | float | meters |
 | `CURRENT_GEAR` | `gear` | string | `P`, `R`, `N`, `D`, or `UNKNOWN` |
@@ -165,16 +163,16 @@ if it occurs. Fields without an OBD2 counterpart use the bare name.
 | `EV_CHARGE_PORT_CONNECTED` | `charge_port_connected` | bool | — |
 | `ENV_OUTSIDE_TEMPERATURE` | `ambient_temp_aaos` | float | °C |
 | `NIGHT_MODE` | `night_mode` | bool | — |
-| `INFO_EV_BATTERY_CAPACITY` | `pack_capacity_wh` | float | Wh, **STATIC** — sent in the first `state` after each connect, never resent unless the head unit reboots into a different car |
+| `INFO_EV_BATTERY_CAPACITY` | `pack_capacity_wh` | float | Pack capacity in Wh. Companion reads this static property on registration and includes it in each connection’s initial state when available. |
 
 Enums come over the wire as strings (the AOSP enum constant name without
 prefix), not the int. Easier to debug, no version drift if AOSP renumbers.
 `UNKNOWN` covers any int value the AAOS build emits that the app doesn't have
 a name for (forward-compatible — Pi doesn't crash on a future enum addition).
 
-The Pi can calculate the cabin percentage from remaining energy divided by current usable capacity. Android distinguishes current usable capacity from nominal capacity when the battery was new. [Android vehicle properties](https://developer.android.com/reference/android/car/VehiclePropertyIds#EV_CURRENT_BATTERY_CAPACITY)
+The Pi displays `100 × EV_BATTERY_LEVEL / INFO_EV_BATTERY_CAPACITY`. Both inputs are AAOS readings in watt-hours. The Pi recalculates when either one arrives. A zero energy reading with a positive capacity gives 0%. The display waits for both readings in the current connection.
 
-The Pi prioritizes the Volvo cluster percentage from VCFRONT. For an AAOS-only estimate it uses current usable capacity, then nominal capacity, then the configured pack capacity. Receivers recompute on changes to energy or capacity. A new session starts with empty battery samples. In an established session a JSON `null` clears a previously reported battery field that became unavailable. An omitted field retains its value. Zero Wh is valid remaining energy.
+A JSON `null` clears a battery reading that became unavailable. Omission from an ordinary state update retains the previous value, and reconnecting starts a fresh set of readings.
 
 ---
 

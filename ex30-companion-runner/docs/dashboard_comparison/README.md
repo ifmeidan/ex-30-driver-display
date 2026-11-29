@@ -16,9 +16,9 @@ The incoming notification supplies a Turkish instruction, straight arrow, remain
 
 ## Parked trip
 
-The replay supplies a 309 km vehicle range, 54,885 Wh of battery energy, a nominal capacity of 66,000 Wh and an example Volvo cluster response of 87% (`62 D9 01 57`). Version 1.0.9 used the energy ratio, about 83%. The updated runner reads the cluster percentage. Both versions use the 119.3 kWh/100 km measured since charging to estimate 40 km to a 10% reserve. The vehicle supplies the independent 309 km estimate to empty. The parked panel reserves separate space for its label, value and units. Its contents sit vertically halfway between the clock area and footer.
+The replay supplies a 309 km vehicle range, 54,885 Wh of battery energy and a nominal capacity of 66,000 Wh. Both dashboards show 83% from those same AAOS inputs. These simulated values illustrate the layout. The photos alone do not establish what the vehicle sent. Both versions use the 119.3 kWh/100 km measured since charging to estimate 40 km to a 10% reserve. The vehicle supplies the independent 309 km estimate to empty. The parked panel reserves separate space for its label, value and units. Its contents sit vertically halfway between the clock area and footer.
 
-![Two parked dashboard captures showing the corrected charge percentage and readable average consumption row](parked.png)
+![Two parked dashboard captures showing the same AAOS charge percentage and the improved average consumption row](parked.png)
 
 ## Additional guidance supplied by Maps
 

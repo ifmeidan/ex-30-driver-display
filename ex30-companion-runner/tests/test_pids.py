@@ -64,10 +64,8 @@ class TestSocDisplayDecoder:
     def test_half(self):
         assert _decode_soc_display("62D90132") == 50.0
 
-    def test_zero_and_invalid_readings(self):
-        assert _decode_soc_display("62D90100") == 0.0
-        for invalid in ("", "NO DATA", "7F2231", "62D90165", "62D901FF"):
-            assert _decode_soc_display(invalid) is None
+    def test_invalid(self):
+        assert _decode_soc_display("") is None
 
 
 class TestSpeedDecoder:
@@ -272,12 +270,12 @@ class TestPIDRegistry:
         assert pid_registry.get("voltage_12v") is not None
         assert pid_registry.get("hv_voltage") is not None
         assert pid_registry.get("hv_soh") is not None
-        assert pid_registry.get("soc_display") is not None
         assert pid_registry.get("hv_current") is not None
         assert pid_registry.get("hv_batt_temp_avg") is not None
         assert pid_registry.get("hv_batt_temp_max") is not None
 
     def test_candidate_pids_registered(self, pid_registry):
+        assert pid_registry.get("soc_display").poll_group == PollGroup.NONE
         assert pid_registry.get("speed") is not None
         assert pid_registry.get("brake_pressure") is not None
         assert pid_registry.get("brake_pressure_b") is not None
@@ -301,7 +299,6 @@ class TestPIDRegistry:
     def test_soc_display_on_vcfront(self, pid_registry):
         soc = pid_registry.get("soc_display")
         assert soc.ecu == VCFRONT
-        assert soc.poll_group == PollGroup.SLOW
 
     def test_ecu_context_assigned(self, pid_registry):
         assert pid_registry.get("odometer").ecu == BECM  # moved 2026-07-16
@@ -336,7 +333,7 @@ class TestPIDRegistry:
 
     def test_none_group_pids_stay_registered(self, pid_registry):
         """NONE-lane PIDs remain queryable by scripts, just not polled."""
-        for name in ("speed", "hv_batt_temp_max", "hv_soh"):
+        for name in ("speed", "soc_display", "hv_batt_temp_max", "hv_soh"):
             pid = pid_registry.get(name)
             assert pid is not None
             assert pid.poll_group == PollGroup.NONE

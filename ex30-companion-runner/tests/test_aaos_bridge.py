@@ -106,12 +106,10 @@ def test_display_speed_is_the_only_speed_source(tmp_path):
 
 
 def test_pack_capacity_calibrates_soc(tmp_path):
-    """INFO_EV_BATTERY_CAPACITY arriving in the seed snapshot should
-    re-calibrate the SoC % conversion away from the Settings default."""
+    """Use INFO_EV_BATTERY_CAPACITY from the seed snapshot for the percentage."""
     shared = SharedVehicleData()
     port = _free_port()
-    # Constructor default 64 kWh; the wire frame will override it to 51 kWh
-    # (Standard Range), so 25 500 Wh should read as 50% — not 39.8%.
+    # A 51 kWh Standard Range car reports 50% with 25,500 Wh remaining.
     rec = AaosBridgeReceiver(shared, host="127.0.0.1", port=port,
                              log_dir=str(tmp_path), stale_after_s=999.0,
                              pack_capacity_wh=64000.0)
@@ -134,18 +132,23 @@ def test_battery_estimate_recomputes_on_late_capacity_and_starts_fresh(tmp_path)
     shared = SharedVehicleData()
     rec = AaosBridgeReceiver(shared, log_dir=str(tmp_path))
     rec._apply_state({"fields": {"soc_aaos": 52200}})
-    assert shared.snapshot().soc == pytest.approx(81.5625)
-    rec._apply_state({"fields": {"usable_capacity_wh": 60000, "pack_capacity_wh": 63000}})
+    assert not shared.snapshot().soc_known
+    rec._apply_state({"fields": {"pack_capacity_wh": 63000}})
     snap = shared.snapshot()
     assert snap.soc == pytest.approx(52200 / 63000 * 100)
-    assert snap.usable_capacity_wh == 60000
     rec._process_line(b'{"type":"hello"}')
     rec._apply_state({"fields": {"pack_capacity_wh": 51000}})
     snap = shared.snapshot()
-    assert not snap.soc_known and snap.soc_aaos is None and snap.usable_capacity_wh == 0
+    assert not snap.soc_known and snap.soc_aaos is None
     rec._apply_state({"fields": {"soc_aaos": 0}})
     assert shared.snapshot().soc_known and shared.snapshot().soc == 0
     rec._apply_state({"fields": {"soc_aaos": None}})
+    assert not shared.snapshot().soc_known
+    rec._apply_state({"fields": {"soc_aaos": 25500}})
+    assert shared.snapshot().soc == 50
+    rec._process_line(b'{"type":"goodbye"}')
+    assert not shared.snapshot().soc_known
+    rec._apply_state({"fields": {"soc_aaos": 25500}})
     assert not shared.snapshot().soc_known
 
 
@@ -153,9 +156,9 @@ def test_invalid_battery_samples_do_not_create_or_overwrite_a_reading(tmp_path):
     shared = SharedVehicleData()
     rec = AaosBridgeReceiver(shared, log_dir=str(tmp_path))
     for bad in (True, "bad", -1, float("nan"), float("inf"), 10 ** 400):
-        rec._apply_state({"fields": {"soc_aaos": bad, "usable_capacity_wh": bad, "gear": "P"}})
+        rec._apply_state({"fields": {"soc_aaos": bad, "pack_capacity_wh": bad, "gear": "P"}})
     snap = shared.snapshot()
-    assert not snap.soc_known and snap.soc_aaos is None and not snap.usable_capacity_wh
+    assert not snap.soc_known and snap.soc_aaos is None and not snap.pack_capacity_wh
     assert snap.gear == "P"
     rec._apply_state({"fields": {"soc_aaos": 25500, "pack_capacity_wh": 51000}})
     rec._apply_state({"fields": {"pack_capacity_wh": 0, "soc_aaos": -1}})
@@ -208,6 +211,7 @@ def test_canonical_aliases_are_written(tmp_path):
                 "speed_display_aaos": 27.7778,   # 100 km/h (drives display)
                 "speed_aaos": 10.0,              # 36 km/h raw — diagnostics only
                 "soc_aaos": 32000.0,             # 50% of 64 kWh
+                "pack_capacity_wh": 64000.0,
                 "ambient_temp_aaos": 18.5,
             }},
         ])

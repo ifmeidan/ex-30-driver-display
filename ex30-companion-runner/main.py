@@ -58,12 +58,7 @@ def main() -> int:
 
     qt_app = QApplication(sys.argv)
 
-    # Shared data model — poller writes, UI reads. Seed pack_capacity_wh
-    # from settings so the Trip Log math has a real number even when AAOS
-    # is offline; the receiver overwrites with the static VHAL value once
-    # the first frame arrives.
     shared_data = SharedVehicleData()
-    shared_data.update(pack_capacity_wh=settings.pack_capacity_wh)
 
     from ui.modern.app import ModernDisplayApp
     from ui.modern.backend import ConnectionStatus

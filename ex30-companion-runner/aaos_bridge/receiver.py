@@ -31,7 +31,7 @@ from aaos_bridge.navigation_display import NavigationDisplay
 logger = logging.getLogger("aaos_bridge")
 
 # A new hello starts a fresh field subscription, independent of the previous session.
-UNKNOWN_BATTERY_FIELDS = dict(soc_aaos=None, usable_capacity_wh=0.0, pack_capacity_wh=0.0, soc_known=False)
+UNKNOWN_BATTERY_FIELDS = dict(soc_aaos=None, pack_capacity_wh=0.0, soc_known=False)
 UNKNOWN_LIVE_FIELDS = dict(speed_known=False, range_known=False, gear_known=False,
                            charge_power_known=False, **UNKNOWN_BATTERY_FIELDS)
 
@@ -52,7 +52,6 @@ WIRE_FIELDS = frozenset({
     "ambient_temp_aaos",
     "night_mode",
     "pack_capacity_wh",
-    "usable_capacity_wh",
 })
 
 DEFAULT_PORT = 7878
@@ -66,7 +65,7 @@ ACCEPT_TIMEOUT_S = 1.0
 # branching. Per-source disambiguation (the `_aaos`-suffixed copy) stays
 # available for divergence diagnostics. The poller-side suppression in
 # `obd2.poller._push_to_shared` keeps OBD2 from clobbering these while
-# AAOS is fresh. The separate integer VCFRONT display SoC always flows.
+# AAOS is fresh. The battery percentage is supplied exclusively by AAOS.
 AAOS_COVERED_OBD_FIELDS = frozenset({
     "speed", "ambient_temp", "gear",
     "power_kw", "throttle_pct", "regen_pct", "consumed_kwh", "regen_kwh",
@@ -93,7 +92,7 @@ class AaosBridgeReceiver:
         self._port = port
         self._log_dir = log_dir
         self._stale_after_s = stale_after_s
-        self._pack_capacity_wh = pack_capacity_wh
+        self._shared.update(trip_fallback_capacity_wh=pack_capacity_wh)
         self._clock_syncer = clock_syncer if clock_syncer is not None else ClockSyncer()
         self._nav_enabled = nav_enabled
         self._nav_stale_after_s = stale_after_s if nav_stale_after_s is None else nav_stale_after_s
@@ -262,6 +261,7 @@ class AaosBridgeReceiver:
                     len(subs) if isinstance(subs, list) else -1,
                 )
             elif kind == "goodbye":
+                self._shared.update(**UNKNOWN_BATTERY_FIELDS)
                 self._clear_nav(conn)
                 logger.info("goodbye reason=%s", msg.get("reason"))
             # heartbeat: nothing to do beyond freshness, already handled.
@@ -299,7 +299,7 @@ class AaosBridgeReceiver:
         unknown = set(fields) - WIRE_FIELDS
         if unknown:
             logger.warning("dropping unknown wire fields: %s", sorted(unknown))
-        for key in ("soc_aaos", "pack_capacity_wh", "usable_capacity_wh"):
+        for key in ("soc_aaos", "pack_capacity_wh"):
             if key in clean:
                 value = clean[key]
                 if value is None:
@@ -317,15 +317,14 @@ class AaosBridgeReceiver:
         fresh. Anything not covered here stays in the `_aaos` namespace only."""
         out: dict = {}
 
-        # Keep trip energy on its original nominal-capacity basis. The display
-        # also has a usable-capacity estimate and a direct integer from VCFRONT.
+        # Energy and nominal capacity can arrive in either order, including as
+        # separate reconnect deltas. Missing Wh must not be interpreted as zero.
         if "pack_capacity_wh" in wire or "soc_aaos" in wire:
             previous = self._shared.snapshot()
             level = wire.get("soc_aaos", previous.soc_aaos)
-            capacity = wire.get("pack_capacity_wh", previous.pack_capacity_wh) or self._pack_capacity_wh
+            capacity = wire.get("pack_capacity_wh", previous.pack_capacity_wh)
             if level is not None and capacity > 0:
                 out["soc"] = min(100.0, level / capacity * 100.0)
-                out["soc_capacity_wh"] = capacity
             else:
                 out["soc_known"] = False
 

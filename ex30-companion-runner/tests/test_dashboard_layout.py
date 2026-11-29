@@ -14,7 +14,7 @@ from PySide6.QtTest import QTest
 from config.display import DisplayConfig
 from shared.vehicle_data import SharedVehicleData
 from ui.modern.app import ModernDisplayApp
-from ui.modern.backend import ConnectionStatus, SLOW_OBD_MAX_AGE_S
+from ui.modern.backend import ConnectionStatus, TEMPERATURE_MAX_AGE_S
 
 
 @pytest.fixture
@@ -119,7 +119,7 @@ def test_temperature_levels_and_unknown_or_zero_readings(dashboard):
     assert not view.model.batteryTempAvailable and not dash.property("heatCritical")
     assert not view.model.speedAvailable and not view.model.chargePowerAvailable
     link.set_obd("connected")
-    data.update(battery_temp_at=time.monotonic() - SLOW_OBD_MAX_AGE_S - 1)
+    data.update(battery_temp_at=time.monotonic() - TEMPERATURE_MAX_AGE_S - 1)
     view.model._tick()
     assert not dash.property("heatElevated") and not view.model.batteryTempAvailable
 
@@ -168,13 +168,13 @@ def test_drive_clears_passive_maps_labels_and_park_keeps_trip_totals(dashboard):
 def test_reserve_uses_since_charge_consumption_with_a_separate_vehicle_range(dashboard):
     view, root, data, link = dashboard
     link.set_obd("connected")
-    data.update(aaos_stale=False, odometer=13920, soc=58464 / 660, soc_display=87,
+    data.update(aaos_stale=False, odometer=13920, soc=58464 / 660,
                 pack_capacity_wh=66000, range_m_aaos=309000)
     view.model._tick()
     assert view.model.rangeTo10Km == -1  # No distance or energy used yet.
     data.update(odometer=13923, soc=54885 / 660)
     view.model._tick()
-    assert view.model.rangeKm == 309 and view.model.socPct == 87
+    assert view.model.rangeKm == 309 and round(view.model.socPct) == 83
     assert view.model.tripEfficiency == pytest.approx(119.3)
     expected_reserve = (54.885 - 6.6) / 119.3 * 100
     assert view.model.rangeTo10Km == pytest.approx(expected_reserve)

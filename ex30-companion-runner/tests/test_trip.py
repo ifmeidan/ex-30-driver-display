@@ -365,7 +365,7 @@ def test_legacy_trip_survives_provisional_estimates_without_nominal(tmp_path):
         json.dump({"start_odo": 13910, "start_soc": 82, "last_odo": 13920,
                    "last_soc": 78, "trip_regen_kwh": 1}, f)
     tracker = TripTracker(path)
-    provisional = tracker.update(**_frame(odometer=13920, soc=62.5, pack_capacity_wh=0),
+    provisional = tracker.update(**_frame(odometer=13920, soc=None, pack_capacity_wh=0),
                                  energy_wh=40000, fallback_capacity_wh=64000)
     assert provisional.kwh_used == pytest.approx((82 - 62.5) / 100 * 64)
     assert tracker.baseline == (13910, 82, 1)

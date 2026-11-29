@@ -11,9 +11,8 @@ registered with PollGroup.NONE — kept for docs/scripts, never polled:
         in ONE multi-DID request, averaged for the gauge; sequential FD00-FD03
         PIDs are the automatic fallback if multi-DID is unsupported
 
-  VCFRONT (ATSHD01601): dashboard SoC D901 (SLOW)
-
-All active ECUs use 29-bit headers (ATSP7). Most cycles are ECU-E-only, so
+Both lanes are 29-bit (ATSP7) — cheap header-only switches, no protocol
+flips. Most cycles are ECU-E-only (BECM visited every 4th/20th cycle), so
 the brake gauge polls back-to-back with no context-switch latency.
 
 ## Protocol Split
@@ -26,7 +25,7 @@ Two separate CAN protocols:
   ATSP7 — ISO 15765-4, 29-bit CAN, 500kbps
     BECM:    ATSHD01635 / ATCRA1EC6AE80 — HV voltage/current (4801/4802),
              SoH (496D), avg/max HV temp (491B/4945), odometer (DD01)
-    VCFRONT: ATSHD01601 / ATCRA1EC02E80 — dash SoC (D901)
+    VCFRONT: ATSHD01601 / ATCRA1EC02E80 — experimental battery reading (D901, not polled)
     ECU-E:   ATSHD01701 / ATCRA1EE02E80 — brake FD00-FD03, speed (F40D),
              wheel speeds 2B06-2B09
     ECU-D / ECU-F: addresses confirmed (see docs/pid_map.md); no PIDs
@@ -45,9 +44,9 @@ class PollGroup(Enum):
     """Which polling rate a PID uses."""
     FAST = "fast"       # every cycle — brake pressure (the latency-critical lane)
     MEDIUM = "medium"   # every 4th cycle — HV current/voltage (power backup)
-    SLOW = "slow"       # every 20th cycle — battery temp, odometer, dash SoC
+    SLOW = "slow"       # every 20th cycle — battery temp, odometer
     NONE = "none"       # registered for reference/scripts only — never polled.
-                        # The display doesn't use these (AAOS covers speed/
+                        # The display doesn't use these (AAOS covers speed/SoC/
                         # ambient); keeping them out of the lanes frees dongle
                         # bandwidth for the brake channels.
 
@@ -255,15 +254,14 @@ def _decode_hv_soh(raw: str) -> float | None:
 
 
 def _decode_soc_display(raw: str) -> float | None:
-    """DID D901 (VCFRONT, 29-bit) — SoC as displayed on dashboard, integer %.
-    Confirmed via BT snoop: 0x64 (100) = 100%.
+    """DID D901 (VCFRONT, 29-bit) — experimental one-byte battery reading.
+    The captured 0x64 coincided with a full charge.
     """
     data = _extract_data(raw, "D901")
     if not data or len(data) < 2:
         return None
     try:
-        pct = int(data[:2], 16)
-        return float(pct) if 0 <= pct <= 100 else None
+        return float(int(data[:2], 16))
     except ValueError:
         return None
 
@@ -438,19 +436,6 @@ class PIDRegistry:
         ))
 
         self._register(PIDDefinition(
-            name="soc_display",
-            command="22D901",
-            unit="%",
-            poll_group=PollGroup.SLOW,
-            decoder=_decode_soc_display,
-            ecu=VCFRONT,
-            description="SoC as shown on dashboard — integer % (VCFRONT, 29-bit)",
-            proprietary=True,
-            status=ResearchStatus.CONFIRMED,
-            notes="0x64=100 → 100%. NRCs on BECM (7F2231), works on VCFRONT (D01601).",
-        ))
-
-        self._register(PIDDefinition(
             name="hv_current",
             command="224802",
             unit="A",
@@ -501,6 +486,19 @@ class PIDRegistry:
 
     def _register_candidates(self) -> None:
         """PIDs that respond and change but whose decoding is not yet verified."""
+
+        self._register(PIDDefinition(
+            name="soc_display",
+            command="22D901",
+            unit="%",
+            poll_group=PollGroup.NONE,
+            decoder=_decode_soc_display,
+            ecu=VCFRONT,
+            description="Experimental integer battery reading (VCFRONT, 29-bit)",
+            proprietary=True,
+            status=ResearchStatus.CANDIDATE,
+            notes="Observed 0x64 at full charge. NRCs on BECM (7F2231), responds on VCFRONT (D01601).",
+        ))
 
         self._register(PIDDefinition(
             name="speed",
