@@ -23,7 +23,10 @@ class VehicleData:
 
     # ── Shared ─────────────────────────────────────────────
     battery_temp: float = 0.0       # °C  (HV battery)
-    soc: float = 0.0                # %   (display SoC)
+    soc: float = 0.0                # AAOS Wh / nominal capacity, kept for trip baselines
+    soc_capacity_wh: float = 0.0   # nominal or configured capacity used for soc
+    soc_display: float | None = None  # VCFRONT D901, dashboard-calibrated integer %
+    soc_display_at: float | None = None  # monotonic time of last valid D901
     hv_soc: float = 0.0             # %   (raw BMS SoC)
     ambient_temp: float = 0.0       # °C
     odometer: int = 0               # km
@@ -62,7 +65,8 @@ class VehicleData:
     aaos_last_msg_ts: float = 0.0          # epoch seconds, last frame received
     speed_aaos: float = 0.0                # m/s (signed; negative = reverse)
     speed_display_aaos: float = 0.0        # m/s, dash-calibrated
-    soc_aaos: float = 0.0                  # Wh (raw); convert to % using pack capacity
+    soc_aaos: float | None = None          # remaining energy in Wh, including a genuine zero
+    usable_capacity_wh: float = 0.0        # EV_CURRENT_BATTERY_CAPACITY, optional
     battery_power_mw: float = 0.0          # raw VHAL mW: +charge/regen, -discharge
                                            # (AAOS v0.1.6 flips Volvo's inverted sign
                                            # so this matches the VHAL spec). The
@@ -116,6 +120,8 @@ class SharedVehicleData:
     def update(self, **kwargs) -> None:
         """Set one or more fields atomically."""
         with self._lock:
+            if "soc_display" in kwargs:
+                self._data.soc_display_at = time.monotonic() if kwargs["soc_display"] is not None else None
             if "battery_temp" in kwargs:
                 self._data.battery_temp_at = time.monotonic()
             if "gear" in kwargs:

@@ -28,6 +28,7 @@ def test_obd_writes_skipped_when_aaos_fresh():
     snap = shared.snapshot()
     assert snap.speed == 42        # OBD write suppressed
     assert snap.soc == 72.0
+    assert snap.soc_display == 55.0
     assert snap.ambient_temp == 18.5
 
 
@@ -42,7 +43,8 @@ def test_obd_writes_resume_when_aaos_stale():
 
     snap = shared.snapshot()
     assert snap.speed == 90
-    assert snap.soc == 55.0
+    assert snap.soc == 72.0
+    assert snap.soc_display == 55.0
     assert snap.ambient_temp == 12.0
 
 
@@ -98,18 +100,17 @@ def test_brake_gauge_partial_channels():
 
 
 def test_poller_lanes_only_active_pids():
-    """2026-07-16 cleanup: lanes hold only brake, power backup, batt temp,
-    odometer — all on the two 29-bit ECUs (BECM + ECU-E)."""
+    """Only the documented production signals consume polling bandwidth."""
     shared = SharedVehicleData()
     poller = _poller(shared)
 
     lane_names = {p.name for pids in poller._ecu_groups.values() for p in pids}
     assert lane_names == {
         "brake_pressure_multi", "hv_current", "hv_voltage",
-        "hv_batt_temp_avg", "odometer",
+        "hv_batt_temp_avg", "odometer", "soc_display",
     }
     ecu_names = {e.name for e in poller._ecu_groups if e is not None}
-    assert ecu_names == {"BECM", "ECU-E (Motor)"}
+    assert ecu_names == {"BECM", "ECU-E (Motor)", "VCFRONT"}
     assert None not in poller._ecu_groups  # no ELM-direct lane
 
 
@@ -163,3 +164,28 @@ def test_brake_multi_no_data_does_not_trigger_fallback():
 
     assert not poller._lanes_dirty
     assert multi.poll_group == PollGroup.FAST
+
+
+def test_missing_display_pid_leaves_other_sources_live():
+    shared = SharedVehicleData()
+    shared.update(aaos_stale=False, soc=83)
+    poller = _poller(shared)
+    poller.protocol.query_raw_logged.side_effect = [
+        ("NO DATA", False), ("7F2231", True), ("62D901FF", True), ("62DD01003663", True),
+    ]
+    for _ in range(3):
+        poller._query_one(poller.registry.get("soc_display"))
+    poller._query_one(poller.registry.get("odometer"))
+    snap = shared.snapshot()
+    assert snap.soc_display is None and snap.soc_display_at is None
+    assert snap.soc == 83 and snap.odometer == 13923
+
+def test_display_soc_does_not_keep_a_sleeping_drivetrain_active():
+    shared = SharedVehicleData()
+    poller = _poller(shared)
+    poller.health = MagicMock()
+    poller.protocol.query_raw_logged.return_value = ("62D90157", True)
+    poller._query_one(poller.registry.get("soc_display"))
+    assert shared.snapshot().soc_display == 87
+    poller.health.mark_alive.assert_called_once()
+    poller.health.mark_decode.assert_not_called()

@@ -58,9 +58,9 @@ def test_new_road_or_inactive_notification_clears_all_previous_art_and_trip_text
     assert first["title"] == "" and first["street"] == "11 St NW & Q St NW"
     assert provider.requestImage(f"{first['artwork']}/day", QSize(), QSize()).pixelColor(1, 0).name() == "#d55925"
     assert dashboard_guidance(display(title="US-101 S"), provider) == {
-        "title": "US-101 S", "street": "", "summary": "", "artwork": 0}
+        "title": "US-101 S", "street": "", "summary": "", "details": [], "artwork": 0}
     assert provider.requestImage(f"{first['artwork']}/night", QSize(), QSize()).isNull()
-    assert dashboard_guidance(None, provider) == {"title": "", "street": "", "summary": "", "artwork": 0}
+    assert dashboard_guidance(None, provider) == {"title": "", "street": "", "summary": "", "details": [], "artwork": 0}
 
 
 def test_skip_badges_action_labels_and_repeated_summary_when_using_text_fallbacks():
@@ -71,4 +71,37 @@ def test_skip_badges_action_labels_and_repeated_summary_when_using_text_fallback
     cue = dashboard_guidance(display(carTitle="300 ft", renderedTexts=["Exit navigation", "4:06 PM ETA", "<Main & 1st>"],
                                      summaryText="4:06 PM ETA", actionLabels=["Exit navigation"],
                                      images=[badge, {**badge, "source": "large"}, scaled_badge, system]), provider)
-    assert cue == {"title": "300 ft", "street": "<Main & 1st>", "summary": "4:06 PM ETA", "artwork": 0}
+    assert cue == {"title": "300 ft", "street": "<Main & 1st>", "summary": "4:06 PM ETA", "details": [], "artwork": 0}
+
+
+def test_expanded_notification_details_are_shown_once_and_clear_on_replacement():
+    provider = NavigationArtwork()
+    road = "Örnek Bulvarı D-100 Kuzey Yanyol yönüne doğru"
+    summary = "13 dk. · 3,9 km · TVS: 22:03"
+    follow_on, arrival = "Ardından sağa dönün", "Varışta pil: %85"
+    fields = dict(text=road, subText=summary, summaryText=summary, infoText=arrival,
+                  actionLabels=["Çıkış"], bigText=f"{road}\n{follow_on}",
+                  textLines=[road, follow_on, "Çıkış", summary, arrival])
+    cue = dashboard_guidance(display(**fields), provider)
+    assert cue == {"title": "", "street": road, "summary": summary,
+                   "details": [follow_on, arrival], "artwork": 0}
+    cue = dashboard_guidance(display(text=road, subText=summary, bigText=None, textLines=None,
+                                     renderedTexts=["Ses ayarları"], descriptions=["%85"],
+                                     extras={"battery": 85}), provider)
+    assert cue["title"] == "" and cue["details"] == []
+
+
+def test_expanded_only_body_and_picture_accessibility_text():
+    provider = NavigationArtwork()
+    cue = dashboard_guidance(display(bigText="道路 A\n次は左折", pictureDescription="到着時の充電率 85%"),
+                             provider)
+    assert cue["street"] == "道路 A" and cue["details"] == ["次は左折", "到着時の充電率 85%"]
+
+
+def test_multiline_compact_fields_are_not_repeated_as_expanded_lines():
+    cue = dashboard_guidance(display(text="Road A\nTurn left", subText="2 km\n12:05 ETA",
+                                     bigText="Road A\nTurn left\n2 km\n12:05 ETA\nThen continue"),
+                             NavigationArtwork())
+    assert cue["street"] == "Road A Turn left"
+    assert cue["summary"] == "2 km 12:05 ETA"
+    assert cue["details"] == ["Then continue"]

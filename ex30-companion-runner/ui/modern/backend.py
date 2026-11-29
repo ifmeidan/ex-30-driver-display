@@ -11,6 +11,8 @@ live connection state without any cross-thread Qt signalling.
 """
 
 import logging
+import math
+import sys
 import time
 from datetime import datetime
 
@@ -28,8 +30,8 @@ NIGHT_START_HOUR = 19
 # Sample the charging curve at most this often (seconds) while charging.
 CHARGE_SAMPLE_INTERVAL_S = 2.0
 
-# Temperature is on the slow OBD lane; allow missed cycles before hiding it.
-TEMPERATURE_MAX_AGE_S = 60.0
+# Allow missed slow-lane OBD polls before expiring a reading.
+SLOW_OBD_MAX_AGE_S = 60.0
 
 
 class ConnectionStatus:
@@ -88,7 +90,7 @@ _FIELDS = [
     ("tripEfficiency", float, -1.0),  # kWh/100km
     ("tripRegenKwh",   float, -1.0),
     ("rangeTo10Km",    float, -1.0),
-    ("guidance", "QVariantMap", {"title": "", "street": "", "summary": "", "artwork": 0}),
+    ("guidance", "QVariantMap", {"title": "", "street": "", "summary": "", "details": [], "artwork": 0}),
     # links / theme
     ("obdState",      str,  "idle"),  # idle/connecting/connected/failed
     ("aaosConnected", bool, False),
@@ -127,6 +129,7 @@ class VehicleModel(_build_base()):
 
         # Charge-curve sampler state.
         self._charge_history: list[tuple[float, float]] = []
+        self._charge_capacity_wh: float | None = None
         self._was_in_charge = False
         self._last_charge_sample_t = 0.0
 
@@ -144,10 +147,23 @@ class VehicleModel(_build_base()):
             self._values[name] = value
             getattr(self, name + "Changed").emit()
 
+    @staticmethod
+    def _display_soc(d, obd, now):
+        if (obd == "connected" and d.soc_display is not None and d.soc_display_at is not None
+                and now - d.soc_display_at <= SLOW_OBD_MAX_AGE_S):
+            return d.soc_display
+        if not d.aaos_stale:
+            if d.soc_aaos is not None and d.usable_capacity_wh > 0:
+                return min(100.0, d.soc_aaos / d.usable_capacity_wh * 100.0)
+            if d.soc_known:
+                return d.soc
+        return None
+
     def _sample_charge_history(self, d) -> list:
         """Seed from shared charge_history on each charge-start transition,
         then append a (soc, charging kW) sample at most every CHARGE_SAMPLE_INTERVAL_S."""
         if d.is_charging and not self._was_in_charge:
+            self._charge_capacity_wh = None
             self._charge_history = list(d.charge_history)
             self._last_charge_sample_t = 0.0
         self._was_in_charge = d.is_charging
@@ -156,9 +172,12 @@ class VehicleModel(_build_base()):
         if d.is_charging and not d.aaos_stale and d.charge_power_known and d.soc_known:
             now = time.monotonic()
             if now - self._last_charge_sample_t >= CHARGE_SAMPLE_INTERVAL_S:
-                self._charge_history.append(
-                    (float(d.soc), max(0.0, float(d.charge_power_kw)))
-                )
+                soc = d.soc
+                if d.soc_aaos is not None and d.soc_capacity_wh > 0:
+                    # Keep the x axis on one energy scale for this charge.
+                    self._charge_capacity_wh = self._charge_capacity_wh or d.soc_capacity_wh
+                    soc = min(100.0, d.soc_aaos / self._charge_capacity_wh * 100.0)
+                self._charge_history.append((soc, max(0.0, float(d.charge_power_kw))))
                 self._last_charge_sample_t = now
 
         return self._charge_history if self._charge_history else d.charge_history
@@ -180,15 +199,24 @@ class VehicleModel(_build_base()):
                 self._set("guidance", dashboard_guidance(display, self.artwork))
             self._last_navigation_display = display
 
+        range_m = d.range_m_aaos
+        if (d.aaos_stale or not d.range_known or type(range_m) not in (int, float)
+                or not 0 <= range_m <= sys.float_info.max):
+            range_m = None
         trip = self._trip.update(
             odometer=d.odometer,
-            soc=d.soc,
+            soc=d.soc if d.soc_known else None,
+            energy_wh=d.soc_aaos,
+            fallback_capacity_wh=d.soc_capacity_wh,
             regen_kwh=d.regen_kwh,
             is_charging=d.is_charging,
-            range_m_aaos=d.range_m_aaos,
+            range_m_aaos=range_m or 0.0,
             aaos_stale=d.aaos_stale,
             pack_capacity_wh=d.pack_capacity_wh,
         )
+        now = time.monotonic()
+        obd = self._conn.obd() if self._conn else "idle"
+        display_soc = self._display_soc(d, obd, now)
         history = self._sample_charge_history(d)
 
         self._set("gearAvailable", d.gear_known and not d.aaos_stale)
@@ -204,20 +232,27 @@ class VehicleModel(_build_base()):
         self._set("blinkerLeft", bool(d.blinker_left))
         self._set("blinkerRight", bool(d.blinker_right))
 
-        self._set("socAvailable", d.soc_known)
-        self._set("socPct", float(d.soc))
-        now = time.monotonic()
-        obd = self._conn.obd() if self._conn else "idle"
-        fresh_battery = d.battery_temp_at is not None and now - d.battery_temp_at <= TEMPERATURE_MAX_AGE_S
+        self._set("socAvailable", display_soc is not None)
+        self._set("socPct", display_soc if display_soc is not None else 0.0)
+        fresh_battery = d.battery_temp_at is not None and now - d.battery_temp_at <= SLOW_OBD_MAX_AGE_S
         self._set("batteryTempAvailable", fresh_battery and obd == "connected")
         self._set("ambientTempAvailable", d.ambient_temp_known and (obd == "connected" or not d.aaos_stale))
         self._set("batteryTemp", float(d.battery_temp))
         self._set("ambientTemp", float(d.ambient_temp))
         self._set("odometer", int(d.odometer))
         self._set("odometerAvailable", d.odometer_known)
-        self._set("rangeKm",
-                  d.range_m_aaos / 1000.0
-                  if (not d.aaos_stale and d.range_known and d.range_m_aaos >= 0) else -1.0)
+        range_km = range_m / 1000.0 if range_m is not None else -1.0
+        reserve_km = -1.0
+        if range_km == 0 or (display_soc is not None and 0 <= display_soc <= 10):
+            reserve_km = 0.0
+        elif display_soc is not None and 10 < display_soc <= 100:
+            if range_km > 0:
+                reserve_km = range_km * (1 - 10 / display_soc)
+            elif (not d.aaos_stale and trip.range_to_10_km is not None
+                  and math.isfinite(trip.range_to_10_km)):
+                reserve_km = trip.range_to_10_km
+        self._set("rangeKm", range_km)
+        self._set("rangeTo10Km", reserve_km)
 
         self._set("isCharging", bool(d.is_charging))
         self._set("chargePowerAvailable", d.charge_power_known and not d.aaos_stale)
@@ -236,7 +271,6 @@ class VehicleModel(_build_base()):
         self._set("tripKwhUsed", _f(trip.kwh_used))
         self._set("tripEfficiency", _f(trip.efficiency_kwh_per_100km))
         self._set("tripRegenKwh", _f(trip.regen_kwh))
-        self._set("rangeTo10Km", _f(trip.range_to_10_km))
 
         self._set("obdState", obd)
         self._set("aaosConnected", not d.aaos_stale)

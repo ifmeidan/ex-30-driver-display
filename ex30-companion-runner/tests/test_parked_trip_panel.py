@@ -1,0 +1,69 @@
+"""Check the parked panel against the high consumption reading seen in the car."""
+
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6.QtQuick")
+from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtQml import QQmlEngine, QQmlExpression
+from PySide6.QtQuick import QQuickItem
+
+from config.display import DisplayConfig
+from shared.vehicle_data import SharedVehicleData
+from ui.modern.app import ModernDisplayApp
+
+
+@pytest.fixture(scope="module")
+def parked_panel(tmp_path_factory):
+    app = QGuiApplication.instance() or QGuiApplication([])
+    data = SharedVehicleData()
+    data.update(aaos_stale=False, gear="P")
+    view = ModernDisplayApp(DisplayConfig(fullscreen=False), data, rotated=False, skip_boot=True,
+                            trip_state_path=str(tmp_path_factory.mktemp("parked") / "trip.json"))
+    view.resize(1920, 480)
+    view.show()
+    view.model._timer.stop()
+    view.model._tick()
+    for field, value in dict(tripKm=123456, tripKwhUsed=3.6, tripRegenKwh=0.3).items():
+        view.model._set(field, value)
+    panel = view.rootObject().findChild(QQuickItem, "parkedTripPanel")
+    assert panel is not None and panel.width() == 424
+    theme, _ = QQmlExpression(QQmlEngine.contextForObject(panel), panel, "Theme").evaluate()
+    yield app, panel, view.model, theme, theme.property("displayFont")
+    view.close()
+    view.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("use_fixed_font,consumption", [
+    (False, 119.3), (True, 119.3), (True, 9999.9), (False, -1.0),
+])
+def test_parked_rows_keep_their_labels_readings_and_units_separate(
+        parked_panel, use_fixed_font, consumption):
+    app, panel, model, theme, bundled_font = parked_panel
+    family = (QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont).family()
+              if use_fixed_font else bundled_font)
+    assert theme.setProperty("displayFont", family)
+    model._set("tripEfficiency", consumption)
+    app.processEvents()
+
+    rows = [child for child in panel.findChildren(QQuickItem) if child.property("label")]
+    assert len(rows) == 6
+    for row in rows:
+        label, reading, units = row.childItems()
+        assert reading.x() - (label.x() + label.width()) >= 18
+        for item in (label, reading):
+            assert not item.property("truncated")
+            assert item.property("contentWidth") <= item.width() + 0.5
+        if row.property("label") == "Avg. consumption":
+            assert reading.property("text") == ("—" if consumption < 0 else f"{consumption:.1f}")
+            assert units.isVisible() == (consumption >= 0)
+        if units.isVisible():
+            assert units.x() - (reading.x() + reading.width()) == pytest.approx(5)
+            assert units.x() + units.width() == pytest.approx(panel.width())
+            assert units.y() + units.baselineOffset() == pytest.approx(reading.y() + reading.baselineOffset())
+        else:
+            assert reading.x() + reading.width() == pytest.approx(panel.width())

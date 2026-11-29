@@ -26,11 +26,12 @@ Cycle timing:
   SLOW PIDs:   every 20th cycle
   NONE PIDs:   never — reference-only, excluded from the lanes
 
-Active lanes (2026-07-16 cleanup — everything else is PollGroup.NONE):
+Active lanes:
   ECU-E: brake_pressure_multi FD00-FD03 (FAST) → averaged into brake_pct
   BECM:  hv_current + hv_voltage (MEDIUM) → power backup when AAOS is
          stale; hv_batt_temp_avg 491B (SLOW); odometer DD01 (SLOW)
-Both lanes are 29-bit — header-only ECU switches, no ATSP6/7 flips.
+  VCFRONT: dashboard SoC D901 (SLOW)
+All three ECUs use 29-bit headers.
 """
 
 from __future__ import annotations
@@ -117,9 +118,7 @@ class Poller:
         """Group pollable PIDs by their ECU context.
 
         PollGroup.NONE PIDs are registered for reference/scripts only and
-        stay out of the lanes entirely (2026-07-16 cleanup: the display
-        needs brake pressure, battery temp, odometer, and HV power backup —
-        AAOS covers the rest).
+        stay out of the lanes entirely.
         """
         self._ecu_groups.clear()
         for pid in self.registry.all_available():
@@ -150,6 +149,7 @@ class Poller:
         if self._running:
             return
 
+        self.shared.update(soc_display=None)
         self._running = True
         self._cycle = 0
         self._last_power_time = None
@@ -225,7 +225,9 @@ class Poller:
             if self.health is not None and raw:
                 self.health.mark_alive()
             value = pid_def.decoder(raw) if ok else None
-            if self.health is not None and value is not None:
+            # A display ECU can report the parked battery level while the
+            # drivetrain ECUs sleep. Its reply only proves adapter liveness.
+            if self.health is not None and value is not None and pid_def.name != "soc_display":
                 self.health.mark_decode()
             if self.raw_callback:
                 self.raw_callback(pid_def.name, pid_def.command, raw, value, pid_def.unit)
@@ -266,16 +268,11 @@ class Poller:
 
     # ── PID → SharedVehicleData field mapping ─────────────────────────────────
 
-    # Entries beyond the active lanes are dormant but kept: soc_display and
-    # speed are registered PIDs parked at PollGroup.NONE (re-enabling one is
-    # a one-line poll_group change); outside_temp and hv_soc have no
-    # registered PID at all today. The AAOS-priority logic is tested through
-    # these dormant names either way.
     _PID_FIELD_MAP = {
         "outside_temp":     "ambient_temp",
         "odometer":         "odometer",
         "hv_soc":           "hv_soc",
-        "soc_display":      "soc",
+        "soc_display":      "soc_display",
         "speed":            "speed",
         "hv_voltage":       "hv_voltage",
         "hv_current":       "hv_current",
@@ -286,10 +283,9 @@ class Poller:
     # AAOS_COVERED_OBD_FIELDS). When AAOS is fresh, we skip OBD writes for
     # these so the bridge value is not clobbered between bridge ticks.
     # Of these, only the power/energy group has an active OBD lane to take
-    # over with when AAOS goes stale; speed/soc/ambient_temp PIDs are
-    # parked at PollGroup.NONE, so those fields simply stop updating.
+    # over when AAOS goes stale. The separate dash SoC is always written.
     _AAOS_COVERED = frozenset({
-        "speed", "soc", "ambient_temp",
+        "speed", "ambient_temp",
         "power_kw", "throttle_pct", "regen_pct", "consumed_kwh", "regen_kwh",
     })
 

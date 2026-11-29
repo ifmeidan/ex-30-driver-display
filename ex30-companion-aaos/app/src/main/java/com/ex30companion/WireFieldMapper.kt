@@ -14,15 +14,24 @@ object WireFieldMapper {
 
     data class Wire(val field: String, val value: Any)
 
+    internal val batteryWhFields = mapOf(
+        VehiclePropertyIds.EV_BATTERY_LEVEL to "soc_aaos",
+        VehiclePropertyIds.INFO_EV_BATTERY_CAPACITY to "pack_capacity_wh",
+        VehiclePropertyIds.EV_CURRENT_BATTERY_CAPACITY to "usable_capacity_wh",
+    )
+
     fun map(propertyId: Int, raw: Any?): Wire? {
         if (raw == null) return null
+        batteryWhFields[propertyId]?.let { field ->
+            val wh = (raw as? Number)?.toFloat() ?: return null
+            if (!wh.isFinite() || wh < 0 || (propertyId != VehiclePropertyIds.EV_BATTERY_LEVEL && wh == 0f)) return null
+            return Wire(field, wh)
+        }
         return when (propertyId) {
             VehiclePropertyIds.PERF_VEHICLE_SPEED ->
                 Wire("speed_aaos", (raw as Number).toFloat())
             VehiclePropertyIds.PERF_VEHICLE_SPEED_DISPLAY ->
                 Wire("speed_display_aaos", (raw as Number).toFloat())
-            VehiclePropertyIds.EV_BATTERY_LEVEL ->
-                Wire("soc_aaos", (raw as Number).toFloat())
             // EV_BATTERY_INSTANTANEOUS_CHARGE_RATE per VHAL spec is mW with
             // positive = charging (regen / plugged in), negative = discharging.
             // The real EX30 ships the opposite sign (verified during the
@@ -48,8 +57,6 @@ object WireFieldMapper {
                 Wire("ambient_temp_aaos", (raw as Number).toFloat())
             VehiclePropertyIds.NIGHT_MODE ->
                 Wire("night_mode", raw as Boolean)
-            VehiclePropertyIds.INFO_EV_BATTERY_CAPACITY ->
-                Wire("pack_capacity_wh", (raw as Number).toFloat())
             else -> null
         }
     }

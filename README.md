@@ -31,7 +31,7 @@ What the project set out to do, and where each item landed:
 | Scope item | Status |
 |---|---|
 | Speed, matching the car's own speedometer exactly | ✅ live (AAOS `PERF_VEHICLE_SPEED_DISPLAY`; AAOS-only — blanks to `–` if the cabin link drops) |
-| Battery SoC + range | ✅ live (AAOS; an OBD2 SoC DID is confirmed but not polled — see the source table below) |
+| Battery SoC + range | ✅ live (Volvo display charge over OBD2, AAOS charge estimate as fallback, and vehicle range over AAOS) |
 | Live power / regen gauge (kW) | ✅ live (AAOS battery power; OBD2 HV V×I fallback) |
 | Brake-pressure gauge | ✅ live (OBD2, 4-channel multi-DID read) |
 | HV battery temperature | ✅ live (OBD2 BECM) |
@@ -73,13 +73,13 @@ flowchart LR
 Two independent data paths feed one shared model:
 
 - **AAOS companion app** ([`ex30-companion-aaos/`](ex30-companion-aaos/))
-  reads 13 vehicle properties through the public `android.car` API and
+  reads up to 14 vehicle properties through the public `android.car` API and
   streams them over the Pi's own WiFi access point. It is the live source
-  for speed, SoC, range, gear, charging state, and day/night — the values
-  the head unit itself trusts.
+  for speed, range, gear, charging state and day/night. Its battery energy
+  and capacity readings also provide a fallback charge percentage.
 - **OBD2** ([`ex30-companion-runner/obd2/`](ex30-companion-runner/obd2/))
-  covers what AAOS can't grant: brake pressure, HV battery temperature,
-  HV voltage/current, odometer — via reverse-engineered UDS DIDs on the
+  reads the cluster charge percentage, brake pressure, HV battery temperature,
+  HV voltage/current and odometer via UDS identifiers on the
   Geely SEA platform ECUs.
 
 ### Who provides what
@@ -88,8 +88,9 @@ Two independent data paths feed one shared model:
 |---|---|---|
 | Speed | AAOS `PERF_VEHICLE_SPEED_DISPLAY` | numeral blanks to `–` — no OBD2 fallback, deliberately (see below) |
 | Power / regen gauge + session energy | AAOS battery power | OBD2 takes over automatically (HV V×I, polled in the background as a hot standby) |
-| SoC % | AAOS (Wh → % via pack capacity) | last value holds — a confirmed OBD2 SoC DID exists but is registered dormant, not polled |
+| SoC % | Volvo cluster percentage from VCFRONT (OBD2). When unavailable, AAOS battery energy divided by current usable capacity, then nominal capacity if necessary | uses a fresh OBD2 reading or shows a dash |
 | Range to 0% | AAOS | shown as a dash |
+| Range to 10% | Vehicle range scaled by the share of displayed charge above 10%. If AAOS supplies no range, a fresh since-charge consumption estimate is used when available. | shows zero if fresh charge is at or below 10%, otherwise a dash |
 | Gear, parking brake, ignition | AAOS | last value holds |
 | Day / night theme | AAOS `NIGHT_MODE` | falls back to the local clock |
 | Ambient temperature | AAOS | last reading remains available while OBD is connected |
@@ -207,8 +208,8 @@ To request access, open a repository issue or contact the maintainer. Enroll wit
 
 **Running without the app (OBD2-only)**: the display works before you're
 enrolled, but with a reduced set — brake gauge, power/regen, HV battery
-temperature and odometer come from OBD2; speed shows `–` and SoC/range
-stay empty, because those are AAOS-sourced (see the source table above).
+temperature, odometer and cluster charge percentage come from OBD2. Speed
+and vehicle-reported range show a dash until the cabin link supplies them.
 In this mode start the runner with `--no-standby`: parking standby's
 wake-up signal comes from the app, so without it the screen would blank
 at a long stop and only return after a power cycle.

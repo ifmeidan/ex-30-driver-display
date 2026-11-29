@@ -4,6 +4,11 @@ This history covers Companion builds and Raspberry Pi runner changes since the f
 
 To check your installed Companion version, open **Settings → Apps → EX30 Companion** on the head unit.
 
+## Unreleased
+
+- The Pi reads the Volvo’s cluster charge percentage over OBD2. When it needs an AAOS estimate, Companion can now send current usable battery capacity under its existing energy permission. The 10% reserve estimate uses the vehicle-reported range and displayed charge when available. Trip consumption keeps its existing energy basis.
+- On the Pi drive screen, long Maps instructions wrap and up to two additional lines can show a following maneuver or arrival estimate supplied by the notification. On the parked screen, wide consumption readings have their own space beside the label. [Before and after](ex30-companion-runner/docs/dashboard_comparison/README.md)
+
 ## 29 November 2026 · Companion 1.0.9 (build 23) · prepared for closed testing
 
 ### Android Automotive Companion

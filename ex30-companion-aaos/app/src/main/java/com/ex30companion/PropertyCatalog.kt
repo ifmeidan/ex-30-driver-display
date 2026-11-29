@@ -30,6 +30,7 @@ object PropertyCatalog {
         // --- Dangerous tier -----------------------------------------------
         Entry(VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE, Car.PERMISSION_ENERGY),
         Entry(VehiclePropertyIds.EV_BATTERY_LEVEL, Car.PERMISSION_ENERGY),
+        Entry(VehiclePropertyIds.EV_CURRENT_BATTERY_CAPACITY, Car.PERMISSION_ENERGY),
         Entry(VehiclePropertyIds.PERF_VEHICLE_SPEED, Car.PERMISSION_SPEED),
         Entry(VehiclePropertyIds.PERF_VEHICLE_SPEED_DISPLAY, Car.PERMISSION_SPEED),
         Entry(VehiclePropertyIds.RANGE_REMAINING, Car.PERMISSION_ENERGY),

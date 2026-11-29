@@ -44,12 +44,7 @@ The 13 v1 wire fields land on `SharedVehicleData` two ways:
    | `charge_port_connected` (bool)                   | `is_charging`        | identity (drives the charging UI)   |
    | `battery_power_mw` (signed mW)                   | `charge_power_kw`    | mW ÷ 1e6 (signed; + = charging/regen) |
 
-   `pack_capacity_wh` is auto-calibrated from the wire field of the same
-   name (sourced from `INFO_EV_BATTERY_CAPACITY` on the head unit), which
-   AAOS sends once per connect in the seed snapshot. The
-   `Settings.pack_capacity_wh` value (default 64 kWh, EX30 LR) is just the
-   pre-calibration fallback used until the first frame from AAOS arrives,
-   or while the bridge is stale and the OBD2 path is computing SoC %.
+   `pack_capacity_wh` carries the nominal new-pack capacity. Trip energy keeps this basis across display source changes. A later nominal-capacity sample recalculates the percentage from the latest energy in the same connection. The configured fallback defaults to 64 kWh. A legacy trip contains percentages only. The runner can show the configured-capacity estimate while waiting for nominal capacity, and keeps the saved percentages intact during that interval.
 
    Notes:
    - **Speed is display-only (no fallback)**: AOSP's `PERF_VEHICLE_SPEED`
@@ -73,18 +68,14 @@ The 13 v1 wire fields land on `SharedVehicleData` two ways:
 ### UI bindings driven by AAOS
 
 - **Speed numeral**: `d.speed` (canonical, fed from `speed_display_aaos`).
-- The charge percentage and horizontal bar use `d.soc`, derived from `soc_aaos`.
-- The footer shows the car’s range to 0% alongside the trip computer’s estimate to 10%. A stale or missing car range appears as a dash.
+- The battery percentage and bar use VCFRONT dashboard SoC while OBD is connected and the latest valid D901 reading is at most 60 seconds old. The fallbacks below apply to both drive and charging screens.
+- The footer shows the car’s range to 0%. It estimates the distance to a 10% reserve from that range and the displayed charge. If the cabin link is fresh but the range is missing, the trip’s consumption can supply the reserve estimate.
 - **Theme** (`_is_day`): when the bridge is fresh, `night_mode` from the
   head unit is the source of truth. When the bridge is stale, falls back
   to the local clock (`DAY_START_HOUR..NIGHT_START_HOUR`).
 - **Drive ↔ charging screen swap**: `d.is_charging` (canonical, fed from
   `charge_port_connected`).
-- Charging power comes from `d.charge_power_kw`, derived from `battery_power_mw`. It shows a dash and pauses curve sampling while the cabin feed is stale.
-
-The UI never branches on AAOS vs OBD — it just reads the canonical
-field. The receiver and the poller cooperate via `aaos_stale` to make
-sure exactly one of them is the writer at any moment.
+- Charging power comes from `d.charge_power_kw`, derived from `battery_power_mw`. It shows a dash and pauses curve sampling while the cabin feed is stale. The charging graph plots incoming power against AAOS energy as a percentage of the nominal or configured capacity at its first sample. Keeping that denominator for the session preserves the curve through source changes.
 
 ## OBD2 suppression while AAOS is fresh — and what "takeover" really covers
 
@@ -106,10 +97,7 @@ what happens per field:
   parked at `PollGroup.NONE` and never polled. On staleness the UI blanks
   the speed numeral to `–` (see `SpeedCluster.qml`) instead of freezing
   the last value or substituting the raw wheel speed.
-- **SoC — dormant fallback only.** The dash-SoC DID (`D901` on VCFRONT)
-  is confirmed and registered, but also `PollGroup.NONE`; on staleness the
-  SoC display simply holds its last value. Promoting the DID back into a
-  lane is a one-line `poll_group` change if you want a live OBD2 SoC.
+- **Battery percentage.** The slow OBD lane reads VCFRONT D901, the integer displayed by the Volvo cluster. A fresh cabin feed supplies a fallback from remaining energy divided by `usable_capacity_wh`, if available, then by nominal or configured capacity. With neither source the dashboard shows a dash. OBD restart clears its previous sample, and a new cabin connection clears its energy and capacity samples.
 - The car range shows a dash while stale. The last gear remains on the indicator. The parked summary requires a P reading on the current feed.
 
 ## Standalone / debugging

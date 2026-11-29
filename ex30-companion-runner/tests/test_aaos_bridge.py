@@ -130,6 +130,39 @@ def test_pack_capacity_calibrates_soc(tmp_path):
         rec.stop()
 
 
+def test_battery_estimate_recomputes_on_late_capacity_and_starts_fresh(tmp_path):
+    shared = SharedVehicleData()
+    rec = AaosBridgeReceiver(shared, log_dir=str(tmp_path))
+    rec._apply_state({"fields": {"soc_aaos": 52200}})
+    assert shared.snapshot().soc == pytest.approx(81.5625)
+    rec._apply_state({"fields": {"usable_capacity_wh": 60000, "pack_capacity_wh": 63000}})
+    snap = shared.snapshot()
+    assert snap.soc == pytest.approx(52200 / 63000 * 100)
+    assert snap.usable_capacity_wh == 60000
+    rec._process_line(b'{"type":"hello"}')
+    rec._apply_state({"fields": {"pack_capacity_wh": 51000}})
+    snap = shared.snapshot()
+    assert not snap.soc_known and snap.soc_aaos is None and snap.usable_capacity_wh == 0
+    rec._apply_state({"fields": {"soc_aaos": 0}})
+    assert shared.snapshot().soc_known and shared.snapshot().soc == 0
+    rec._apply_state({"fields": {"soc_aaos": None}})
+    assert not shared.snapshot().soc_known
+
+
+def test_invalid_battery_samples_do_not_create_or_overwrite_a_reading(tmp_path):
+    shared = SharedVehicleData()
+    rec = AaosBridgeReceiver(shared, log_dir=str(tmp_path))
+    for bad in (True, "bad", -1, float("nan"), float("inf"), 10 ** 400):
+        rec._apply_state({"fields": {"soc_aaos": bad, "usable_capacity_wh": bad, "gear": "P"}})
+    snap = shared.snapshot()
+    assert not snap.soc_known and snap.soc_aaos is None and not snap.usable_capacity_wh
+    assert snap.gear == "P"
+    rec._apply_state({"fields": {"soc_aaos": 25500, "pack_capacity_wh": 51000}})
+    rec._apply_state({"fields": {"pack_capacity_wh": 0, "soc_aaos": -1}})
+    snap = shared.snapshot()
+    assert snap.soc == 50 and snap.pack_capacity_wh == 51000
+
+
 def test_charge_port_connected_sets_is_charging(tmp_path):
     shared = SharedVehicleData()
     port = _free_port()

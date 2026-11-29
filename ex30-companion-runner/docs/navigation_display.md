@@ -2,6 +2,8 @@
 
 The right side of the Pi dashboard reads the current Maps notification. Its longest line ends 72 px from the right edge, mirroring the battery’s left margin. Each new notification supplies its own text and artwork. Street names and ETA appear as Maps wrote them, including the original units and locale. [Receiver fields](aaos_bridge.md#google-maps-notification-forwarding-nav-frames) · [Dashboard screens](modern_ui.md)
 
+The Pi wraps long instructions in the guidance panel and keeps the trip summary below them. When the notification supplies additional guidance in its expanded fields, the panel can show two distinct detail lines, such as a following maneuver or the charge expected at arrival. [Before-and-after examples from the Pi dashboard](dashboard_comparison/README.md)
+
 These six examples use notifications captured from stock Google Maps on public routes on a generic Android Automotive 15 emulator. Screenshots render those notifications in the production Qt dashboard alongside simulated vehicle readings.
 
 | Maps update | Dashboard result |
