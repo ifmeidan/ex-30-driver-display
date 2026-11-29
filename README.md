@@ -31,7 +31,7 @@ What the project set out to do, and where each item landed:
 | Scope item | Status |
 |---|---|
 | Speed, matching the car's own speedometer exactly | ✅ live (AAOS `PERF_VEHICLE_SPEED_DISPLAY`; AAOS-only — blanks to `–` if the cabin link drops) |
-| Battery SoC + range | ✅ live (AAOS remaining energy and nominal pack capacity for charge, plus the vehicle-reported range) |
+| Battery SoC + range | ✅ live (AAOS; an OBD2 SoC DID is confirmed but not polled — see the source table below) |
 | Live power / regen gauge (kW) | ✅ live (AAOS battery power; OBD2 HV V×I fallback) |
 | Brake-pressure gauge | ✅ live (OBD2, 4-channel multi-DID read) |
 | HV battery temperature | ✅ live (OBD2 BECM) |
@@ -73,13 +73,13 @@ flowchart LR
 Two independent data paths feed one shared model:
 
 - **AAOS companion app** ([`ex30-companion-aaos/`](ex30-companion-aaos/))
-  reads up to 13 vehicle properties through the public `android.car` API and
+  reads 13 vehicle properties through the public `android.car` API and
   streams them over the Pi's own WiFi access point. It is the live source
-  for speed, range, gear, charging state and day/night. The Pi calculates battery charge
-  from the remaining energy and nominal capacity reported by AAOS.
+  for speed, SoC, range, gear, charging state, and day/night — the values
+  the head unit itself trusts.
 - **OBD2** ([`ex30-companion-runner/obd2/`](ex30-companion-runner/obd2/))
-  reads brake pressure, HV battery temperature,
-  HV voltage/current and odometer via UDS identifiers on the
+  covers what AAOS can't grant: brake pressure, HV battery temperature,
+  HV voltage/current, odometer — via reverse-engineered UDS DIDs on the
   Geely SEA platform ECUs.
 
 ### Who provides what
@@ -88,9 +88,8 @@ Two independent data paths feed one shared model:
 |---|---|---|
 | Speed | AAOS `PERF_VEHICLE_SPEED_DISPLAY` | numeral blanks to `–` — no OBD2 fallback, deliberately (see below) |
 | Power / regen gauge + session energy | AAOS battery power | OBD2 takes over automatically (HV V×I, polled in the background as a hot standby) |
-| SoC % | AAOS remaining energy (EV_BATTERY_LEVEL in Wh) divided by the reported nominal capacity (INFO_EV_BATTERY_CAPACITY in Wh), multiplied by 100 | shows a dash |
+| SoC % | AAOS (Wh → % via pack capacity) | last value holds — a confirmed OBD2 SoC DID exists but is registered dormant, not polled |
 | Range to 0% | AAOS | shown as a dash |
-| Range to 10% | Remaining battery energy above a 10% reserve divided by average consumption since charging | uses the trip’s available energy and distance readings, otherwise shows a dash |
 | Gear, parking brake, ignition | AAOS | last value holds |
 | Day / night theme | AAOS `NIGHT_MODE` | falls back to the local clock |
 | Ambient temperature | AAOS | last reading remains available while OBD is connected |
@@ -208,8 +207,8 @@ To request access, open a repository issue or contact the maintainer. Enroll wit
 
 **Running without the app (OBD2-only)**: the display works before you're
 enrolled, but with a reduced set — brake gauge, power/regen, HV battery
-temperature and odometer come from OBD2. Speed, battery percentage and
-vehicle-reported range show a dash until the cabin link supplies them.
+temperature and odometer come from OBD2; speed shows `–` and SoC/range
+stay empty, because those are AAOS-sourced (see the source table above).
 In this mode start the runner with `--no-standby`: parking standby's
 wake-up signal comes from the app, so without it the screen would blank
 at a long stop and only return after a power cycle.

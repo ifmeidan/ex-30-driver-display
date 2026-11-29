@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 import os
 import time
 from dataclasses import dataclass
@@ -89,7 +88,6 @@ class TripTracker:
         self._state_path = state_path
         self._start_odo: Optional[int] = None
         self._start_soc: Optional[float] = None
-        self._soc_capacity_wh: Optional[float] = None
         # Charge-to-charge regen accumulator (kWh). Persisted; survives the
         # session integrator restarting at 0 on every power cycle.
         self._trip_regen_kwh: float = 0.0
@@ -124,9 +122,6 @@ class TripTracker:
             return
         self._start_odo = d.get("start_odo")
         self._start_soc = d.get("start_soc")
-        capacity = d.get("soc_capacity_wh")
-        if type(capacity) in (int, float) and 0 < capacity < math.inf:
-            self._soc_capacity_wh = capacity
         try:
             self._trip_regen_kwh = float(d.get("trip_regen_kwh") or 0.0)
         except (TypeError, ValueError):
@@ -144,7 +139,6 @@ class TripTracker:
         payload = {
             "start_odo": self._start_odo,
             "start_soc": self._start_soc,
-            "soc_capacity_wh": self._soc_capacity_wh,
             "trip_regen_kwh": self._trip_regen_kwh,
             "was_charging": self._was_charging,
             "last_soc": self._last_soc,
@@ -173,48 +167,16 @@ class TripTracker:
         self,
         *,
         odometer: int,
-        soc: Optional[float],
+        soc: float,
         regen_kwh: float,
         is_charging: bool,
         range_m_aaos: float,
         aaos_stale: bool,
         pack_capacity_wh: float,
-        energy_wh: Optional[float] = None,
-        fallback_capacity_wh: float = DEFAULT_PACK_WH,
     ) -> TripMetrics:
         """Advance the state machine and return the metrics for this frame."""
 
         baseline_changed = False
-        provisional_soc = None
-
-        if energy_wh is not None:
-            # Old trip files stored only percentages. Wait for the real nominal
-            # capacity before interpreting them after an upgrade.
-            legacy = self._soc_capacity_wh is None and self._start_soc is not None
-            if legacy and not pack_capacity_wh:
-                # Cars without nominal capacity still get the configured
-                # estimate. It may drive a readout, never a persisted reset.
-                if fallback_capacity_wh > 0:
-                    provisional_soc = energy_wh / fallback_capacity_wh * 100.0
-                pack_capacity_wh = fallback_capacity_wh
-                soc = None
-            else:
-                capacity = pack_capacity_wh or self._soc_capacity_wh or fallback_capacity_wh
-                if capacity > 0:
-                    if self._soc_capacity_wh is not None and self._soc_capacity_wh != capacity:
-                        # Express existing baselines in the new units. The Wh
-                        # used and recovered since charging stay the same.
-                        scale = self._soc_capacity_wh / capacity
-                        if self._start_soc is not None:
-                            self._start_soc *= scale
-                        if self._last_soc is not None:
-                            self._last_soc *= scale
-                    baseline_changed = self._soc_capacity_wh != capacity
-                    self._soc_capacity_wh = capacity
-                    pack_capacity_wh = capacity
-                    # Provisional capacity can be smaller than remaining Wh.
-                    # Preserve the full energy amount when converting baselines.
-                    soc = energy_wh / capacity * 100.0
 
         # Fold this frame's session-integrator movement into the trip
         # accumulator BEFORE the charge edges below get a chance to reset it —
@@ -244,7 +206,7 @@ class TripTracker:
             # the trip's starting SoC. A 0 here means the source is silent on
             # this frame — leave SoC pending for the fallback below to fill.
             self._start_odo = odometer
-            self._start_soc = soc if soc is not None and soc > 0 else None
+            self._start_soc = soc if soc > 0 else None
             self._trip_regen_kwh = 0.0
             baseline_changed = True
 
@@ -254,7 +216,7 @@ class TripTracker:
             # means a charge happened while we weren't looking — re-anchor as
             # if we'd caught the plug-out.
             jumped = (
-                self._last_soc is not None and soc is not None and soc > 0
+                self._last_soc is not None and soc > 0
                 and (soc - self._last_soc) >= CHARGE_SOC_JUMP_PCT
                 and (self._last_odo is None
                      or abs(odometer - self._last_odo) <= CHARGE_JUMP_MAX_KM)
@@ -267,7 +229,7 @@ class TripTracker:
 
             # Pending start SoC (caught plug-in, missed plug-out) — adopt the
             # latest known SoC. Never 0: that just means the source is silent.
-            if self._start_soc is None and soc is not None and soc > 0:
+            if self._start_soc is None and soc > 0:
                 self._start_soc = soc
                 baseline_changed = True
 
@@ -278,7 +240,7 @@ class TripTracker:
 
         # Remember this frame for the next boot's jump detector. Guard against
         # transient zero reads (source not yet reporting) clobbering good data.
-        if soc is not None and soc > 0:
+        if soc > 0:
             self._last_soc = soc
         if odometer > 0:
             self._last_odo = odometer
@@ -288,8 +250,6 @@ class TripTracker:
         else:
             self._maybe_save_last_seen()
 
-        if provisional_soc is not None:
-            soc = provisional_soc
         pack_kwh = (pack_capacity_wh or DEFAULT_PACK_WH) / 1000.0
 
         km: Optional[float] = None
@@ -297,7 +257,7 @@ class TripTracker:
             km = float(odometer - self._start_odo)
 
         kwh_used: Optional[float] = None
-        if self._start_soc is not None and soc is not None:
+        if self._start_soc is not None:
             kwh_used = max(0.0, (self._start_soc - soc) / 100.0 * pack_kwh)
 
         efficiency: Optional[float] = None
@@ -306,7 +266,7 @@ class TripTracker:
             efficiency = kwh_used / km * 100.0
 
         range_to_10: Optional[float] = None
-        if efficiency is not None and efficiency > 0 and soc is not None and soc > 10:
+        if efficiency is not None and efficiency > 0 and soc > 10:
             range_to_10 = (soc - 10) / 100.0 * pack_kwh / efficiency * 100.0
 
         range_to_0: Optional[float] = None

@@ -4,7 +4,7 @@ EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle 
 
 ## What it does
 
-- Reads up to 13 vehicle properties supported by the car (speed, remaining battery energy, battery power, range,
+- Subscribes to 13 vehicle properties (speed, SoC, battery power, range,
   gear, ignition, parking brake, charge port, ambient temperature, night
   mode, pack capacity) via `CarPropertyManager`. The catalog with
   per-property status lives in

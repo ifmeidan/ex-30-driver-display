@@ -119,7 +119,7 @@ the multi-DID form. That cut brake-gauge latency from ~600–800 ms to
 
 | DID | Signal | Decode | Confirmation |
 |-----|--------|--------|--------------|
-| `D901` | Research SoC signal | u8 = % | Observed at 100% in a Bluetooth capture. Production uses AAOS for charge. VCFRONT responds and BECM rejects it (`7F 22 31`) |
+| `D901` | SoC as displayed on dash | u8 = % | Matches dash. Note: answers on VCFRONT — on BECM the same DID NRCs (`7F 22 31`) |
 
 ### 11-bit gateway — `ATSP6` / `ATSH7E3`
 

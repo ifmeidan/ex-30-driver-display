@@ -18,7 +18,6 @@ import json
 import logging
 import os
 import socket
-import sys
 import threading
 import time
 from datetime import datetime
@@ -31,9 +30,7 @@ from aaos_bridge.navigation_display import NavigationDisplay
 logger = logging.getLogger("aaos_bridge")
 
 # A new hello starts a fresh field subscription, independent of the previous session.
-UNKNOWN_BATTERY_FIELDS = dict(soc_aaos=None, pack_capacity_wh=0.0, soc_known=False)
-UNKNOWN_LIVE_FIELDS = dict(speed_known=False, range_known=False, gear_known=False,
-                           charge_power_known=False, **UNKNOWN_BATTERY_FIELDS)
+UNKNOWN_LIVE_FIELDS = dict(speed_known=False, range_known=False, gear_known=False, charge_power_known=False)
 
 # Whitelist of wire field names the protocol allows in `state.fields`. Anything
 # outside this set is dropped with a warning — the Pi must not let a future
@@ -51,7 +48,7 @@ WIRE_FIELDS = frozenset({
     "charge_port_connected",
     "ambient_temp_aaos",
     "night_mode",
-    "pack_capacity_wh",
+    "pack_capacity_wh", 
 })
 
 DEFAULT_PORT = 7878
@@ -65,9 +62,14 @@ ACCEPT_TIMEOUT_S = 1.0
 # branching. Per-source disambiguation (the `_aaos`-suffixed copy) stays
 # available for divergence diagnostics. The poller-side suppression in
 # `obd2.poller._push_to_shared` keeps OBD2 from clobbering these while
-# AAOS is fresh. The battery percentage is supplied exclusively by AAOS.
+# AAOS is fresh. When AAOS goes stale, the suppression lifts — but only
+# fields with an *active* OBD lane actually get fresh writes: today that
+# is power_kw/throttle/regen/energy (from HV V×I, MEDIUM lane). speed,
+# soc and ambient_temp have no active OBD lane (their PIDs are parked at
+# PollGroup.NONE), so they hold their last value; the UI blanks the speed
+# numeral on staleness instead.
 AAOS_COVERED_OBD_FIELDS = frozenset({
-    "speed", "ambient_temp", "gear",
+    "speed", "soc", "ambient_temp", "gear",
     "power_kw", "throttle_pct", "regen_pct", "consumed_kwh", "regen_kwh",
 })
 
@@ -92,7 +94,7 @@ class AaosBridgeReceiver:
         self._port = port
         self._log_dir = log_dir
         self._stale_after_s = stale_after_s
-        self._shared.update(trip_fallback_capacity_wh=pack_capacity_wh)
+        self._pack_capacity_wh = pack_capacity_wh
         self._clock_syncer = clock_syncer if clock_syncer is not None else ClockSyncer()
         self._nav_enabled = nav_enabled
         self._nav_stale_after_s = stale_after_s if nav_stale_after_s is None else nav_stale_after_s
@@ -171,7 +173,6 @@ class AaosBridgeReceiver:
         with self._conn_lock:
             prev = self._active
             self._active = conn
-            self._shared.update(**UNKNOWN_BATTERY_FIELDS)
             self._clear_nav()
         if prev is not None:
             logger.info("dropping previous connection in favor of %s", addr)
@@ -261,7 +262,6 @@ class AaosBridgeReceiver:
                     len(subs) if isinstance(subs, list) else -1,
                 )
             elif kind == "goodbye":
-                self._shared.update(**UNKNOWN_BATTERY_FIELDS)
                 self._clear_nav(conn)
                 logger.info("goodbye reason=%s", msg.get("reason"))
             # heartbeat: nothing to do beyond freshness, already handled.
@@ -299,17 +299,9 @@ class AaosBridgeReceiver:
         unknown = set(fields) - WIRE_FIELDS
         if unknown:
             logger.warning("dropping unknown wire fields: %s", sorted(unknown))
-        for key in ("soc_aaos", "pack_capacity_wh"):
-            if key in clean:
-                value = clean[key]
-                if value is None:
-                    # The sender explicitly lost a previously available property.
-                    clean[key] = None if key == "soc_aaos" else 0.0
-                elif (type(value) not in (int, float) or not 0 <= value <= sys.float_info.max
-                      or (key != "soc_aaos" and value == 0)):
-                    del clean[key]
         if clean:
-            self._shared.update(**(clean | self._canonical_aliases(clean)))
+            self._shared.update(**clean)
+            self._shared.update(**self._canonical_aliases(clean))
 
     def _canonical_aliases(self, wire: dict) -> dict:
         """Map wire fields onto the OBD-shared canonical fields with unit
@@ -317,16 +309,17 @@ class AaosBridgeReceiver:
         fresh. Anything not covered here stays in the `_aaos` namespace only."""
         out: dict = {}
 
-        # Energy and nominal capacity can arrive in either order, including as
-        # separate reconnect deltas. Missing Wh must not be interpreted as zero.
-        if "pack_capacity_wh" in wire or "soc_aaos" in wire:
-            previous = self._shared.snapshot()
-            level = wire.get("soc_aaos", previous.soc_aaos)
-            capacity = wire.get("pack_capacity_wh", previous.pack_capacity_wh)
-            if level is not None and capacity > 0:
-                out["soc"] = min(100.0, level / capacity * 100.0)
-            else:
-                out["soc_known"] = False
+        # If this frame carries the static pack capacity, adopt it before
+        # computing soc% so the conversion uses the real car's value rather
+        # than the Settings default. INFO_EV_BATTERY_CAPACITY is STATIC, so
+        # it normally arrives once per connect in the seed snapshot.
+        if "pack_capacity_wh" in wire:
+            try:
+                cap = float(wire["pack_capacity_wh"])
+                if cap > 0:
+                    self._pack_capacity_wh = cap
+            except (TypeError, ValueError):
+                pass
 
         # Speed: the displayed value comes ONLY from the dash-calibrated
         # `speed_display_aaos`, so the screen always matches the car's own
@@ -345,6 +338,12 @@ class AaosBridgeReceiver:
             except (TypeError, ValueError):
                 pass
 
+        if "soc_aaos" in wire and self._pack_capacity_wh > 0:
+            try:
+                pct = float(wire["soc_aaos"]) / self._pack_capacity_wh * 100.0
+                out["soc"] = max(0.0, min(100.0, pct))
+            except (TypeError, ValueError):
+                pass
         if "ambient_temp_aaos" in wire:
             try:
                 out["ambient_temp"] = float(wire["ambient_temp_aaos"])
@@ -449,7 +448,7 @@ def _main() -> int:
             time.sleep(5)
             snap = shared.snapshot()
             logger.info(
-                "snapshot stale=%s gear=%r speed_aaos=%.2f soc_aaos=%sWh",
+                "snapshot stale=%s gear=%r speed_aaos=%.2f soc_aaos=%.0fWh",
                 snap.aaos_stale, snap.gear, snap.speed_aaos, snap.soc_aaos,
             )
     except KeyboardInterrupt:

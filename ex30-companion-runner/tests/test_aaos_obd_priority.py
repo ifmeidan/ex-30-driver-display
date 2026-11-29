@@ -42,7 +42,7 @@ def test_obd_writes_resume_when_aaos_stale():
 
     snap = shared.snapshot()
     assert snap.speed == 90
-    assert snap.soc == 72.0       # SoC is AAOS-only, including while disconnected
+    assert snap.soc == 55.0
     assert snap.ambient_temp == 12.0
 
 

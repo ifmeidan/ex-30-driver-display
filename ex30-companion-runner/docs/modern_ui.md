@@ -1,6 +1,6 @@
 # Pi dashboard
 
-The runner renders a 1920 × 480 Qt Quick dashboard. The release gallery below uses native-resolution captures from 1.0.9 running on a Mac. [Compare the updated battery, parked summary and guidance with 1.0.9](dashboard_comparison/README.md). On the Pi, the same scene rotates 90° counterclockwise inside the panel’s 480 × 1920 window.
+The runner renders a 1920 × 480 Qt Quick dashboard. The release gallery below uses native-resolution captures from 1.0.9 running on a Mac. [Compare the updated gauges, parked summary and guidance with 1.0.9](dashboard_comparison/README.md). On the Pi, the same scene rotates 90° counterclockwise inside the panel’s 480 × 1920 window.
 
 ## Startup and connections
 
@@ -19,8 +19,6 @@ Battery charge and measured pack temperature sit on the left. The speed digits u
 | ![Freeway exit in daylight](screenshots/v1.0.9/drive-day-freeway-exit.png) | ![Parked trip summary](screenshots/v1.0.9/parked-trip-summary.png) |
 
 The 0% range estimate starts under the battery, with the 10% reserve estimate beside it. The gear indicator stays centered. Average consumption, distance since charge and odometer share a baseline on the right. The ambient temperature and clock share the top-right corner. The battery and guidance use matching 72 px outside margins.
-
-The Pi estimates the distance to a 10% reserve using the average consumption since the last charge. At 119.3 kWh/100 km with 48.285 kWh above reserve, the footer shows 40 km beside the car’s 309 km estimate to empty. The reserve shows a dash when trip distance or energy use is insufficient, or when the trip’s battery energy is at or below reserve.
 
 A missing speed or range reading shows a dash. The display distinguishes a measured zero from a missing field. A stale cabin link blanks speed and vehicle-reported range. OBD supplies pack temperature, which expires after 60 seconds without a reading or when OBD disconnects.
 

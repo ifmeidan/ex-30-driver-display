@@ -270,12 +270,12 @@ class TestPIDRegistry:
         assert pid_registry.get("voltage_12v") is not None
         assert pid_registry.get("hv_voltage") is not None
         assert pid_registry.get("hv_soh") is not None
+        assert pid_registry.get("soc_display") is not None
         assert pid_registry.get("hv_current") is not None
         assert pid_registry.get("hv_batt_temp_avg") is not None
         assert pid_registry.get("hv_batt_temp_max") is not None
 
     def test_candidate_pids_registered(self, pid_registry):
-        assert pid_registry.get("soc_display").poll_group == PollGroup.NONE
         assert pid_registry.get("speed") is not None
         assert pid_registry.get("brake_pressure") is not None
         assert pid_registry.get("brake_pressure_b") is not None

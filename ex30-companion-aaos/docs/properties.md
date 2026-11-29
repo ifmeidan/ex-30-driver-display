@@ -2,7 +2,7 @@
 
 **Reference**: https://developer.android.com/reference/android/car/VehiclePropertyIds
 
-The AAOS app reads supported catalog entries and forwards values
+The AAOS app reads every Keep row marked `keep-confirmed` and forwards values
 over the bridge. Whether the Pi UI uses an AAOS-sourced field or its OBD2
 equivalent is a Pi-side decision in `ex30-companion-runner/`, not an AAOS-side one.
 

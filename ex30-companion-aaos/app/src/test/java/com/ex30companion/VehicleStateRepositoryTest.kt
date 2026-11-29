@@ -34,32 +34,6 @@ class VehicleStateRepositoryTest {
         }
     }
 
-    @Test fun batteryCapacityAndEnergyHaveIndependentDeltasAndExplicitLoss() {
-        val energy = VehiclePropertyIds.EV_BATTERY_LEVEL
-        val nominal = VehiclePropertyIds.INFO_EV_BATTERY_CAPACITY
-        val fields = PendingVehicleFields()
-        try {
-            VehicleStateRepository.updateFromVehicle(energy, 52200f)
-            fields.stageLatest(resendAll = true)
-            assertEquals(mapOf("soc_aaos" to 52200f), fields.drain())
-
-            VehicleStateRepository.updateFromVehicle(nominal, 63000f)
-            fields.stageLatest()
-            assertEquals(mapOf("pack_capacity_wh" to 63000f), fields.drain())
-
-            VehicleStateRepository.updateFromVehicle(nominal, null)
-            VehicleStateRepository.updateFromVehicle(energy, 0f)
-            fields.stageLatest()
-            assertEquals(mapOf("soc_aaos" to 0f, "pack_capacity_wh" to null), fields.drain())
-            fields.stageLatest(resendAll = true)
-            assertFalse(fields.drain().containsKey("pack_capacity_wh"))
-            assertEquals(null, WireFieldMapper.map(nominal, 0f))
-            assertEquals(null, WireFieldMapper.map(energy, Float.NaN))
-        } finally {
-            for (id in listOf(energy, nominal)) VehicleStateRepository.updateFromVehicle(id, null)
-        }
-    }
-
     @Test fun repeatedSamplesAreFreshAndFailedSamplesAreExcludedUntilRecovery() {
         val id = 123
         try {

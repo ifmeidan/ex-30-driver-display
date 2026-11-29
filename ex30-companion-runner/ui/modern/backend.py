@@ -11,7 +11,6 @@ live connection state without any cross-thread Qt signalling.
 """
 
 import logging
-import sys
 import time
 from datetime import datetime
 
@@ -181,23 +180,15 @@ class VehicleModel(_build_base()):
                 self._set("guidance", dashboard_guidance(display, self.artwork))
             self._last_navigation_display = display
 
-        range_m = d.range_m_aaos
-        if (d.aaos_stale or not d.range_known or type(range_m) not in (int, float)
-                or not 0 <= range_m <= sys.float_info.max):
-            range_m = None
         trip = self._trip.update(
             odometer=d.odometer,
-            soc=d.soc if d.soc_known else None,
-            energy_wh=d.soc_aaos,
-            fallback_capacity_wh=d.trip_fallback_capacity_wh,
+            soc=d.soc,
             regen_kwh=d.regen_kwh,
             is_charging=d.is_charging,
-            range_m_aaos=range_m or 0.0,
+            range_m_aaos=d.range_m_aaos,
             aaos_stale=d.aaos_stale,
             pack_capacity_wh=d.pack_capacity_wh,
         )
-        now = time.monotonic()
-        obd = self._conn.obd() if self._conn else "idle"
         history = self._sample_charge_history(d)
 
         self._set("gearAvailable", d.gear_known and not d.aaos_stale)
@@ -213,8 +204,10 @@ class VehicleModel(_build_base()):
         self._set("blinkerLeft", bool(d.blinker_left))
         self._set("blinkerRight", bool(d.blinker_right))
 
-        self._set("socAvailable", d.soc_known and not d.aaos_stale)
+        self._set("socAvailable", d.soc_known)
         self._set("socPct", float(d.soc))
+        now = time.monotonic()
+        obd = self._conn.obd() if self._conn else "idle"
         fresh_battery = d.battery_temp_at is not None and now - d.battery_temp_at <= TEMPERATURE_MAX_AGE_S
         self._set("batteryTempAvailable", fresh_battery and obd == "connected")
         self._set("ambientTempAvailable", d.ambient_temp_known and (obd == "connected" or not d.aaos_stale))
@@ -222,7 +215,9 @@ class VehicleModel(_build_base()):
         self._set("ambientTemp", float(d.ambient_temp))
         self._set("odometer", int(d.odometer))
         self._set("odometerAvailable", d.odometer_known)
-        self._set("rangeKm", range_m / 1000.0 if range_m is not None else -1.0)
+        self._set("rangeKm",
+                  d.range_m_aaos / 1000.0
+                  if (not d.aaos_stale and d.range_known and d.range_m_aaos >= 0) else -1.0)
 
         self._set("isCharging", bool(d.is_charging))
         self._set("chargePowerAvailable", d.charge_power_known and not d.aaos_stale)

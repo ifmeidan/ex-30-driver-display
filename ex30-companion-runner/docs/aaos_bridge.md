@@ -44,7 +44,12 @@ The 13 v1 wire fields land on `SharedVehicleData` two ways:
    | `charge_port_connected` (bool)                   | `is_charging`        | identity (drives the charging UI)   |
    | `battery_power_mw` (signed mW)                   | `charge_power_kw`    | mW ÷ 1e6 (signed; + = charging/regen) |
 
-   `pack_capacity_wh` carries the nominal usable capacity reported by Android. Companion sends it independently of remaining energy. The runner accepts either arrival order and updates the displayed percentage when either value changes. The configured pack size is available to the trip computer for energy estimates. The live charge gauge requires the vehicle’s report.
+   `pack_capacity_wh` is auto-calibrated from the wire field of the same
+   name (sourced from `INFO_EV_BATTERY_CAPACITY` on the head unit), which
+   AAOS sends once per connect in the seed snapshot. The
+   `Settings.pack_capacity_wh` value (default 64 kWh, EX30 LR) is just the
+   pre-calibration fallback used until the first frame from AAOS arrives,
+   or while the bridge is stale and the OBD2 path is computing SoC %.
 
    Notes:
    - **Speed is display-only (no fallback)**: AOSP's `PERF_VEHICLE_SPEED`
@@ -68,14 +73,18 @@ The 13 v1 wire fields land on `SharedVehicleData` two ways:
 ### UI bindings driven by AAOS
 
 - **Speed numeral**: `d.speed` (canonical, fed from `speed_display_aaos`).
-- The drive and charging screens use the latest valid AAOS energy and nominal-capacity readings from the current connection. Zero Wh displays as 0%. A missing reading or stale cabin link shows a dash.
-- The footer shows the car’s range to 0%. The Pi independently estimates the distance to a 10% reserve from remaining energy and average consumption since charging.
+- The charge percentage and horizontal bar use `d.soc`, derived from `soc_aaos`.
+- The footer shows the car’s range to 0% alongside the trip computer’s estimate to 10%. A stale or missing car range appears as a dash.
 - **Theme** (`_is_day`): when the bridge is fresh, `night_mode` from the
   head unit is the source of truth. When the bridge is stale, falls back
   to the local clock (`DAY_START_HOUR..NIGHT_START_HOUR`).
 - **Drive ↔ charging screen swap**: `d.is_charging` (canonical, fed from
   `charge_port_connected`).
-- Charging power comes from `d.charge_power_kw`, derived from `battery_power_mw`. It shows a dash and pauses curve sampling while the cabin feed is stale. The charging graph plots incoming power against the same AAOS charge percentage as the gauge. Sampling resumes when both charge inputs and charging power are available.
+- Charging power comes from `d.charge_power_kw`, derived from `battery_power_mw`. It shows a dash and pauses curve sampling while the cabin feed is stale.
+
+The UI never branches on AAOS vs OBD — it just reads the canonical
+field. The receiver and the poller cooperate via `aaos_stale` to make
+sure exactly one of them is the writer at any moment.
 
 ## OBD2 suppression while AAOS is fresh — and what "takeover" really covers
 
@@ -97,7 +106,10 @@ what happens per field:
   parked at `PollGroup.NONE` and never polled. On staleness the UI blanks
   the speed numeral to `–` (see `SpeedCluster.qml`) instead of freezing
   the last value or substituting the raw wheel speed.
-- **Battery percentage.** A new cabin connection clears its previous energy and capacity. The dashboard waits for both AAOS fields. OBD voltage and current supply backup power readings in kW.
+- **SoC — dormant fallback only.** The dash-SoC DID (`D901` on VCFRONT)
+  is confirmed and registered, but also `PollGroup.NONE`; on staleness the
+  SoC display simply holds its last value. Promoting the DID back into a
+  lane is a one-line `poll_group` change if you want a live OBD2 SoC.
 - The car range shows a dash while stale. The last gear remains on the indicator. The parked summary requires a P reading on the current feed.
 
 ## Standalone / debugging

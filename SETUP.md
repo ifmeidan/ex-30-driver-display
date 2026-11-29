@@ -250,6 +250,6 @@ Start guidance in Google Maps. The Pi drive screen shows the distance, road, ETA
 | Display blank | `journalctl -u driver-display -f`; HDMI ribbon seated? `display_auto_detect=0` present in `/boot/firmware/config.txt`? cage needs seatd — `systemctl status seatd` |
 | Clock wrong on the display | `./scripts/install_clock_sync.sh` run? Timezone set? It corrects within seconds of the first AAOS frame |
 | Speed shows `–` | The AAOS bridge is stale (15 s without frames) — speed is AAOS-only by design (see the README source table). Check the dashboard’s AAOS link status, the head unit’s Wi-Fi and Companion’s battery-optimization setting |
-| Values look stale | Check the cabin link. Speed, battery percentage and the car’s range show a dash when the link is stale. The power gauge can use OBD voltage and current while the cabin link recovers. |
+| Values look stale | Only the power/regen gauge falls back to OBD2 when the bridge is stale; SoC retains its last reading, ambient remains available while OBD is connected, and the car’s range shows a dash. Brake, battery temp and odometer are always OBD2 |
 
 The Pi records connection events and vehicle telemetry in `logs/aaos_bridge_YYYYMMDD.jsonl`. The current Maps notification stays in memory and is excluded from Pi logs and drive CSVs.

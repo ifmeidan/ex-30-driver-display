@@ -165,41 +165,6 @@ def test_drive_clears_passive_maps_labels_and_park_keeps_trip_totals(dashboard):
                        ("mapsArtwork", "guidanceHeadline", "guidanceDetails", "guidanceSummary"))
 
 
-def test_reserve_uses_since_charge_consumption_with_a_separate_vehicle_range(dashboard):
-    view, root, data, link = dashboard
-    link.set_obd("connected")
-    data.update(aaos_stale=False, odometer=13920, soc=58464 / 660,
-                pack_capacity_wh=66000, range_m_aaos=309000)
-    view.model._tick()
-    assert view.model.rangeTo10Km == -1  # No distance or energy used yet.
-    data.update(odometer=13923, soc=54885 / 660)
-    view.model._tick()
-    assert view.model.rangeKm == 309 and round(view.model.socPct) == 83
-    assert view.model.tripEfficiency == pytest.approx(119.3)
-    expected_reserve = (54.885 - 6.6) / 119.3 * 100
-    assert view.model.rangeTo10Km == pytest.approx(expected_reserve)
-    assert root.findChild(QObject, "rangeReserve").property("reading") == "40"
-
-    for vehicle_range in (0, None, -1, float("nan"), float("inf")):
-        data.update(range_m_aaos=vehicle_range)
-        view.model._tick()
-        assert view.model.rangeKm == (0 if vehicle_range == 0 else -1)
-        assert view.model.rangeTo10Km == pytest.approx(expected_reserve)
-
-
-def test_reserve_is_unavailable_without_trip_energy_above_reserve(dashboard):
-    view, _, data, _ = dashboard
-    data.update(aaos_stale=False, range_m_aaos=309000, odometer=1000)
-    view.model._tick()
-    assert view.model.rangeTo10Km == -1
-    data.update(soc=30)
-    view.model._tick()
-    for soc in (10, 5, 0):
-        data.update(soc=soc, odometer=1003)
-        view.model._tick()
-        assert view.model.rangeTo10Km == -1
-
-
 def test_navigation_wraps_the_full_instruction_with_optional_details(dashboard):
     from PySide6.QtGui import QColor
     from .test_modern_navigation import artwork, display

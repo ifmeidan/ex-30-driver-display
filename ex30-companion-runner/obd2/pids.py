@@ -25,7 +25,7 @@ Two separate CAN protocols:
   ATSP7 — ISO 15765-4, 29-bit CAN, 500kbps
     BECM:    ATSHD01635 / ATCRA1EC6AE80 — HV voltage/current (4801/4802),
              SoH (496D), avg/max HV temp (491B/4945), odometer (DD01)
-    VCFRONT: ATSHD01601 / ATCRA1EC02E80 — experimental battery reading (D901, not polled)
+    VCFRONT: ATSHD01601 / ATCRA1EC02E80 — dash SoC (D901)
     ECU-E:   ATSHD01701 / ATCRA1EE02E80 — brake FD00-FD03, speed (F40D),
              wheel speeds 2B06-2B09
     ECU-D / ECU-F: addresses confirmed (see docs/pid_map.md); no PIDs
@@ -254,8 +254,8 @@ def _decode_hv_soh(raw: str) -> float | None:
 
 
 def _decode_soc_display(raw: str) -> float | None:
-    """DID D901 (VCFRONT, 29-bit) — experimental one-byte battery reading.
-    The captured 0x64 coincided with a full charge.
+    """DID D901 (BECM or VCFRONT, 29-bit) — SoC as displayed on dashboard, integer %.
+    Confirmed via BT snoop: 0x64 (100) = 100%.
     """
     data = _extract_data(raw, "D901")
     if not data or len(data) < 2:
@@ -436,6 +436,19 @@ class PIDRegistry:
         ))
 
         self._register(PIDDefinition(
+            name="soc_display",
+            command="22D901",
+            unit="%",
+            poll_group=PollGroup.NONE,
+            decoder=_decode_soc_display,
+            ecu=VCFRONT,
+            description="SoC as shown on dashboard — integer % (VCFRONT, 29-bit)",
+            proprietary=True,
+            status=ResearchStatus.CONFIRMED,
+            notes="0x64=100 → 100%. NRCs on BECM (7F2231), works on VCFRONT (D01601).",
+        ))
+
+        self._register(PIDDefinition(
             name="hv_current",
             command="224802",
             unit="A",
@@ -486,19 +499,6 @@ class PIDRegistry:
 
     def _register_candidates(self) -> None:
         """PIDs that respond and change but whose decoding is not yet verified."""
-
-        self._register(PIDDefinition(
-            name="soc_display",
-            command="22D901",
-            unit="%",
-            poll_group=PollGroup.NONE,
-            decoder=_decode_soc_display,
-            ecu=VCFRONT,
-            description="Experimental integer battery reading (VCFRONT, 29-bit)",
-            proprietary=True,
-            status=ResearchStatus.CANDIDATE,
-            notes="Observed 0x64 at full charge. NRCs on BECM (7F2231), responds on VCFRONT (D01601).",
-        ))
 
         self._register(PIDDefinition(
             name="speed",

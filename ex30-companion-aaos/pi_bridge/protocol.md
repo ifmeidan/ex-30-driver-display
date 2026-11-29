@@ -56,8 +56,7 @@ value per field wins. If nothing changed in the tick, no `state` is sent.
   "fields": {
     "speed_aaos": 13.4,
     "speed_display_aaos": 13.0,
-    "soc_aaos": 52200,
-    "pack_capacity_wh": 63000,
+    "soc_aaos": 72.5,
     "gear": "D",
     "gear_selected": "D",
     "parking_brake": false,
@@ -143,7 +142,9 @@ The first background request is 15 seconds after wake. Unsuccessful attempts ret
 
 ## Field map
 
-The catalog lists the vehicle properties supported by the retail EX30. [Property catalog](../docs/properties.md)
+These are the only fields the EX30 build grants on API 32. See
+`docs/properties.md` for the per-property tier and for why the rest are
+SDK- or VHAL-blocked.
 
 The `_aaos` suffix is appended to fields where OBD2 is also a source on the Pi
 side, so the Pi can keep both streams distinct and the UI can show divergence
@@ -153,7 +154,7 @@ if it occurs. Fields without an OBD2 counterpart use the bare name.
 |---|---|---|---|
 | `PERF_VEHICLE_SPEED` | `speed_aaos` | float | m/s, signed (negative = reverse) |
 | `PERF_VEHICLE_SPEED_DISPLAY` | `speed_display_aaos` | float | m/s, calibrated to dash speedo |
-| `EV_BATTERY_LEVEL` | `soc_aaos` | float | Remaining energy in Wh |
+| `EV_BATTERY_LEVEL` | `soc_aaos` | float | Wh; Pi converts to % using pack capacity |
 | `EV_BATTERY_INSTANTANEOUS_CHARGE_RATE` | `battery_power_mw` | float | mW, sign-flipped from VHAL: positive = charging/regen, negative = discharging |
 | `RANGE_REMAINING` | `range_m_aaos` | float | meters |
 | `CURRENT_GEAR` | `gear` | string | `P`, `R`, `N`, `D`, or `UNKNOWN` |
@@ -163,16 +164,24 @@ if it occurs. Fields without an OBD2 counterpart use the bare name.
 | `EV_CHARGE_PORT_CONNECTED` | `charge_port_connected` | bool | — |
 | `ENV_OUTSIDE_TEMPERATURE` | `ambient_temp_aaos` | float | °C |
 | `NIGHT_MODE` | `night_mode` | bool | — |
-| `INFO_EV_BATTERY_CAPACITY` | `pack_capacity_wh` | float | Pack capacity in Wh. Companion reads this static property on registration and includes it in each connection’s initial state when available. |
+| `INFO_EV_BATTERY_CAPACITY` | `pack_capacity_wh` | float | Wh, **STATIC** — sent in the first `state` after each connect, never resent unless the head unit reboots into a different car |
 
 Enums come over the wire as strings (the AOSP enum constant name without
 prefix), not the int. Easier to debug, no version drift if AOSP renumbers.
 `UNKNOWN` covers any int value the AAOS build emits that the app doesn't have
 a name for (forward-compatible — Pi doesn't crash on a future enum addition).
 
-The Pi displays `100 × EV_BATTERY_LEVEL / INFO_EV_BATTERY_CAPACITY`. Both inputs are AAOS readings in watt-hours. The Pi recalculates when either one arrives. A zero energy reading with a positive capacity gives 0%. The display waits for both readings in the current connection.
+`EV_BATTERY_LEVEL` is shipped as raw Wh deliberately. The Pi already converts
+OBD2 SoC to a percentage using a configured pack capacity; doing the same
+conversion here keeps both sources comparable and lets the Pi own the
+calibration.
 
-A JSON `null` clears a battery reading that became unavailable. Omission from an ordinary state update retains the previous value, and reconnecting starts a fresh set of readings.
+`pack_capacity_wh` (`INFO_EV_BATTERY_CAPACITY`) lets the Pi auto-calibrate
+the SoC % conversion against the actual car instead of a hardcoded LR/SR
+guess. The property is STATIC: AAOS reads it once at startup with
+`getProperty()` (callbacks don't fire reliably for STATIC properties) and
+includes it in the seed snapshot the bridge emits on every connect. The Pi
+should treat any nonzero value it sees as authoritative for that session.
 
 ---
 

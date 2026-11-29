@@ -266,11 +266,16 @@ class Poller:
 
     # ── PID → SharedVehicleData field mapping ─────────────────────────────────
 
-    # The dashboard's charge percentage is derived solely from AAOS Wh values.
+    # Entries beyond the active lanes are dormant but kept: soc_display and
+    # speed are registered PIDs parked at PollGroup.NONE (re-enabling one is
+    # a one-line poll_group change); outside_temp and hv_soc have no
+    # registered PID at all today. The AAOS-priority logic is tested through
+    # these dormant names either way.
     _PID_FIELD_MAP = {
         "outside_temp":     "ambient_temp",
         "odometer":         "odometer",
         "hv_soc":           "hv_soc",
+        "soc_display":      "soc",
         "speed":            "speed",
         "hv_voltage":       "hv_voltage",
         "hv_current":       "hv_current",
@@ -281,10 +286,10 @@ class Poller:
     # AAOS_COVERED_OBD_FIELDS). When AAOS is fresh, we skip OBD writes for
     # these so the bridge value is not clobbered between bridge ticks.
     # Of these, only the power/energy group has an active OBD lane to take
-    # over with when AAOS goes stale; speed/ambient_temp PIDs are
+    # over with when AAOS goes stale; speed/soc/ambient_temp PIDs are
     # parked at PollGroup.NONE, so those fields simply stop updating.
     _AAOS_COVERED = frozenset({
-        "speed", "ambient_temp",
+        "speed", "soc", "ambient_temp",
         "power_kw", "throttle_pct", "regen_pct", "consumed_kwh", "regen_kwh",
     })
 

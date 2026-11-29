@@ -23,8 +23,7 @@ class VehicleData:
 
     # ── Shared ─────────────────────────────────────────────
     battery_temp: float = 0.0       # °C  (HV battery)
-    soc: float = 0.0                # AAOS battery energy / reported nominal capacity × 100
-    trip_fallback_capacity_wh: float = 0.0  # configuration used only by TripTracker
+    soc: float = 0.0                # %   (display SoC)
     hv_soc: float = 0.0             # %   (raw BMS SoC)
     ambient_temp: float = 0.0       # °C
     odometer: int = 0               # km
@@ -63,7 +62,7 @@ class VehicleData:
     aaos_last_msg_ts: float = 0.0          # epoch seconds, last frame received
     speed_aaos: float = 0.0                # m/s (signed; negative = reverse)
     speed_display_aaos: float = 0.0        # m/s, dash-calibrated
-    soc_aaos: float | None = None          # remaining energy in Wh, including a genuine zero
+    soc_aaos: float = 0.0                  # Wh (raw); convert to % using pack capacity
     battery_power_mw: float = 0.0          # raw VHAL mW: +charge/regen, -discharge
                                            # (AAOS v0.1.6 flips Volvo's inverted sign
                                            # so this matches the VHAL spec). The
