@@ -6,8 +6,9 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
-- The Pi reads the Volvo’s cluster charge percentage over OBD2. When it needs an AAOS estimate, Companion can now send current usable battery capacity under its existing energy permission. The 10% reserve estimate uses the vehicle-reported range and displayed charge when available. Trip consumption keeps its existing energy basis.
-- On the Pi drive screen, long Maps instructions wrap and up to two additional lines can show a following maneuver or arrival estimate supplied by the notification. On the parked screen, wide consumption readings have their own space beside the label. [Before and after](ex30-companion-runner/docs/dashboard_comparison/README.md)
+- The Pi speed digits are smaller. The brake and power gauges sit equally far from the speed center, and the parked trip panel is vertically centered between the clock and footer.
+- The Pi reads the Volvo’s cluster charge percentage over OBD2. When it needs an AAOS estimate, Companion can now send current usable battery capacity under its existing energy permission. The 10% reserve estimate and trip consumption use energy and distance since the last charge.
+- On the Pi drive screen, long Maps instructions wrap and up to two additional lines can show a following maneuver or arrival estimate supplied by the notification. When Maps exits guidance, the drive screen clears its route text and artwork, including recurring app-status or road-only posts. Selecting P shows the parked trip totals, with space for wide consumption readings. [Before and after](ex30-companion-runner/docs/dashboard_comparison/README.md)
 
 ## 29 November 2026 · Companion 1.0.9 (build 23) · prepared for closed testing
 

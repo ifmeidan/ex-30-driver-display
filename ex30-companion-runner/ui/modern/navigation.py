@@ -94,10 +94,7 @@ def dashboard_guidance(display, artwork):
     # controls. Only use those as the existing last-resort primary text.
     expanded = [line for value in (fields.get("bigText") or "", *(fields.get("textLines") or ()))
                 for line in value.splitlines()]
-    street = _take_text([
-        fields.get("text"), fields.get("carText"), *expanded,
-        *(fields.get("renderedTexts") or ()), fields.get("ticker")
-    ], seen)
+    street = _take_text((fields.get("text"), fields.get("carText"), *expanded), seen)
     details = []
     for value in (*expanded, fields.get("summaryText"), fields.get("infoText"),
                   fields.get("pictureDescription")):
@@ -107,4 +104,12 @@ def dashboard_guidance(display, artwork):
         if len(details) == 2:
             break
     revision = artwork.replace(_guidance_png(fields.get("images") or ()))
+    # Maps can keep posting an ongoing "navigation" notification after exit:
+    # one caption (app status or current road), its small badge and controls.
+    # Do not let controls, a ticker, or repeated copies confirm a route.
+    has_route_text = street or (summary and title) or (details and (title or summary))
+    if not revision and not has_route_text:
+        return {"title": "", "street": "", "summary": "", "details": [], "artwork": 0}
+    if not street:
+        street = _take_text((*(fields.get("renderedTexts") or ()), fields.get("ticker")), seen)
     return {"title": title, "street": street, "summary": summary, "details": details, "artwork": revision}

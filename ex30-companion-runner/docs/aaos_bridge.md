@@ -69,7 +69,7 @@ The 13 v1 wire fields land on `SharedVehicleData` two ways:
 
 - **Speed numeral**: `d.speed` (canonical, fed from `speed_display_aaos`).
 - The battery percentage and bar use VCFRONT dashboard SoC while OBD is connected and the latest valid D901 reading is at most 60 seconds old. The fallbacks below apply to both drive and charging screens.
-- The footer shows the car’s range to 0%. It estimates the distance to a 10% reserve from that range and the displayed charge. If the cabin link is fresh but the range is missing, the trip’s consumption can supply the reserve estimate.
+- The footer shows the car’s range to 0%. The Pi independently estimates the distance to a 10% reserve from remaining energy and average consumption since charging.
 - **Theme** (`_is_day`): when the bridge is fresh, `night_mode` from the
   head unit is the source of truth. When the bridge is stale, falls back
   to the local clock (`DAY_START_HOUR..NIGHT_START_HOUR`).

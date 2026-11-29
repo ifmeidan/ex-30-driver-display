@@ -5,7 +5,7 @@ Item {
     id: panel
     objectName: "parkedTripPanel"
     width: 424
-    height: 304
+    height: childrenRect.height
 
     component Caption: Text {
         color: Theme.subtext

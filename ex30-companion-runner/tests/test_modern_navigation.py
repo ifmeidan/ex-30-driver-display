@@ -50,7 +50,7 @@ def test_maps_pixels_survive_at_night_and_white_mask_keeps_its_alpha_in_daylight
     assert dashboard_guidance(display(text="New ETA", images=[arrow]), provider)["artwork"] == generation
 
 
-def test_new_road_or_inactive_notification_clears_all_previous_art_and_trip_text():
+def test_passive_or_removed_notification_clears_all_previous_art_and_trip_text():
     provider = NavigationArtwork()
     image = artwork("large", QColor("#d55925"))
     first = dashboard_guidance(display(text="11 St NW & Q St NW", subText="1 min · 400 ft · 5:12 PM ETA",
@@ -58,7 +58,7 @@ def test_new_road_or_inactive_notification_clears_all_previous_art_and_trip_text
     assert first["title"] == "" and first["street"] == "11 St NW & Q St NW"
     assert provider.requestImage(f"{first['artwork']}/day", QSize(), QSize()).pixelColor(1, 0).name() == "#d55925"
     assert dashboard_guidance(display(title="US-101 S"), provider) == {
-        "title": "US-101 S", "street": "", "summary": "", "details": [], "artwork": 0}
+        "title": "", "street": "", "summary": "", "details": [], "artwork": 0}
     assert provider.requestImage(f"{first['artwork']}/night", QSize(), QSize()).isNull()
     assert dashboard_guidance(None, provider) == {"title": "", "street": "", "summary": "", "details": [], "artwork": 0}
 
@@ -105,3 +105,30 @@ def test_multiline_compact_fields_are_not_repeated_as_expanded_lines():
     assert cue["street"] == "Road A Turn left"
     assert cue["summary"] == "2 km 12:05 ETA"
     assert cue["details"] == ["Then continue"]
+
+
+@pytest.mark.parametrize("caption", ["Driving with Google Maps", "US-101 S", "Bilinmeyen yol"])
+def test_post_route_status_remains_blank_across_renewal_and_new_route(caption):
+    provider = NavigationArtwork()
+    badge = artwork("small", QColor("white"))
+    action = artwork("action", QColor("blue"))
+    passive = display(title=caption, bigTitle=caption, bigText=caption, textLines=[caption],
+                      ticker="Maps", renderedTexts=["Google Maps", caption, "Settings"],
+                      actionLabels=["Settings"], images=[badge, action, {**badge, "source": "large"}])
+    active = display(title="300 m", text="Cadde")
+    for item in (passive, active, passive, passive, None, active):
+        cue = dashboard_guidance(item, provider)
+        if item is active:
+            assert cue["title"] == "300 m" and cue["street"] == "Cadde"
+        else:
+            assert cue == {"title": "", "street": "", "summary": "", "details": [], "artwork": 0}
+
+
+def test_single_body_instruction_survives_while_repeated_titles_are_blank():
+    provider = NavigationArtwork()
+    for field in ["text", "carText", "bigText"]:
+        cue = dashboard_guidance(display(**{field: "Sola dönün"}), provider)
+        assert cue["street"] == "Sola dönün"
+    cue = dashboard_guidance(display(title="Current road\nCurrent road",
+                                     renderedTexts=["Google Maps", "Current road"]), provider)
+    assert not any(cue.values())

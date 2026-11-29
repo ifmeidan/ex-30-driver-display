@@ -39,7 +39,7 @@ The app **does not** access:
 
 ### Optional Google Maps notification forwarding
 
-Sharing is off by default. The driver selects a local receiver, turns on **Google Maps navigation** in Companion and grants Android Notification Access. This shares the current Google Maps guidance notification, including its final update, with the selected receiver.
+Sharing is off by default. The driver selects a local receiver, turns on **Google Maps navigation** in Companion and grants Android Notification Access. While Maps posts an ongoing navigation notification, Companion shares its current contents with the selected receiver. Ending or dismissing that notification clears the guidance when no other route is active.
 
 The notification can include distance, street and destination names or addresses, ETA, remaining journey time, accessible action labels, original Maps artwork, and other portable data Maps includes with the guidance. Companion reads these fields in memory and sends them over the local bridge. The Pi replaces its in-memory presentation on each update and clears it when Maps removes the notification, updates time out or the connection closes. Pi bridge logs and drive CSV files exclude it.
 

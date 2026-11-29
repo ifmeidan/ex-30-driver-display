@@ -78,11 +78,11 @@ class NavNotificationDeliveryTest {
 
     @Test fun newerOngoingKeyOwnsRouteUntilRemoved() {
         val selector = NavNotificationSelector
-        assertNull(selector.selectActive(emptyList(), setOf("unknown")))
+        assertNull(selector.selectActive(emptyList()))
         assertTrue(selector.shouldAcceptPost("first"))
         assertTrue(selector.shouldAcceptPost("second"))
         assertFalse(selector.shouldAcceptPost("first"))
-        assertEquals("second", selector.selectActive(listOf("first"), setOf("second")))
+        assertEquals("second", selector.selectActive(listOf("first", "second")))
         assertTrue(selector.remove("second"))
         assertEquals("first", selector.selectActive(listOf("first")))
     }

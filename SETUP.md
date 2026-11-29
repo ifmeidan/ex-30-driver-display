@@ -224,7 +224,7 @@ versions showing only a host field use this method.
 
 Companion 1.0.9 and the matching Pi runner use a new notification format. Update both endpoints together when upgrading from 1.0.8. On the Pi, launch the runner with `--aaos-nav`. While parked, configure the host in **Wi-Fi settings**, turn on **Google Maps navigation** and allow Companion in Android's **Notification Access** settings. Drivers upgrading from a version that sent maneuver codes must enable sharing again.
 
-Start guidance in Google Maps. The Pi drive screen shows the distance, road, ETA and turn artwork Maps supplies. A road-only update clears the earlier arrow and ETA. Selecting P shows trip totals. Turning off the Companion switch clears the guidance. [Wire fields and receiver API](ex30-companion-aaos/pi_bridge/protocol.md#nav--the-current-google-maps-navigation-notification)
+Start guidance in Google Maps. The Pi drive screen shows the distance, road, ETA and turn artwork Maps supplies. Ending guidance clears the right panel in drive, including the passive app-status or current-road notification that Maps may keep posting. Selecting P always shows trip totals. Turning off the Companion switch clears the guidance. [Wire fields and receiver API](ex30-companion-aaos/pi_bridge/protocol.md#nav--the-current-google-maps-navigation-notification)
 
 ## 8. First drive checklist
 
@@ -245,7 +245,7 @@ Start guidance in Google Maps. The Pi drive screen shows the distance, road, ETA
 | `VEHICLE DATA` never connects | `sudo systemctl status rfcomm-bind`; re-pair with `bluetoothctl` (PIN `1234`); car must be awake |
 | `CABIN LINK` never connects | Check receiver power, the configured host, and the connected SSID in car Wi-Fi settings. For a named profile, also check device Location and Companion's precise, all-the-time location permission. |
 | The Pi started listening after the automatic retries ended | With the Pi ready and the car parked, tap **Wi-Fi settings → Save and connect** for an immediate attempt. **Wi-Fi available** means the car found a matching network. A `hello` in the Pi's bridge JSONL confirms the receiver connection. |
-| The dashboard shows no guidance or turn arrow | Selecting P opens the trip summary. In drive, check the sharing switch, Notification Access, the runner’s `--aaos-nav` flag and an active Maps route. Some Maps notifications contain only text or the current road. [Examples](ex30-companion-runner/docs/navigation_display.md) |
+| The dashboard shows no guidance or turn arrow | Selecting P opens the trip summary. In drive, check the sharing switch, Notification Access, the runner’s `--aaos-nav` flag and an active Maps route. Active text-only directions can appear without an arrow. A passive current-road notification leaves the panel blank. [Examples](ex30-companion-runner/docs/navigation_display.md) |
 | The car joins a different network | Open the saved Pi network in car Wi-Fi settings and check **Auto-connect**. Select the Pi network manually if the head unit continues to prefer another saved network. |
 | Display blank | `journalctl -u driver-display -f`; HDMI ribbon seated? `display_auto_detect=0` present in `/boot/firmware/config.txt`? cage needs seatd — `systemctl status seatd` |
 | Clock wrong on the display | `./scripts/install_clock_sync.sh` run? Timezone set? It corrects within seconds of the first AAOS frame |

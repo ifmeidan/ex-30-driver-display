@@ -4,7 +4,7 @@ A Raspberry Pi drives an 8.8″ display behind the Volvo EX30’s steering wheel
 
 ![Driving at 72 km/h with 68% battery and a right exit in 0.6 mi for Shoreline Blvd](ex30-companion-runner/docs/screenshots/v1.0.9/drive-day-freeway-exit.png)
 
-The 1920 × 480 drive screen puts the battery and range on the left, speed and gear in the center, and the current Maps instruction on the right. This capture pairs a real public-route notification from stock Google Maps on Android Automotive 15 with simulated vehicle readings. [Live emulator comparison and six route examples](ex30-companion-runner/docs/navigation_display.md)
+The 1920 × 480 drive screen puts the battery and range on the left, speed and gear in the center, and the current Maps instruction on the right. The 1.0.9 capture above pairs a real public-route notification from stock Google Maps on Android Automotive 15 with simulated vehicle readings. [Updated dashboard before and after](ex30-companion-runner/docs/dashboard_comparison/README.md) · [Live emulator comparison and six route examples](ex30-companion-runner/docs/navigation_display.md)
 
 | Night guidance | Parked trip summary |
 |---|---|
@@ -90,7 +90,7 @@ Two independent data paths feed one shared model:
 | Power / regen gauge + session energy | AAOS battery power | OBD2 takes over automatically (HV V×I, polled in the background as a hot standby) |
 | SoC % | Volvo cluster percentage from VCFRONT (OBD2). When unavailable, AAOS battery energy divided by current usable capacity, then nominal capacity if necessary | uses a fresh OBD2 reading or shows a dash |
 | Range to 0% | AAOS | shown as a dash |
-| Range to 10% | Vehicle range scaled by the share of displayed charge above 10%. If AAOS supplies no range, a fresh since-charge consumption estimate is used when available. | shows zero if fresh charge is at or below 10%, otherwise a dash |
+| Range to 10% | Remaining battery energy above a 10% reserve divided by average consumption since charging | uses the trip’s available energy and distance readings, otherwise shows a dash |
 | Gear, parking brake, ignition | AAOS | last value holds |
 | Day / night theme | AAOS `NIGHT_MODE` | falls back to the local clock |
 | Ambient temperature | AAOS | last reading remains available while OBD is connected |

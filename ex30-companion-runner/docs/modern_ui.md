@@ -12,7 +12,7 @@ The silver VOLVO wordmark fades in over 1.45 seconds. The **Connections** screen
 
 ## Current drive screen
 
-Battery charge and measured pack temperature sit on the left. The center shows the calibrated speed, brake and power gauges, and the original P R N D indicator. The right side displays the Google Maps notification when sharing is enabled. An empty navigation area means the runner has no current guidance. In P the right side shows distance, energy, regeneration and efficiency since charging, followed by the session energy totals. [Sharing setup](../../SETUP.md#share-google-maps-navigation) · [Six public route examples](navigation_display.md)
+Battery charge and measured pack temperature sit on the left. The speed digits use a 224 px font. The brake and power tracks sit 300 px to either side of the speed center. The P R N D indicator keeps its original position. The right side displays the Google Maps notification when sharing is enabled. An empty navigation area means the runner has no current guidance. In P the right side shows distance, energy, regeneration and efficiency since charging, followed by the session energy totals. The trip panel is centered vertically between the top-right information and the footer. [Sharing setup](../../SETUP.md#share-google-maps-navigation) · [Six public route examples](navigation_display.md)
 
 | Drive with Maps | Parked trip summary |
 |---|---|
@@ -20,7 +20,7 @@ Battery charge and measured pack temperature sit on the left. The center shows t
 
 The 0% range estimate starts under the battery, with the 10% reserve estimate beside it. The gear indicator stays centered. Average consumption, distance since charge and odometer share a baseline on the right. The ambient temperature and clock share the top-right corner. The battery and guidance use matching 72 px outside margins.
 
-The 10% figure estimates how far the car can go before reaching reserve. At 87% charge with 309 km remaining, it shows 273 km (`309 × (87 − 10) / 87`, rounded). A reported zero range or a charge at or below 10% gives 0 km. If the cabin link is live but the vehicle supplies no range, the Pi uses the since-charge energy and distance estimate when available. Missing inputs show a dash.
+The Pi estimates the distance to a 10% reserve using the average consumption since the last charge. At 119.3 kWh/100 km with 48.285 kWh above reserve, the footer shows 40 km beside the car’s 309 km estimate to empty. The reserve shows a dash when trip distance or energy use is insufficient, or when the trip’s battery energy is at or below reserve.
 
 A missing speed or range reading shows a dash. The display distinguishes a measured zero from a missing field. A stale cabin link blanks speed and vehicle-reported range. OBD supplies pack temperature, which expires after 60 seconds without a reading or when OBD disconnects.
 

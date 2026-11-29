@@ -138,43 +138,66 @@ def test_only_a_confirmed_park_reading_replaces_the_navigation_panel(dashboard):
     assert not panel.isVisible()
 
 
-def test_reserve_uses_vehicle_range_and_display_soc(dashboard):
+def test_drive_clears_passive_maps_labels_and_park_keeps_trip_totals(dashboard):
+    import json
+    from aaos_bridge.navigation_display import NavigationDisplay
+
+    view, root, data, _ = dashboard
+    panel = root.findChild(QObject, "navigationPanel")
+    parked = root.findChild(QObject, "parkedTripPanel")
+    instruction = {"title": "300 m", "text": "Cadde"}
+    passive = {"title": "Driving with Google Maps"}
+    for gear, note, expected_road in [
+        ("D", instruction, "Cadde"), ("P", instruction, ""), ("P", passive, ""),
+        ("D", passive, ""), ("D", None, ""), ("D", instruction, "Cadde"),
+    ]:
+        data.update(aaos_stale=False, gear=gear)
+        data.replace_navigation_display(
+            NavigationDisplay.from_wire(note, json.dumps({"notification": note})) if note else None)
+        view.model._tick()
+        road = panel.findChild(QObject, "guidanceStreet")
+        assert parked.isVisible() == (gear == "P")
+        assert road.isVisible() == bool(expected_road)
+        if expected_road:
+            assert road.property("text") == expected_road
+        else:
+            assert all(not panel.findChild(QObject, name).isVisible() for name in
+                       ("mapsArtwork", "guidanceHeadline", "guidanceDetails", "guidanceSummary"))
+
+
+def test_reserve_uses_since_charge_consumption_with_a_separate_vehicle_range(dashboard):
     view, root, data, link = dashboard
     link.set_obd("connected")
-    data.update(aaos_stale=False, odometer=13920, soc=88.581875, soc_display=87,
-                pack_capacity_wh=64000, range_m_aaos=309000)
+    data.update(aaos_stale=False, odometer=13920, soc=58464 / 660, soc_display=87,
+                pack_capacity_wh=66000, range_m_aaos=309000)
     view.model._tick()
-    data.update(odometer=13923, soc=82.9896875)
+    assert view.model.rangeTo10Km == -1  # No distance or energy used yet.
+    data.update(odometer=13923, soc=54885 / 660)
     view.model._tick()
-    assert view.model.rangeKm == 309
-    assert view.model.socPct == 87
+    assert view.model.rangeKm == 309 and view.model.socPct == 87
     assert view.model.tripEfficiency == pytest.approx(119.3)
-    assert view.model.rangeTo10Km == pytest.approx(309 * 77 / 87)
-    assert root.findChild(QObject, "rangeReserve").property("reading") == "273"
+    expected_reserve = (54.885 - 6.6) / 119.3 * 100
+    assert view.model.rangeTo10Km == pytest.approx(expected_reserve)
+    assert root.findChild(QObject, "rangeReserve").property("reading") == "40"
 
-    for missing_range in (None, -1, float("nan"), float("inf")):
-        data.update(range_m_aaos=missing_range)
+    for vehicle_range in (0, None, -1, float("nan"), float("inf")):
+        data.update(range_m_aaos=vehicle_range)
         view.model._tick()
-        assert view.model.rangeKm == -1
-        assert view.model.rangeTo10Km == pytest.approx((82.9896875 - 10) * 64 / 119.3)
-
-    data.update(aaos_stale=True)
-    view.model._tick()
-    assert view.model.rangeTo10Km == -1
+        assert view.model.rangeKm == (0 if vehicle_range == 0 else -1)
+        assert view.model.rangeTo10Km == pytest.approx(expected_reserve)
 
 
-def test_reserve_distinguishes_zero_and_unavailable(dashboard):
+def test_reserve_is_unavailable_without_trip_energy_above_reserve(dashboard):
     view, _, data, _ = dashboard
-    data.update(aaos_stale=False, range_m_aaos=309000)
+    data.update(aaos_stale=False, range_m_aaos=309000, odometer=1000)
     view.model._tick()
     assert view.model.rangeTo10Km == -1
-    for soc in (0, 5, 10):
-        data.update(soc=soc)
-        view.model._tick()
-        assert view.model.rangeTo10Km == 0
-    data.update(range_m_aaos=0, soc=50)
+    data.update(soc=30)
     view.model._tick()
-    assert view.model.rangeKm == 0 and view.model.rangeTo10Km == 0
+    for soc in (10, 5, 0):
+        data.update(soc=soc, odometer=1003)
+        view.model._tick()
+        assert view.model.rangeTo10Km == -1
 
 
 def test_navigation_wraps_the_full_instruction_with_optional_details(dashboard):

@@ -11,7 +11,6 @@ live connection state without any cross-thread Qt signalling.
 """
 
 import logging
-import math
 import sys
 import time
 from datetime import datetime
@@ -241,18 +240,7 @@ class VehicleModel(_build_base()):
         self._set("ambientTemp", float(d.ambient_temp))
         self._set("odometer", int(d.odometer))
         self._set("odometerAvailable", d.odometer_known)
-        range_km = range_m / 1000.0 if range_m is not None else -1.0
-        reserve_km = -1.0
-        if range_km == 0 or (display_soc is not None and 0 <= display_soc <= 10):
-            reserve_km = 0.0
-        elif display_soc is not None and 10 < display_soc <= 100:
-            if range_km > 0:
-                reserve_km = range_km * (1 - 10 / display_soc)
-            elif (not d.aaos_stale and trip.range_to_10_km is not None
-                  and math.isfinite(trip.range_to_10_km)):
-                reserve_km = trip.range_to_10_km
-        self._set("rangeKm", range_km)
-        self._set("rangeTo10Km", reserve_km)
+        self._set("rangeKm", range_m / 1000.0 if range_m is not None else -1.0)
 
         self._set("isCharging", bool(d.is_charging))
         self._set("chargePowerAvailable", d.charge_power_known and not d.aaos_stale)
@@ -271,6 +259,7 @@ class VehicleModel(_build_base()):
         self._set("tripKwhUsed", _f(trip.kwh_used))
         self._set("tripEfficiency", _f(trip.efficiency_kwh_per_100km))
         self._set("tripRegenKwh", _f(trip.regen_kwh))
+        self._set("rangeTo10Km", _f(trip.range_to_10_km))
 
         self._set("obdState", obd)
         self._set("aaosConnected", not d.aaos_stale)
