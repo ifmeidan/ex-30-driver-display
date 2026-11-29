@@ -82,12 +82,8 @@ class NavNotificationListenerService : NotificationListenerService() {
             if (isEligibleGoogleMapsGuidance(sbn)) {
                 val accepted = synchronized(sessionLock) { session === token && NavNotificationSelector.shouldAcceptPost(sbn.key) }
                 if (accepted) publish(token, sbn)
-            } else if (sbn.key == NavNotificationSelector.currentTrackedKey()) {
-                if (isMapsNavigationPost(sbn.packageName, sbn.notification.flags, sbn.notification.category)) {
-                    publish(token, sbn, finalUpdate = true)
-                } else {
-                    refreshFromActive(token)
-                }
+            } else {
+                endNotification(token, sbn.key)
             }
         }
     }
@@ -96,13 +92,15 @@ class NavNotificationListenerService : NotificationListenerService() {
         if (sbn == null || sbn.packageName != NavNotificationSelector.GOOGLE_MAPS_PACKAGE) return
         val token = session ?: return
         token.worker.post {
-            if (!canCapture(token)) return@post
-            val removedOwner = synchronized(sessionLock) {
-                if (session !== token) return@post
-                NavNotificationSelector.remove(sbn.key)
-            }
-            refreshFromActive(token, removedKey = sbn.key, trackedKeyRemoved = removedOwner)
+            if (canCapture(token)) endNotification(token, sbn.key)
         }
+    }
+
+    private fun endNotification(token: CaptureSession, key: String) {
+        val endedRoute = synchronized(sessionLock) {
+            session === token && NavNotificationSelector.remove(key)
+        }
+        if (endedRoute) refreshFromActive(token)
     }
 
     private fun canCapture(token: CaptureSession): Boolean = synchronized(sessionLock) {
@@ -113,7 +111,7 @@ class NavNotificationListenerService : NotificationListenerService() {
         false
     }
 
-    private fun refreshFromActive(token: CaptureSession, removedKey: String? = null, trackedKeyRemoved: Boolean = false) {
+    private fun refreshFromActive(token: CaptureSession) {
         if (!canCapture(token)) return
         val seqBefore = NavStateRepository.currentSeq()
         val active = try {
@@ -124,42 +122,32 @@ class NavNotificationListenerService : NotificationListenerService() {
         if (active == null) {
             synchronized(sessionLock) {
                 if (session !== token) return
-                NavNotificationSelector.reset()
+                // A failed binder read is not a new route. Keep the ended-key fence until
+                // a valid snapshot confirms removal or Maps posts new guidance.
                 NavStateRepository.clear()
             }
             return
         }
 
-        // Ignore a removed notification even if the binder snapshot still contains it.
-        val mapsGuidance = active.filter { sbn ->
-            sbn.key != removedKey &&
-                isMapsNavigationPost(sbn.packageName, sbn.notification.flags, sbn.notification.category)
-        }
-        val (ongoing, finalUpdates) = mapsGuidance.partition(::isEligibleGoogleMapsGuidance)
-        // Select from keys first. Only inspect the visible content of the chosen notification.
-        val byKey = mapsGuidance.associateBy { it.key }
+        // Read the visible content only after choosing a current ongoing Maps notification.
+        val eligible = active.filter(::isEligibleGoogleMapsGuidance).sortedBy { it.postTime }
         val selectedKey = synchronized(sessionLock) {
             if (session !== token) return
-            NavNotificationSelector.selectActive(
-                ongoing.sortedBy { it.postTime }.map { it.key },
-                finalUpdates.mapTo(mutableSetOf()) { it.key },
-            )
+            NavNotificationSelector.selectActive(eligible.map { it.key })
         }
-        val selected = byKey[selectedKey]
-        val finalUpdate = selected != null && !isEligibleGoogleMapsGuidance(selected)
+        val selected = eligible.firstOrNull { it.key == selectedKey }
         val presentation = selected?.let { MapsNotificationPresentation.capture(this, it.notification) }
-        val state = NavState(presentationJson = presentation, finalUpdate = finalUpdate)
         synchronized(sessionLock) {
             if (!canCapture(token)) return
-            NavStateRepository.applyRefreshIfUnchanged(seqBefore, state, trackedKeyRemoved)
+            NavStateRepository.applyRefreshIfUnchanged(seqBefore, NavState(presentation))
         }
     }
 
-    private fun publish(token: CaptureSession, sbn: StatusBarNotification, finalUpdate: Boolean = false) {
+    private fun publish(token: CaptureSession, sbn: StatusBarNotification) {
         val presentation = MapsNotificationPresentation.capture(this, sbn.notification)
         synchronized(sessionLock) {
             if (!canCapture(token)) return
-            NavStateRepository.update(NavState(presentationJson = presentation, finalUpdate = finalUpdate))
+            NavStateRepository.update(NavState(presentation))
         }
     }
 

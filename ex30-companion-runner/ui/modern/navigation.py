@@ -6,12 +6,17 @@ from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtQuick import QQuickImageProvider
 
 
-def _first_text(candidates, exclude=()):
+def _take_text(candidates, seen):
+    """Select the first unused caption and remember each of its printed lines."""
     for value in candidates:
-        if isinstance(value, str):
-            line = " ".join(value.splitlines()).strip()
-            if line and line not in exclude:
-                return line
+        if not isinstance(value, str):
+            continue
+        lines = [line.strip() for line in value.splitlines() if line.strip()]
+        text = " ".join(lines)
+        if text and text not in seen and any(line not in seen for line in lines):
+            seen.update(lines)
+            seen.add(text)
+            return text
     return ""
 
 
@@ -81,11 +86,30 @@ class NavigationArtwork(QQuickImageProvider):
 def dashboard_guidance(display, artwork):
     """Project portable notification fields, with no maneuver or locale classification."""
     fields = display.as_dict() if display is not None else {}
-    title = _first_text(fields.get(k) for k in ("title", "carTitle", "bigTitle"))
-    summary = _first_text((fields.get(k) for k in ("subText", "summaryText", "infoText")), (title,))
-    street = _first_text([
-        fields.get("text"), fields.get("carText"), fields.get("bigText"),
-        *(fields.get("textLines") or ()), *(fields.get("renderedTexts") or ()), fields.get("ticker")
-    ], (title, summary, *(fields.get("actionLabels") or ())))
+    seen = set(fields.get("actionLabels") or ())
+    title = _take_text((fields.get(k) for k in ("title", "carTitle", "bigTitle")), seen)
+    summary = _take_text((fields.get(k) for k in ("subText", "summaryText", "infoText")), seen)
+    # Expanded Android notification bodies can contain several distinct lines.
+    # RemoteViews text is also captured, but its untyped labels can include
+    # controls. Only use those as the existing last-resort primary text.
+    expanded = [line for value in (fields.get("bigText") or "", *(fields.get("textLines") or ()))
+                for line in value.splitlines()]
+    street = _take_text((fields.get("text"), fields.get("carText"), *expanded), seen)
+    details = []
+    for value in (*expanded, fields.get("summaryText"), fields.get("infoText"),
+                  fields.get("pictureDescription")):
+        line = _take_text((value,), seen)
+        if line:
+            details.append(line)
+        if len(details) == 2:
+            break
     revision = artwork.replace(_guidance_png(fields.get("images") or ()))
-    return {"title": title, "street": street, "summary": summary, "artwork": revision}
+    # Maps can keep posting an ongoing "navigation" notification after exit:
+    # one caption (app status or current road), its small badge and controls.
+    # Do not let controls, a ticker, or repeated copies confirm a route.
+    has_route_text = street or (summary and title) or (details and (title or summary))
+    if not revision and not has_route_text:
+        return {"title": "", "street": "", "summary": "", "details": [], "artwork": 0}
+    if not street:
+        street = _take_text((*(fields.get("renderedTexts") or ()), fields.get("ticker")), seen)
+    return {"title": title, "street": street, "summary": summary, "details": details, "artwork": revision}

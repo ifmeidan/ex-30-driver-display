@@ -3,7 +3,10 @@ import EX30 1.0
 
 Item {
     id: screen
+    required property real clockBottom
+    required property real footerTop
     property bool criticalHeat: false
+    readonly property real gaugeOffset: 300
     readonly property bool parked: vehicle.gearAvailable && vehicle.gear === "P"
 
     SocCluster {
@@ -13,7 +16,8 @@ Item {
     }
 
     PedalBar {
-        x: 556
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: -screen.gaugeOffset
         y: 0
         visible: !screen.criticalHeat
         value: vehicle.brakePct
@@ -49,7 +53,8 @@ Item {
     }
 
     PowerBar {
-        x: 1264
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: screen.gaugeOffset
         y: 0
         visible: !screen.criticalHeat
     }
@@ -66,7 +71,7 @@ Item {
     TripPanel {
         anchors.right: parent.right
         anchors.rightMargin: Theme.sideInset
-        y: 104
+        y: (screen.clockBottom + screen.footerTop - height) / 2
         visible: !screen.criticalHeat && screen.parked
     }
 

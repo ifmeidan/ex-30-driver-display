@@ -4,7 +4,7 @@ A Raspberry Pi drives an 8.8″ display behind the Volvo EX30’s steering wheel
 
 ![Driving at 72 km/h with 68% battery and a right exit in 0.6 mi for Shoreline Blvd](ex30-companion-runner/docs/screenshots/v1.0.9/drive-day-freeway-exit.png)
 
-The 1920 × 480 drive screen puts the battery and range on the left, speed and gear in the center, and the current Maps instruction on the right. This capture pairs a real public-route notification from stock Google Maps on Android Automotive 15 with simulated vehicle readings. [Live emulator comparison and six route examples](ex30-companion-runner/docs/navigation_display.md)
+The 1920 × 480 drive screen puts the battery and range on the left, speed and gear in the center, and the current Maps instruction on the right. The 1.0.9 capture above pairs a real public-route notification from stock Google Maps on Android Automotive 15 with simulated vehicle readings. [Updated dashboard before and after](ex30-companion-runner/docs/dashboard_comparison/README.md) · [Live emulator comparison and six route examples](ex30-companion-runner/docs/navigation_display.md)
 
 | Night guidance | Parked trip summary |
 |---|---|

@@ -88,7 +88,7 @@ _FIELDS = [
     ("tripEfficiency", float, -1.0),  # kWh/100km
     ("tripRegenKwh",   float, -1.0),
     ("rangeTo10Km",    float, -1.0),
-    ("guidance", "QVariantMap", {"title": "", "street": "", "summary": "", "artwork": 0}),
+    ("guidance", "QVariantMap", {"title": "", "street": "", "summary": "", "details": [], "artwork": 0}),
     # links / theme
     ("obdState",      str,  "idle"),  # idle/connecting/connected/failed
     ("aaosConnected", bool, False),

@@ -78,6 +78,8 @@ Item {
 
             DriveScreen {
                 anchors.fill: parent
+                clockBottom: corner.y + corner.height
+                footerTop: footer.y
                 criticalHeat: dash.heatCritical
                 opacity: vehicle.isCharging ? 0 : 1
                 visible: opacity > 0.001
@@ -96,6 +98,7 @@ Item {
             BatteryWarning { visible: dash.heatCritical }
 
             InfoCorner {
+                id: corner
                 anchors.right: parent.right
                 anchors.rightMargin: Theme.sideInset
                 anchors.top: parent.top
@@ -117,6 +120,7 @@ Item {
                 }
             }
             DriveFooter {
+                id: footer
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom

@@ -4,6 +4,11 @@ This history covers Companion builds and Raspberry Pi runner changes since the f
 
 To check your installed Companion version, open **Settings → Apps → EX30 Companion** on the head unit.
 
+## Unreleased
+
+- The Pi speed digits are smaller. The brake and power gauges sit equally far from the speed center, and the parked trip panel is vertically centered between the clock and footer.
+- On the Pi drive screen, long Maps instructions wrap and up to two additional lines can show a following maneuver or arrival estimate supplied by the notification. When Maps exits guidance, the drive screen clears its route text and artwork, including recurring app-status or road-only posts. Selecting P shows the parked trip totals, with space for wide consumption readings. [Before and after](ex30-companion-runner/docs/dashboard_comparison/README.md)
+
 ## 29 November 2026 · Companion 1.0.9 (build 23) · prepared for closed testing
 
 ### Android Automotive Companion

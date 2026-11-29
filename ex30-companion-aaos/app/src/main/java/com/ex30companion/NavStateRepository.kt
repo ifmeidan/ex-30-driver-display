@@ -5,18 +5,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** The JSON object is produced by MapsNotificationPresentation and held only in memory. */
-data class NavState(val presentationJson: String? = null, val finalUpdate: Boolean = false) {
+data class NavState(val presentationJson: String? = null) {
     val active: Boolean get() = presentationJson != null
 
-    override fun toString(): String = "NavState(active=$active, finalUpdate=$finalUpdate)"
+    override fun toString(): String = "NavState(active=$active)"
 }
 
 data class VersionedNavState(
     val seq: Long = 0L,
     val state: NavState = NavState(),
-    // A live refresh can observe a clear or a direct fallback after removal.
-    val finalBeforeRemoval: NavState? = null,
-    val removedFinalSeq: Long = -1L,
 )
 
 object NavStateRepository {
@@ -25,12 +22,6 @@ object NavStateRepository {
     private val _versioned = MutableStateFlow(VersionedNavState())
     val versionedState: StateFlow<VersionedNavState> = _versioned.asStateFlow()
 
-    private val _state = MutableStateFlow(NavState())
-    val state: StateFlow<NavState> = _state.asStateFlow()
-
-    @Volatile
-    private var mutationSeq: Long = 0L
-
     @Volatile
     private var revalidator: (() -> Unit)? = null
 
@@ -38,69 +29,26 @@ object NavStateRepository {
         revalidator = fn
     }
 
-    fun currentSeq(): Long = synchronized(lock) { mutationSeq }
+    fun currentSeq(): Long = currentVersioned().seq
 
     fun currentVersioned(): VersionedNavState = synchronized(lock) { _versioned.value }
 
     /**
      * Authoritative update from a live notification callback (`onNotificationPosted`).
-     * Bumps [mutationSeq] so any in-flight background refresh started earlier is discarded.
+     * Advances the sequence so any in-flight background refresh started earlier is discarded.
      */
     fun update(state: NavState): VersionedNavState = synchronized(lock) {
-        mutationSeq += 1L
-        val v = VersionedNavState(mutationSeq, state)
-        _versioned.value = v
-        _state.value = state
-        v
+        VersionedNavState(_versioned.value.seq + 1L, state).also { _versioned.value = it }
     }
 
-    /**
-     * Authoritative clear from removal, opt-out, or permission revocation.
-     * Always bumps [mutationSeq] even if already inactive so a concurrent
-     * refresh or paused renewal cannot bring back a removed cue.
-     */
-    fun clear(): VersionedNavState = synchronized(lock) {
-        mutationSeq += 1L
-        val empty = NavState()
-        val v = VersionedNavState(mutationSeq, empty)
-        _versioned.value = v
-        if (_state.value != empty) {
-            _state.value = empty
-        }
-        v
-    }
+    /** An explicit clear also invalidates an in-flight refresh or renewal of the old route. */
+    fun clear(): VersionedNavState = update(NavState())
 
-    /**
-     * Applies a refresh result only if no newer callback or clear has occurred
-     * since [expectedSeq] was captured at the start of the refresh.
-     */
-    fun applyRefreshIfUnchanged(
-        expectedSeq: Long, state: NavState, trackedKeyRemoved: Boolean = false,
-    ): VersionedNavState? = synchronized(lock) {
-        if (mutationSeq != expectedSeq) {
-            null
-        } else {
-            val v = if (_state.value != state) {
-                mutationSeq += 1L
-                val previous = _versioned.value
-                val finalState = previous.state.takeIf {
-                    (!state.active || trackedKeyRemoved) && it.finalUpdate
-                }
-                // An empty snapshot may precede the ordered removal callback. Carry
-                // its existing marker into the fallback using the same final update sequence.
-                val carry = trackedKeyRemoved && !previous.state.active
-                VersionedNavState(mutationSeq, state,
-                    finalState ?: previous.finalBeforeRemoval.takeIf { carry },
-                    if (finalState != null) previous.seq else if (carry) previous.removedFinalSeq else -1L,
-                ).also {
-                    _versioned.value = it
-                    _state.value = state
-                }
-            } else {
-                _versioned.value
-            }
-            v
-        }
+    fun applyRefreshIfUnchanged(expectedSeq: Long, state: NavState): VersionedNavState? = synchronized(lock) {
+        val current = _versioned.value
+        if (current.seq != expectedSeq) return null
+        if (current.state == state) return current
+        update(state)
     }
 
     /**
@@ -124,10 +72,7 @@ object NavStateRepository {
 
     internal fun resetForTests() {
         synchronized(lock) {
-            mutationSeq = 0L
-            val empty = NavState()
-            _versioned.value = VersionedNavState(0L, empty)
-            _state.value = empty
+            _versioned.value = VersionedNavState()
             revalidator = null
         }
     }
@@ -146,27 +91,11 @@ class NavFramePublisher(
     private var lastStagedSeq: Long = -1L
     private var lastStagedState: NavState? = null
     private var pendingLine: String? = null
-    private var finalLine: String? = null
-    private var handledFinalSeq: Long = -1L
-
-    private fun stageRemovedFinal(versioned: VersionedNavState) {
-        if (versioned.seq <= lastStagedSeq) return
-        val finalState = versioned.finalBeforeRemoval
-        if (finalState == null) {
-            finalLine = null
-        } else if (versioned.removedFinalSeq > handledFinalSeq) {
-            handledFinalSeq = versioned.removedFinalSeq
-            val alreadyWritten = lastStagedSeq == handledFinalSeq && lastStagedState == finalState && pendingLine == null
-            finalLine = if (alreadyWritten) null else buildFrameJson(finalState, nowMs())
-        }
-    }
-
     fun stageChange(versioned: VersionedNavState, optedIn: Boolean): Boolean = synchronized(lock) {
         if (versioned.seq < lastStagedSeq) return false
         val effective = if (optedIn) versioned.state else NavState()
-        if (optedIn) stageRemovedFinal(versioned) else finalLine = null
         lastStagedSeq = versioned.seq
-        if (effective == lastStagedState && pendingLine == null && finalLine == null) return false
+        if (effective == lastStagedState && pendingLine == null) return false
         lastStagedState = effective
         pendingLine = buildFrameJson(effective, nowMs())
         true
@@ -180,7 +109,6 @@ class NavFramePublisher(
         if (!optedIn || !versioned.state.active) return false
         // Discard if a newer mutation occurred after the renewal read the state.
         if (versioned.seq < lastStagedSeq || versioned.seq != latestRepoSeq) return false
-        stageRemovedFinal(versioned)
         lastStagedSeq = versioned.seq
         lastStagedState = versioned.state
         pendingLine = buildFrameJson(versioned.state, nowMs())
@@ -197,8 +125,6 @@ class NavFramePublisher(
             return false
         }
         if (versioned.seq != latestRepoSeq || versioned.seq < lastStagedSeq) return false
-        finalLine = null
-        handledFinalSeq = maxOf(handledFinalSeq, versioned.seq)
         lastStagedSeq = versioned.seq
         lastStagedState = versioned.state
         pendingLine = buildFrameJson(versioned.state, nowMs())
@@ -206,8 +132,6 @@ class NavFramePublisher(
     }
 
     fun stageOptOutClear(clearVersion: VersionedNavState): Boolean = synchronized(lock) {
-        finalLine = null
-        handledFinalSeq = maxOf(handledFinalSeq, clearVersion.seq)
         lastStagedSeq = maxOf(lastStagedSeq, clearVersion.seq)
         val empty = NavState()
         lastStagedState = empty
@@ -216,17 +140,12 @@ class NavFramePublisher(
     }
 
     fun pollLine(): String? = synchronized(lock) {
-        finalLine?.let {
-            finalLine = null
-            return it
-        }
         val line = pendingLine
         pendingLine = null
         line
     }
 
     fun clearPending() = synchronized(lock) {
-        finalLine = null
         pendingLine = null
         lastStagedState = null
     }
@@ -259,38 +178,37 @@ object NavNotificationSelector {
     private val firstSeenKeys = linkedSetOf<String>()
     private var currentKey: String? = null
 
-    fun currentTrackedKey(): String? = synchronized(lock) { currentKey }
+    // Android's active snapshot can still contain a key after its removal/downgrade callback.
+    private val endedKeys = mutableSetOf<String>()
 
     /** Called only for a Maps post that qualifies as ongoing guidance by metadata. */
     fun shouldAcceptPost(key: String): Boolean = synchronized(lock) {
+        endedKeys.remove(key)
         firstSeenKeys.add(key)
         if (firstSeenKeys.indexOf(key) < firstSeenKeys.indexOf(currentKey)) return false
         currentKey = key
         true
     }
 
-    fun selectActive(ongoingKeys: List<String>, finalKeys: Set<String> = emptySet()): String? = synchronized(lock) {
-        // Framework snapshots can change before their corresponding callbacks arrive.
-        // A dismissible update only belongs to a route previously seen as ongoing.
-        val tracked = currentKey
-        firstSeenKeys.addAll(ongoingKeys)
-        if (tracked in ongoingKeys) return tracked
-        val newest = ongoingKeys.maxByOrNull { firstSeenKeys.indexOf(it) }
-        if (newest != null && firstSeenKeys.indexOf(newest) > firstSeenKeys.indexOf(tracked)) {
-            currentKey = newest
-            return newest
-        }
-        tracked?.takeIf { it in finalKeys }
+    fun selectActive(ongoingKeys: List<String>): String? = synchronized(lock) {
+        val activeKeys = ongoingKeys.toSet()
+        endedKeys.retainAll(activeKeys)
+        firstSeenKeys.retainAll(activeKeys)
+        firstSeenKeys.addAll(ongoingKeys.filterNot { it in endedKeys })
+        if (currentKey !in firstSeenKeys) currentKey = firstSeenKeys.lastOrNull()
+        currentKey
     }
 
     fun remove(key: String): Boolean = synchronized(lock) {
-        val removedOwner = currentKey == key
-        firstSeenKeys.remove(key)
-        if (removedOwner) currentKey = null
-        removedOwner
+        if (!firstSeenKeys.remove(key)) return false
+        endedKeys.add(key)
+        if (currentKey != key) return false
+        currentKey = null
+        true
     }
 
     fun reset() = synchronized(lock) {
+        endedKeys.clear()
         firstSeenKeys.clear()
         currentKey = null
     }

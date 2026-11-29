@@ -1,6 +1,6 @@
 # Pi dashboard
 
-The runner renders a 1920 × 480 Qt Quick dashboard. The images below are native-resolution captures from the 1.0.9 release checkout running on a Mac. On the Pi, the same scene rotates 90° counterclockwise inside the panel’s 480 × 1920 window.
+The runner renders a 1920 × 480 Qt Quick dashboard. The release gallery below uses native-resolution captures from 1.0.9 running on a Mac. [Compare the updated gauges, parked summary and guidance with 1.0.9](dashboard_comparison/README.md). On the Pi, the same scene rotates 90° counterclockwise inside the panel’s 480 × 1920 window.
 
 ## Startup and connections
 
@@ -12,7 +12,7 @@ The silver VOLVO wordmark fades in over 1.45 seconds. The **Connections** screen
 
 ## Current drive screen
 
-Battery charge and measured pack temperature sit on the left. The center shows the calibrated speed, brake and power gauges, and the original P R N D indicator. The right side displays the Google Maps notification when sharing is enabled. An empty navigation area means the runner has no current guidance. In P the right side shows distance, energy, regeneration and efficiency since charging, followed by the session energy totals. [Sharing setup](../../SETUP.md#share-google-maps-navigation) · [Six public route examples](navigation_display.md)
+Battery charge and measured pack temperature sit on the left. The speed digits use a 224 px font. The brake and power tracks sit 300 px to either side of the speed center. The P R N D indicator keeps its original position. The right side displays the Google Maps notification when sharing is enabled. An empty navigation area means the runner has no current guidance. In P the right side shows distance, energy, regeneration and efficiency since charging, followed by the session energy totals. The trip panel is centered vertically between the top-right information and the footer. [Sharing setup](../../SETUP.md#share-google-maps-navigation) · [Six public route examples](navigation_display.md)
 
 | Drive with Maps | Parked trip summary |
 |---|---|

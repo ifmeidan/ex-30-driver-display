@@ -135,7 +135,7 @@ class BridgeClient(
                 delay(NAV_RENEW_MS)
                 val optedIn = navEnabledProvider() && NavNotificationListenerService.isPermissionGranted(context)
                 if (!optedIn) {
-                    if (wasOptedIn || NavStateRepository.state.value.active) {
+                    if (wasOptedIn || NavStateRepository.currentVersioned().state.active) {
                         wasOptedIn = false
                         NavNotificationSelector.reset()
                         val cleared = NavStateRepository.clear()

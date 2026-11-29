@@ -136,3 +136,72 @@ def test_only_a_confirmed_park_reading_replaces_the_navigation_panel(dashboard):
     data.update(gear="P")
     view.model._tick()
     assert not panel.isVisible()
+
+
+def test_drive_clears_passive_maps_labels_and_park_keeps_trip_totals(dashboard):
+    import json
+    from aaos_bridge.navigation_display import NavigationDisplay
+
+    view, root, data, _ = dashboard
+    panel = root.findChild(QObject, "navigationPanel")
+    parked = root.findChild(QObject, "parkedTripPanel")
+    instruction = {"title": "300 m", "text": "Cadde"}
+    passive = {"title": "Driving with Google Maps"}
+    for gear, note, expected_road in [
+        ("D", instruction, "Cadde"), ("P", instruction, ""), ("P", passive, ""),
+        ("D", passive, ""), ("D", None, ""), ("D", instruction, "Cadde"),
+    ]:
+        data.update(aaos_stale=False, gear=gear)
+        data.replace_navigation_display(
+            NavigationDisplay.from_wire(note, json.dumps({"notification": note})) if note else None)
+        view.model._tick()
+        road = panel.findChild(QObject, "guidanceStreet")
+        assert parked.isVisible() == (gear == "P")
+        assert road.isVisible() == bool(expected_road)
+        if expected_road:
+            assert road.property("text") == expected_road
+        else:
+            assert all(not panel.findChild(QObject, name).isVisible() for name in
+                       ("mapsArtwork", "guidanceHeadline", "guidanceDetails", "guidanceSummary"))
+
+
+def test_navigation_wraps_the_full_instruction_with_optional_details(dashboard):
+    from PySide6.QtGui import QColor
+    from .test_modern_navigation import artwork, display
+
+    view, root, data, _ = dashboard
+    data.update(aaos_stale=False, gear="D")
+    road = "Örnek Bulvarı D-100 Kuzey Yanyol yönüne doğru"
+    summary = "13 dk. · 3,9 km · TVS: 22:03"
+    arrow = artwork("maneuver", QColor("white"))
+    panel = root.findChild(QObject, "navigationPanel")
+    street = panel.findChild(QObject, "guidanceStreet")
+    cases = [("", road, []), ("300 m", road, []), (road, "", []),
+             ("", road, ["Ardından sağa dönün", "Varışta pil: %85"])]
+    for title, text, lines in cases:
+        data.replace_navigation_display(display(title=title, text=text, subText=summary,
+                                                images=[arrow], textLines=lines))
+        view.model._tick()
+        QTest.qWait(30)
+        assert panel.isVisible() and street.isVisible() and street.property("text") == road
+        headline = panel.findChild(QObject, "guidanceHeadline")
+        assert headline.isVisible() == bool(title and text)
+        assert not headline.property("truncated")
+        assert panel.findChild(QObject, "mapsArtwork").isVisible()
+        assert panel.findChild(QObject, "guidanceSummary").isVisible()
+        assert panel.findChild(QObject, "guidanceDetails").isVisible() == bool(lines)
+        assert street.property("lineCount") >= 2
+        assert panel.findChild(QObject, "guidanceDetails").property("text") == "\n".join(lines)
+        bottom = 0
+        for name in ("mapsArtwork", "guidanceStreet", "guidanceDetails", "guidanceSummary"):
+            item = panel.findChild(QObject, name)
+            if not item.isVisible():
+                continue
+            if name != "mapsArtwork":
+                assert not item.property("truncated"), name
+                assert item.property("contentHeight") <= item.height() + 1, name
+            origin = item.mapToItem(panel, QPointF(0, 0))
+            assert origin.x() >= 0 and origin.x() + item.width() <= panel.width() + 1
+            assert origin.y() >= bottom - 1
+            bottom = origin.y() + item.height()
+        assert bottom <= panel.height() + 1

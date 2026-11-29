@@ -15,13 +15,13 @@ Item {
     Text {
         id: speedText
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 8
+        y: 20
         // Speed is AAOS-only (no OBD fallback lane) — a dead cabin link must
         // blank the numeral, not leave the last value frozen on screen.
         text: vehicle.speedAvailable ? Math.round(cluster.shownSpeed) : "–"
         color: vehicle.speedAvailable ? Theme.text : Theme.faint
         font.family: Theme.displayFont
-        font.pixelSize: 244
+        font.pixelSize: 224
         font.weight: Font.Normal
         font.features: ({ "tnum": 1 })
         Behavior on color { ColorAnimation { duration: 400 } }
