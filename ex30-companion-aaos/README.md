@@ -1,6 +1,6 @@
 # EX30 Companion for Android Automotive
 
-EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle properties and optional Google Maps notifications over local Wi-Fi to the Raspberry Pi driver display. Testers install the app through the car’s Google Play closed testing track. [Driver display](../README.md) · [Setup](../SETUP.md) · [Version 1.0.9 release notes](../CHANGELOG.md)
+EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle properties and optional Google Maps notifications over local Wi-Fi to the Raspberry Pi driver display. Testers install the app through the car’s Google Play closed testing track. [Driver display](../README.md) · [Setup](../SETUP.md) · [Version history](../CHANGELOG.md)
 
 ## What it does
 

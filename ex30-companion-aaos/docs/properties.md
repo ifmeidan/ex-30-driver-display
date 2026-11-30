@@ -46,10 +46,8 @@ Caps applied client-side in `CarPropertyService.kt#CONTINUOUS_RATE_CAP_HZ`:
 | `PERF_VEHICLE_SPEED_DISPLAY` | 10 | same |
 | `EV_BATTERY_INSTANTANEOUS_CHARGE_RATE` | 30 | throttle/regen power source — 30 Hz so the Pi's power gauge moves smoothly with pedal input; paired with the 33 ms coalescer tick in `BridgeClient` |
 | `EV_BATTERY_LEVEL` | 0.5 | SoC moves on the order of minutes |
+| `EV_CHARGE_TIME_REMAINING` | 0.5 | optional estimate in seconds |
 | `RANGE_REMAINING` | 0.5 | recomputed slowly |
 | `ENV_OUTSIDE_TEMPERATURE` | 0.5 | sensor noise dominates above this |
 
-Combined steady-state event rate ≈ 51.5/s, and the 33 ms coalescer batches
-them into at most ~30 frames/s on the wire. At well under 1 KB per frame
-that's a few tens of KB/s worst case — trivial for the WiFi TCP link (and
-still within BT SPP throughput if the serial fallback ever ships).
+The bridge coalesces changes every 33 ms. Actual sample rates depend on the VHAL and the available properties.

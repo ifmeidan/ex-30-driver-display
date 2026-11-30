@@ -1,6 +1,6 @@
 # EX30 Driver Display
 
-A Raspberry Pi drives an 8.8″ display behind the Volvo EX30’s steering wheel. It combines read-only OBD2 measurements with speed, range, gear and optional Google Maps guidance sent over local Wi-Fi by EX30 Companion on the car’s Android Automotive head unit. [Setup guide](SETUP.md) · [Version 1.0.9 release notes](CHANGELOG.md)
+A Raspberry Pi drives an 8.8″ display behind the Volvo EX30’s steering wheel. It combines read-only OBD2 measurements with speed, range, gear and optional Google Maps guidance sent over local Wi-Fi by EX30 Companion on the car’s Android Automotive head unit. [Setup guide](SETUP.md) · [Version history](CHANGELOG.md)
 
 ![Driving at 72 km/h with 68% battery and a right exit in 0.6 mi for Shoreline Blvd](ex30-companion-runner/docs/screenshots/v1.0.9/drive-day-freeway-exit.png)
 
@@ -12,7 +12,7 @@ The 1920 × 480 drive screen puts the battery and range on the left, speed and g
 
 | Charging | Critical battery temperature |
 |---|---|
-| ![68.4% charge, measured charging curve and 84 kW](ex30-companion-runner/docs/screenshots/v1.0.9/charging-night-curve.png) | ![62 °C pack warning with driving speed, charge level and gear visible](ex30-companion-runner/docs/screenshots/v1.0.9/drive-critical-battery-temperature.png) |
+| ![Charging at 65%, with a vehicle target of 80% and 1 h 17 min remaining](ex30-companion-runner/docs/screenshots/closed-beta/charging-target-time.png) | ![62 °C pack warning with driving speed, charge level and gear visible](ex30-companion-runner/docs/screenshots/v1.0.9/drive-critical-battery-temperature.png) |
 
 Selecting P opens the trip summary. Plugging in shows the charging curve and live power. Above 50 °C the pack temperature indicator pulses amber. Above 60 °C a centered warning keeps the driving or charging readings visible. [Dashboard and temperature warning screens](ex30-companion-runner/docs/modern_ui.md)
 
