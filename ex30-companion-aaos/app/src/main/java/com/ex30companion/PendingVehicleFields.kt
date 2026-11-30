@@ -1,5 +1,7 @@
 package com.ex30companion
 
+import kotlinx.coroutines.channels.SendChannel
+
 /** Coalesces vehicle readings using the same baseline for live updates and reconnect snapshots. */
 internal class PendingVehicleFields {
     private var previous = emptyMap<Int, PropertySample>()
@@ -21,6 +23,12 @@ internal class PendingVehicleFields {
             }
         }
         previous = current
+    }
+
+    suspend fun enqueueBatch(queue: SendChannel<String>, encode: (Map<String, Any?>) -> String) {
+        // drain() releases the monitor before waiting for the writer. New readings can still coalesce.
+        val fields = drain()
+        if (fields.isNotEmpty()) queue.send(encode(fields))
     }
 
     @Synchronized

@@ -162,15 +162,14 @@ class BridgeClient(
     private suspend fun runCoalescer(vehicleFields: PendingVehicleFields, sendQueue: Channel<String>) {
         while (scope.isActive) {
             delay(TICK_MS)
-            val drained = vehicleFields.drain()
-            if (drained.isEmpty()) continue
-            val frame = JSONObject().apply {
-                put("type", "state")
-                put("ts", System.currentTimeMillis())
-                put("src", "aaos")
-                put("fields", JSONObject(drained))
+            vehicleFields.enqueueBatch(sendQueue) { fields ->
+                JSONObject().apply {
+                    put("type", "state")
+                    put("ts", System.currentTimeMillis())
+                    put("src", "aaos")
+                    put("fields", JSONObject(fields))
+                }.toString()
             }
-            enqueue(sendQueue, frame.toString())
         }
     }
 
@@ -184,18 +183,8 @@ class BridgeClient(
                     put("type", "heartbeat")
                     put("ts", System.currentTimeMillis())
                 }
-                enqueue(sendQueue, frame.toString())
+                sendQueue.send(frame.toString())
             }
-        }
-    }
-
-    private fun enqueue(sendQueue: Channel<String>, line: String) {
-        // Drop-oldest on overflow keeps memory bounded if the socket stalls.
-        while (true) {
-            val result = sendQueue.trySend(line)
-            if (result.isSuccess) return
-            if (result.isClosed) return
-            if (sendQueue.tryReceive().getOrNull() == null) return
         }
     }
 
@@ -285,6 +274,7 @@ class BridgeClient(
             releaseSocket(socket)
             reader.cancel()
             telemetry.cancel()
+            sendQueue.cancel()
         }
     }
 
@@ -403,7 +393,7 @@ class BridgeClient(
         private const val HEARTBEAT_IDLE_MS = 5_000L
         private const val NAV_RENEW_MS = 5_000L
         private const val CONNECT_TIMEOUT_MS = 3_000
-        // ~2s of 30Hz frames of headroom for a brief socket stall.
+        // Bound per-connection storage; the vehicle collector can coalesce while the writer stalls.
         private const val QUEUE_CAPACITY = 192
         // Parked-mode: how long to let the coalescer/writer flush the final
         // ignition frame before goodbye + hangup. Several coalescer ticks.

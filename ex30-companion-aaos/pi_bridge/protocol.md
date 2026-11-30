@@ -21,7 +21,7 @@ Frames are UTF-8 JSON objects terminated by a newline. Including that newline, a
 
 ## Backpressure
 
-The telemetry queue holds up to 192 frames and discards its oldest frame on overflow. The navigation publisher separately coalesces changes and renewals to send the latest notification state.
+Each TCP session queues up to 192 telemetry and heartbeat frames. When the queue fills, the producers wait for the writer. New vehicle samples continue to coalesce by property. The next connection starts with a fresh snapshot. The navigation publisher separately coalesces changes and renewals to send the latest notification state.
 
 ## Message types
 
