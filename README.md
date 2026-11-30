@@ -38,7 +38,7 @@ What the project set out to do, and where each item landed:
 | Gear (PRND), parking brake, ignition | ✅ live (AAOS) |
 | Odometer, ambient temperature | ✅ live (OBD2 / AAOS) |
 | Trip computer (distance, kWh, efficiency, regen, range-to-10 %) | ✅ live, persists across power cycles |
-| Charging screen with live kW + charging curve | ✅ live, auto-switches on plug-in |
+| Charging screen | Live kW, charging curve, and the vehicle's charge target and time estimate when available |
 | Day / night theme | ✅ live (follows the car's own `NIGHT_MODE`) |
 | Google Maps guidance | The Pi’s drive screen shows the current notification’s distance, road, ETA and artwork when Maps supplies them. The parked screen shows trip and session totals. [Setup and upgrade instructions](SETUP.md#share-google-maps-navigation) |
 | TPMS (4 wheels) | ✅ read out successfully during research; not on-screen |
@@ -73,7 +73,7 @@ flowchart LR
 Two independent data paths feed one shared model:
 
 - **AAOS companion app** ([`ex30-companion-aaos/`](ex30-companion-aaos/))
-  reads 13 vehicle properties through the public `android.car` API and
+  reads up to 16 vehicle properties through the public `android.car` API and
   streams them over the Pi's own WiFi access point. It is the live source
   for speed, SoC, range, gear, charging state, and day/night — the values
   the head unit itself trusts.
@@ -88,14 +88,14 @@ Two independent data paths feed one shared model:
 |---|---|---|
 | Speed | AAOS `PERF_VEHICLE_SPEED_DISPLAY` | numeral blanks to `–` — no OBD2 fallback, deliberately (see below) |
 | Power / regen gauge + session energy | AAOS battery power | OBD2 takes over automatically (HV V×I, polled in the background as a hot standby) |
-| SoC % | AAOS (Wh → % via pack capacity) | last value holds — a confirmed OBD2 SoC DID exists but is registered dormant, not polled |
+| SoC % | AAOS remaining Wh divided by current usable capacity, with nominal capacity as fallback | last value holds; the OBD2 SoC PID is dormant |
 | Range to 0% | AAOS | shown as a dash |
 | Gear, parking brake, ignition | AAOS | last value holds |
 | Day / night theme | AAOS `NIGHT_MODE` | falls back to the local clock |
 | Ambient temperature | AAOS | last reading remains available while OBD is connected |
 | Brake gauge | OBD2 (4-channel multi-DID) | unaffected — always OBD2 |
 | HV battery temperature, odometer | OBD2 | measured independently. A disconnected OBD link or a temperature older than 60 seconds clears the temperature and its alert |
-| Charging screen and power | AAOS charge port + battery power | holds the charging screen, blanks kW and pauses the curve |
+| Charging screen | AAOS charge port, battery power, charge target and time remaining | holds the charging screen, blanks kW, hides the target and time, and pauses the curve |
 
 While the bridge is fresh, the OBD2 poller suppresses its own writes for
 AAOS-covered fields so the two sources never fight over the same value.

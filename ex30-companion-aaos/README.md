@@ -4,9 +4,7 @@ EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle 
 
 ## What it does
 
-- Subscribes to 13 vehicle properties (speed, SoC, battery power, range,
-  gear, ignition, parking brake, charge port, ambient temperature, night
-  mode, pack capacity) via `CarPropertyManager`. The catalog with
+- Subscribes to up to 16 vehicle properties via `CarPropertyManager`. Readings include speed, remaining battery energy, power, range, gear, ignition, parking brake, charge port, ambient temperature, night mode, nominal and current usable capacity, charge target and estimated charge time. The catalog with
   per-property status lives in
   [`docs/properties.md`](docs/properties.md).
 - Streams them as line-delimited JSON over TCP to the Pi at `:7878` —

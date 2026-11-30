@@ -25,6 +25,16 @@ PERF_VEHICLE_SPEED                       | Car.PERMISSION_SPEED                 
 PERF_VEHICLE_SPEED_DISPLAY               | Car.PERMISSION_SPEED                   | keep-confirmed
 RANGE_REMAINING                          | Car.PERMISSION_ENERGY                  | keep-confirmed
 
+## Optional EV readings in the closed beta
+
+| Property | Read permission | Units and purpose |
+|---|---|---|
+| `EV_CURRENT_BATTERY_CAPACITY` | `CAR_ENERGY` | Wh. Used with `EV_BATTERY_LEVEL` for displayed SoC. Nominal capacity remains a separate bridge field. |
+| `EV_CHARGE_TIME_REMAINING` | `CAR_ENERGY` | Seconds estimated by the car. The Pi shows positive estimates while plugged in. |
+| `EV_CHARGE_PERCENT_LIMIT` | `CAR_ENERGY` | The car's configured charging target in percent. The Pi shows valid targets on the charging screen. |
+
+The bridge discovers each optional property independently. Older head units can supply the original 13 fields. [Android vehicle property reference](https://developer.android.com/reference/android/car/VehiclePropertyIds)
+
 ## CONTINUOUS sample-rate caps
 
 VHAL `maxSampleRate` is far higher than the bridge needs (SoC reports 100 Hz).
