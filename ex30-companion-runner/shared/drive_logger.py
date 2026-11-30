@@ -48,6 +48,9 @@ FIELDS: tuple[str, ...] = (
     "range_m_aaos",
     "is_charging",
     "aaos_stale",
+    "nominal_pack_capacity_wh",
+    "current_pack_capacity_wh",
+    "capacity_gap_wh",
 )
 
 
@@ -120,6 +123,9 @@ class DriveLogger:
 
 def _format_row(snap) -> list:
     ts = datetime.now().isoformat(timespec="milliseconds")
+    nominal = None if snap.aaos_stale else snap.nominal_pack_capacity_wh
+    current = None if snap.aaos_stale else snap.current_pack_capacity_wh
+    gap = nominal - current if nominal is not None and current is not None else None
     return [
         ts,
         snap.speed,
@@ -137,4 +143,7 @@ def _format_row(snap) -> list:
         f"{snap.range_m_aaos:.1f}",
         int(snap.is_charging),
         int(snap.aaos_stale),
+        nominal,
+        current,
+        gap,
     ]

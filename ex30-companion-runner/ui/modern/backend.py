@@ -78,6 +78,8 @@ _FIELDS = [
     ("isCharging",     bool,  False),
     ("chargePowerAvailable", bool, False),
     ("chargePowerKw",  float, 0.0),
+    ("chargeTimeRemainingS", int, 0),   # zero hides the estimate
+    ("chargeTargetPct", float, -1.0),   # a reported 0% target is valid
     ("chargeHistory",  "QVariantList", []),   # [[soc%, kW], ...]
     # session energy integrals (poller-owned)
     ("consumedKwh",  float, 0.0),
@@ -182,12 +184,14 @@ class VehicleModel(_build_base()):
 
         trip = self._trip.update(
             odometer=d.odometer,
-            soc=d.soc,
+            soc=d.nominal_soc_pct if d.nominal_soc_pct is not None else d.soc,
             regen_kwh=d.regen_kwh,
             is_charging=d.is_charging,
             range_m_aaos=d.range_m_aaos,
             aaos_stale=d.aaos_stale,
             pack_capacity_wh=d.pack_capacity_wh,
+            usable_capacity_wh=d.current_pack_capacity_wh,
+            soc_available=d.soc_known,
         )
         history = self._sample_charge_history(d)
 
@@ -222,6 +226,10 @@ class VehicleModel(_build_base()):
         self._set("isCharging", bool(d.is_charging))
         self._set("chargePowerAvailable", d.charge_power_known and not d.aaos_stale)
         self._set("chargePowerKw", float(d.charge_power_kw))
+        plugged = d.is_charging and d.charge_port_connected is True and not d.aaos_stale
+        self._set("chargeTimeRemainingS", (d.charge_time_remaining_s or 0) if plugged else 0)
+        target = d.charge_percent_limit_pct
+        self._set("chargeTargetPct", target if plugged and target is not None else -1.0)
 
         old = self._values["chargeHistory"]
         if len(old) != len(history) or (history and old and old[-1] != list(history[-1])):

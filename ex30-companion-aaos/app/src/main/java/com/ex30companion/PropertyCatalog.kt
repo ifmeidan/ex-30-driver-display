@@ -16,6 +16,17 @@ object PropertyCatalog {
         val permission: String,
     )
 
+    // Stable VHAL IDs; some supported head units predate these Car SDK constants.
+    const val EV_CHARGE_PERCENT_LIMIT = 0x11600f40
+    const val EV_CHARGE_TIME_REMAINING = 0x11400f43
+    const val EV_CURRENT_BATTERY_CAPACITY = 0x1160030d
+
+    internal val optionalEnergyFields = mapOf(
+        EV_CHARGE_PERCENT_LIMIT to "charge_percent_limit_pct",
+        EV_CHARGE_TIME_REMAINING to "charge_time_remaining_s",
+        EV_CURRENT_BATTERY_CAPACITY to "current_pack_capacity_wh",
+    )
+
     val entries: List<Entry> = listOf(
         // --- Normal tier --------------------------------------------------
         Entry(VehiclePropertyIds.CURRENT_GEAR, Car.PERMISSION_POWERTRAIN),
@@ -33,7 +44,7 @@ object PropertyCatalog {
         Entry(VehiclePropertyIds.PERF_VEHICLE_SPEED, Car.PERMISSION_SPEED),
         Entry(VehiclePropertyIds.PERF_VEHICLE_SPEED_DISPLAY, Car.PERMISSION_SPEED),
         Entry(VehiclePropertyIds.RANGE_REMAINING, Car.PERMISSION_ENERGY),
-    )
+    ) + optionalEnergyFields.keys.map { Entry(it, Car.PERMISSION_ENERGY) }
 
     val dangerousPermissions = listOf(Car.PERMISSION_ENERGY, Car.PERMISSION_SPEED)
 }

@@ -33,6 +33,7 @@ from PySide6.QtCore import QObject, QTimer, Qt, Slot
 from PySide6.QtGui import QGuiApplication
 
 from config.display import DisplayConfig
+from config.settings import DEFAULT_PACK_WH
 from shared.vehicle_data import SharedVehicleData
 from ui.modern.app import ModernDisplayApp
 from ui.modern.backend import ConnectionStatus
@@ -92,7 +93,8 @@ PRESETS = {
     7: {  # Charging — DC tapering
         "is_charging": True, "soc": 49.3, "battery_temp": 32.0,
         "ambient_temp": 14.0, "odometer": 2632,
-        "charge_power_kw": 48.5,
+        "charge_power_kw": 48.5, "charge_port_connected": True,
+        "charge_time_remaining_s": 4620, "charge_percent_limit_pct": 90.0,
         "charge_history": [(10, 148), (20, 150), (30, 145), (40, 130), (49.3, 48.5)],
         "speed": 0, "gear": "P", "power_kw": 0.0,
         "throttle_pct": 0.0, "regen_pct": 0.0, "brake_pct": 0.0,
@@ -102,7 +104,8 @@ PRESETS = {
     8: {  # Charging — peak rate
         "is_charging": True, "soc": 22.0, "battery_temp": 28.0,
         "ambient_temp": 18.0, "odometer": 2632,
-        "charge_power_kw": 153.0,
+        "charge_power_kw": 153.0, "charge_port_connected": True,
+        "charge_time_remaining_s": 1440, "charge_percent_limit_pct": 80.0,
         "charge_history": [(5, 80), (10, 130), (15, 148), (20, 152), (22, 153)],
         "speed": 0, "gear": "P", "power_kw": 0.0,
         "throttle_pct": 0.0, "regen_pct": 0.0, "brake_pct": 0.0,
@@ -335,7 +338,7 @@ def main() -> int:
     app = QGuiApplication(sys.argv)
 
     shared = SharedVehicleData()
-    shared.update(pack_capacity_wh=64000.0)
+    shared.update(pack_capacity_wh=DEFAULT_PACK_WH)
     conn = ConnectionStatus()
     controller = BenchController(shared)
 
@@ -383,7 +386,7 @@ def main() -> int:
                               aaos_stale=False,
                               aaos_last_msg_ts=time.time(),
                               night_mode=False,
-                              pack_capacity_wh=64000.0))
+                              pack_capacity_wh=DEFAULT_PACK_WH))
 
     # ── Simulators ───────────────────────────────────────────────
     if args.charge:

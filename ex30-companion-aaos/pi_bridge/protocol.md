@@ -21,7 +21,7 @@ Frames are UTF-8 JSON objects terminated by a newline. Including that newline, a
 
 ## Backpressure
 
-The telemetry queue holds up to 192 frames and discards its oldest frame on overflow. The navigation publisher separately coalesces changes and renewals to send the latest notification state.
+Each TCP session queues up to 192 telemetry and heartbeat frames. When the queue fills, the producers wait for the writer. New vehicle samples continue to coalesce by property. The next connection starts with a fresh snapshot. The navigation publisher separately coalesces changes and renewals to send the latest notification state.
 
 ## Message types
 
@@ -69,7 +69,7 @@ value per field wins. If nothing changed in the tick, no `state` is sent.
 The `"src": "aaos"` tag is mandatory. Pi receiver uses it to distinguish from
 OBD2-sourced updates and to log into `aaos_bridge_YYYYMMDD.jsonl` separately.
 
-The sender stages all available values after `hello`. Later batches carry changes and the first reading after a property becomes available again. The Pi keeps the last value for fields omitted from a batch.
+The sender stages all available values after `hello`. Later batches carry changes and the first reading after a property becomes available again. The Pi keeps the last value for fields omitted from a batch. If a previously available `charge_time_remaining_s`, `charge_percent_limit_pct` or `current_pack_capacity_wh` becomes unavailable, a delta explicitly carries JSON `null` for that field. A new connection begins with a fresh snapshot of the available properties, including unchanged values. No fields are required to run a receiver from an earlier release.
 
 ### `heartbeat` — when nothing changed for 5s
 
@@ -142,9 +142,7 @@ The first background request is 15 seconds after wake. Unsuccessful attempts ret
 
 ## Field map
 
-These are the only fields the EX30 build grants on API 32. See
-`docs/properties.md` for the per-property tier and for why the rest are
-SDK- or VHAL-blocked.
+Companion discovers each property's configuration on the running head unit. Three energy properties are optional extensions to schema 1. Older senders omit them and an older receiver can ignore them. [Vehicle properties](../docs/properties.md)
 
 The `_aaos` suffix is appended to fields where OBD2 is also a source on the Pi
 side, so the Pi can keep both streams distinct and the UI can show divergence
@@ -161,6 +159,9 @@ if it occurs. Fields without an OBD2 counterpart use the bare name.
 | `GEAR_SELECTION` | `gear_selected` | string | `P`, `R`, `N`, `D`, or `UNKNOWN` |
 | `PARKING_BRAKE_ON` | `parking_brake` | bool | — |
 | `IGNITION_STATE` | `ignition_state` | string | `LOCK`, `OFF`, `ACC`, `ON`, `START`, `UNKNOWN` |
+| `EV_CURRENT_BATTERY_CAPACITY` | `current_pack_capacity_wh` | float or null | positive current usable capacity in Wh |
+| `EV_CHARGE_TIME_REMAINING` | `charge_time_remaining_s` | int or null | estimated seconds to the charge target while plugged in; zero means no estimate |
+| `EV_CHARGE_PERCENT_LIMIT` | `charge_percent_limit_pct` | float or null | user-selected charge target, from 0 to 100 inclusive |
 | `EV_CHARGE_PORT_CONNECTED` | `charge_port_connected` | bool | — |
 | `ENV_OUTSIDE_TEMPERATURE` | `ambient_temp_aaos` | float | °C |
 | `NIGHT_MODE` | `night_mode` | bool | — |
@@ -171,17 +172,9 @@ prefix), not the int. Easier to debug, no version drift if AOSP renumbers.
 `UNKNOWN` covers any int value the AAOS build emits that the app doesn't have
 a name for (forward-compatible — Pi doesn't crash on a future enum addition).
 
-`EV_BATTERY_LEVEL` is shipped as raw Wh deliberately. The Pi already converts
-OBD2 SoC to a percentage using a configured pack capacity; doing the same
-conversion here keeps both sources comparable and lets the Pi own the
-calibration.
+`soc_aaos` carries the remaining energy in Wh. The sender retains `pack_capacity_wh` as the nominal capacity, sampled from the static property and included after each connect. For a head unit exposing current usable capacity, the Pi divides the remaining energy by `current_pack_capacity_wh`. It falls back to the nominal capacity when usable capacity is unavailable.
 
-`pack_capacity_wh` (`INFO_EV_BATTERY_CAPACITY`) lets the Pi auto-calibrate
-the SoC % conversion against the actual car instead of a hardcoded LR/SR
-guess. The property is STATIC: AAOS reads it once at startup with
-`getProperty()` (callbacks don't fire reliably for STATIC properties) and
-includes it in the seed snapshot the bridge emits on every connect. The Pi
-should treat any nonzero value it sees as authoritative for that session.
+Charge duration and the user's configured charge target are independent. A sender can report either. The sender publishes a positive duration once the port is connected and withdraws it on unplug. A valid zero charge target is distinct from an unavailable target. The Pi clears session data on disconnect, and the sender stages the latest readings again after each handshake.
 
 ---
 

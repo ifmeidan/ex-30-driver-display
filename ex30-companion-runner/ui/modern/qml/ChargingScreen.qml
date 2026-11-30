@@ -68,6 +68,16 @@ Item {
         }
     }
 
+    Text {
+        objectName: "chargeTarget"
+        x: 72; y: 378 - baselineOffset
+        visible: vehicle.chargeTargetPct >= 0
+        text: vehicle.chargeTargetPct >= 0 ? "Target " + Number(vehicle.chargeTargetPct.toFixed(2)) + "%" : ""
+        font.family: Theme.displayFont
+        font.pixelSize: 27
+        color: Theme.subtext
+    }
+
     ChargeCurve {
         x: 632; y: 151
         width: 702; height: 162
@@ -100,6 +110,22 @@ Item {
         visible: vehicle.chargePowerAvailable
         font.family: Theme.displayFont
         font.pixelSize: 39
+        color: Theme.subtext
+    }
+    Text {
+        objectName: "chargeRemaining"
+        x: 1510; y: 322 - baselineOffset
+        visible: vehicle.chargeTimeRemainingS > 0
+        text: {
+            if (vehicle.chargeTimeRemainingS <= 0) return ""
+            const minutes = Math.ceil(vehicle.chargeTimeRemainingS / 60)
+            const hours = Math.floor(minutes / 60)
+            const remainder = minutes % 60
+            if (hours === 0) return minutes + " min remaining"
+            return hours + " h" + (remainder ? " " + remainder + " min" : "") + " remaining"
+        }
+        font.family: Theme.displayFont
+        font.pixelSize: 27
         color: Theme.subtext
     }
 }

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import socket
 import threading
@@ -23,6 +24,7 @@ import time
 from datetime import datetime
 from typing import Optional
 
+from config.settings import DEFAULT_PACK_WH
 from shared.vehicle_data import SharedVehicleData
 from aaos_bridge.clock_sync import ClockSyncer
 from aaos_bridge.navigation_display import NavigationDisplay
@@ -31,6 +33,22 @@ logger = logging.getLogger("aaos_bridge")
 
 # A new hello starts a fresh field subscription, independent of the previous session.
 UNKNOWN_LIVE_FIELDS = dict(speed_known=False, range_known=False, gear_known=False, charge_power_known=False)
+
+# Raw observations are scoped to one connection. The dashboard can hold its last
+# known SoC during an outage without combining the old energy and a new capacity.
+EMPTY_BATTERY_SESSION = dict(soc_aaos=None, nominal_pack_capacity_wh=None,
+                             current_pack_capacity_wh=None, charge_port_connected=None,
+                             charge_percent_limit_pct=None, charge_time_remaining_s=None)
+
+# Only these four settings can survive a silence on the same ordered socket.
+# An estimate of remaining time and a past energy sample must be read again.
+BATTERY_SETTINGS = {
+    "pack_capacity_wh": "nominal_pack_capacity_wh",
+    "current_pack_capacity_wh": "current_pack_capacity_wh",
+    "charge_port_connected": "charge_port_connected",
+    "charge_percent_limit_pct": "charge_percent_limit_pct",
+}
+BATTERY_WIRE_FIELDS = BATTERY_SETTINGS.keys() | {"soc_aaos", "charge_time_remaining_s"}
 
 # Whitelist of wire field names the protocol allows in `state.fields`. Anything
 # outside this set is dropped with a warning — the Pi must not let a future
@@ -48,7 +66,10 @@ WIRE_FIELDS = frozenset({
     "charge_port_connected",
     "ambient_temp_aaos",
     "night_mode",
-    "pack_capacity_wh", 
+    "pack_capacity_wh",
+    "current_pack_capacity_wh",
+    "charge_time_remaining_s",
+    "charge_percent_limit_pct",
 })
 
 DEFAULT_PORT = 7878
@@ -74,6 +95,16 @@ AAOS_COVERED_OBD_FIELDS = frozenset({
 })
 
 
+def _nonnegative_number(value: object) -> float | None:
+    if type(value) not in (int, float):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
+
+
 class AaosBridgeReceiver:
     """Threaded TCP receiver. Call start()/stop() from the main thread."""
 
@@ -84,7 +115,7 @@ class AaosBridgeReceiver:
         port: int = DEFAULT_PORT,
         log_dir: str = "logs",
         stale_after_s: float = STALE_AFTER_S,
-        pack_capacity_wh: float = 64000.0,
+        pack_capacity_wh: float = DEFAULT_PACK_WH,
         clock_syncer: Optional[ClockSyncer] = None,
         nav_enabled: bool = False,
         nav_stale_after_s: Optional[float] = None,
@@ -94,7 +125,8 @@ class AaosBridgeReceiver:
         self._port = port
         self._log_dir = log_dir
         self._stale_after_s = stale_after_s
-        self._pack_capacity_wh = pack_capacity_wh
+        self._fallback_pack_wh = _nonnegative_number(pack_capacity_wh) or DEFAULT_PACK_WH
+        self._resume_battery: dict = {}
         self._clock_syncer = clock_syncer if clock_syncer is not None else ClockSyncer()
         self._nav_enabled = nav_enabled
         self._nav_stale_after_s = stale_after_s if nav_stale_after_s is None else nav_stale_after_s
@@ -173,6 +205,8 @@ class AaosBridgeReceiver:
         with self._conn_lock:
             prev = self._active
             self._active = conn
+            self._resume_battery.clear()
+            self._shared.update(**EMPTY_BATTERY_SESSION)
             self._clear_nav()
         if prev is not None:
             logger.info("dropping previous connection in favor of %s", addr)
@@ -209,6 +243,8 @@ class AaosBridgeReceiver:
             with self._conn_lock:
                 if self._active is conn:
                     self._active = None
+                    self._resume_battery.clear()
+                    self._shared.update(**EMPTY_BATTERY_SESSION)
                     self._clear_nav()
             logger.info("disconnected: %s", addr)
 
@@ -247,7 +283,10 @@ class AaosBridgeReceiver:
             # mark the source stale immediately.
             self._clock_syncer.consider(msg.get("ts"))
             self._log_jsonl(msg)
-            self._shared.update(aaos_stale=False, aaos_last_msg_ts=time.time(),
+            reset = EMPTY_BATTERY_SESSION if kind in ("hello", "goodbye") else {}
+            if reset:
+                self._resume_battery.clear()
+            self._shared.update(aaos_stale=False, aaos_last_msg_ts=time.time(), **reset,
                                 **(UNKNOWN_LIVE_FIELDS if kind == "hello" else {}))
 
             if kind == "state":
@@ -299,9 +338,13 @@ class AaosBridgeReceiver:
         unknown = set(fields) - WIRE_FIELDS
         if unknown:
             logger.warning("dropping unknown wire fields: %s", sorted(unknown))
+        if self._resume_battery and clean.keys() & BATTERY_WIRE_FIELDS:
+            # The same TCP connection delivers ordered changes. Its static or
+            # on-change settings may never be resent after a silent interval.
+            clean = self._resume_battery | clean
+            self._resume_battery.clear()
         if clean:
-            self._shared.update(**clean)
-            self._shared.update(**self._canonical_aliases(clean))
+            self._shared.update(**(clean | self._canonical_aliases(clean)))
 
     def _canonical_aliases(self, wire: dict) -> dict:
         """Map wire fields onto the OBD-shared canonical fields with unit
@@ -309,17 +352,48 @@ class AaosBridgeReceiver:
         fresh. Anything not covered here stays in the `_aaos` namespace only."""
         out: dict = {}
 
-        # If this frame carries the static pack capacity, adopt it before
-        # computing soc% so the conversion uses the real car's value rather
-        # than the Settings default. INFO_EV_BATTERY_CAPACITY is STATIC, so
-        # it normally arrives once per connect in the seed snapshot.
-        if "pack_capacity_wh" in wire:
-            try:
-                cap = float(wire["pack_capacity_wh"])
-                if cap > 0:
-                    self._pack_capacity_wh = cap
-            except (TypeError, ValueError):
-                pass
+        if {"soc_aaos", "pack_capacity_wh", "current_pack_capacity_wh"}.intersection(wire):
+            old = self._shared.snapshot()
+            energy = old.soc_aaos
+            nominal = old.nominal_pack_capacity_wh
+            usable = old.current_pack_capacity_wh
+            if "soc_aaos" in wire:
+                energy = _nonnegative_number(wire["soc_aaos"])
+                out["soc_aaos"] = energy
+                if energy is None:
+                    out["soc_known"] = False
+            if "pack_capacity_wh" in wire:
+                nominal = _nonnegative_number(wire["pack_capacity_wh"]) or None
+                out["nominal_pack_capacity_wh"] = nominal
+            if "current_pack_capacity_wh" in wire:
+                usable = _nonnegative_number(wire["current_pack_capacity_wh"]) or None
+                out["current_pack_capacity_wh"] = usable
+
+            nominal_basis = nominal or self._fallback_pack_wh
+            # Keep the nominal trip percentage paired with the nominal capacity
+            # used to compute it until this session supplies a real energy sample.
+            if energy is not None or old.nominal_soc_pct is None:
+                out["pack_capacity_wh"] = nominal_basis
+            elif "pack_capacity_wh" in wire:
+                out["pack_capacity_wh"] = old.pack_capacity_wh
+            if energy is not None:
+                out["soc"] = min(100.0, energy / (usable or nominal_basis) * 100)
+                # Trip baselines predating this feature use nominal capacity. A new
+                # usable-capacity estimate must not look like energy used or charged.
+                out["nominal_soc_pct"] = min(100.0, energy / nominal_basis * 100)
+
+        if "charge_percent_limit_pct" in wire:
+            limit = _nonnegative_number(wire["charge_percent_limit_pct"])
+            out["charge_percent_limit_pct"] = limit if limit is not None and limit <= 100 else None
+        if "charge_time_remaining_s" in wire:
+            secs = wire["charge_time_remaining_s"]
+            out["charge_time_remaining_s"] = secs if type(secs) is int and 0 < secs <= 2_147_483_647 else None
+        if wire.get("charge_port_connected") is False:
+            out["charge_time_remaining_s"] = None
+        elif "charge_time_remaining_s" in out and "charge_port_connected" not in wire:
+            # Unplug can arrive before a final callback from the old charge session.
+            if self._shared.get("charge_port_connected") is False:
+                out["charge_time_remaining_s"] = None
 
         # Speed: the displayed value comes ONLY from the dash-calibrated
         # `speed_display_aaos`, so the screen always matches the car's own
@@ -338,12 +412,6 @@ class AaosBridgeReceiver:
             except (TypeError, ValueError):
                 pass
 
-        if "soc_aaos" in wire and self._pack_capacity_wh > 0:
-            try:
-                pct = float(wire["soc_aaos"]) / self._pack_capacity_wh * 100.0
-                out["soc"] = max(0.0, min(100.0, pct))
-            except (TypeError, ValueError):
-                pass
         if "ambient_temp_aaos" in wire:
             try:
                 out["ambient_temp"] = float(wire["ambient_temp_aaos"])
@@ -410,7 +478,13 @@ class AaosBridgeReceiver:
                 last = self._shared.get("aaos_last_msg_ts")
                 if last and time.time() - last > self._stale_after_s:
                     if not self._shared.get("aaos_stale"):
-                        self._shared.update(aaos_stale=True)
+                        if not self._resume_battery:
+                            last_battery = self._shared.snapshot()
+                            self._resume_battery = {
+                                wire: value for wire, attr in BATTERY_SETTINGS.items()
+                                if (value := getattr(last_battery, attr)) is not None
+                            }
+                        self._shared.update(aaos_stale=True, **EMPTY_BATTERY_SESSION)
                         self._clear_nav()
                         logger.info("AAOS source marked stale (>%.0fs idle)", self._stale_after_s)
                 if self._nav_last_ts > 0.0 and (time.monotonic() - self._nav_last_ts) > self._nav_stale_after_s:
@@ -448,7 +522,7 @@ def _main() -> int:
             time.sleep(5)
             snap = shared.snapshot()
             logger.info(
-                "snapshot stale=%s gear=%r speed_aaos=%.2f soc_aaos=%.0fWh",
+                "snapshot stale=%s gear=%r speed_aaos=%.2f soc_aaos=%rWh",
                 snap.aaos_stale, snap.gear, snap.speed_aaos, snap.soc_aaos,
             )
     except KeyboardInterrupt:

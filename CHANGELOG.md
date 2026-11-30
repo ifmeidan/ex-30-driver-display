@@ -6,6 +6,13 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
+### Companion 1.0.10 (build 28) · planned closed beta
+
+- The Pi uses remaining battery energy divided by the vehicle's current usable capacity. Where the car only provides nominal capacity, the Pi uses that reading. Before either reading is available the default is 66,000 Wh.
+- The Pi records both reported capacities in Wh and their difference. A charge target and an estimated time remaining appear on the charging screen when the car supplies them. Both are read-only. [Battery capacity history](SETUP.md#battery-capacity-history)
+
+### Pi dashboard
+
 - The Pi speed digits are smaller. The brake and power gauges sit equally far from the speed center, and the parked trip panel is vertically centered between the clock and footer.
 - On the Pi drive screen, long Maps instructions wrap and up to two additional lines can show a following maneuver or arrival estimate supplied by the notification. When Maps exits guidance, the drive screen clears its route text and artwork, including recurring app-status or road-only posts. Selecting P shows the parked trip totals, with space for wide consumption readings. [Before and after](ex30-companion-runner/docs/dashboard_comparison/README.md)
 

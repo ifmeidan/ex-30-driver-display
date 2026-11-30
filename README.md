@@ -1,6 +1,6 @@
 # EX30 Driver Display
 
-A Raspberry Pi drives an 8.8″ display behind the Volvo EX30’s steering wheel. It combines read-only OBD2 measurements with speed, range, gear and optional Google Maps guidance sent over local Wi-Fi by EX30 Companion on the car’s Android Automotive head unit. [Setup guide](SETUP.md) · [Version 1.0.9 release notes](CHANGELOG.md)
+A Raspberry Pi drives an 8.8″ display behind the Volvo EX30’s steering wheel. It combines read-only OBD2 measurements with speed, range, gear and optional Google Maps guidance sent over local Wi-Fi by EX30 Companion on the car’s Android Automotive head unit. [Setup guide](SETUP.md) · [Version history](CHANGELOG.md)
 
 ![Driving at 72 km/h with 68% battery and a right exit in 0.6 mi for Shoreline Blvd](ex30-companion-runner/docs/screenshots/v1.0.9/drive-day-freeway-exit.png)
 
@@ -12,7 +12,7 @@ The 1920 × 480 drive screen puts the battery and range on the left, speed and g
 
 | Charging | Critical battery temperature |
 |---|---|
-| ![68.4% charge, measured charging curve and 84 kW](ex30-companion-runner/docs/screenshots/v1.0.9/charging-night-curve.png) | ![62 °C pack warning with driving speed, charge level and gear visible](ex30-companion-runner/docs/screenshots/v1.0.9/drive-critical-battery-temperature.png) |
+| ![Charging at 65%, with a vehicle target of 80% and 1 h 17 min remaining](ex30-companion-runner/docs/screenshots/closed-beta/charging-target-time.png) | ![62 °C pack warning with driving speed, charge level and gear visible](ex30-companion-runner/docs/screenshots/v1.0.9/drive-critical-battery-temperature.png) |
 
 Selecting P opens the trip summary. Plugging in shows the charging curve and live power. Above 50 °C the pack temperature indicator pulses amber. Above 60 °C a centered warning keeps the driving or charging readings visible. [Dashboard and temperature warning screens](ex30-companion-runner/docs/modern_ui.md)
 
@@ -38,7 +38,7 @@ What the project set out to do, and where each item landed:
 | Gear (PRND), parking brake, ignition | ✅ live (AAOS) |
 | Odometer, ambient temperature | ✅ live (OBD2 / AAOS) |
 | Trip computer (distance, kWh, efficiency, regen, range-to-10 %) | ✅ live, persists across power cycles |
-| Charging screen with live kW + charging curve | ✅ live, auto-switches on plug-in |
+| Charging screen | Live kW, charging curve, and the vehicle's charge target and time estimate when available |
 | Day / night theme | ✅ live (follows the car's own `NIGHT_MODE`) |
 | Google Maps guidance | The Pi’s drive screen shows the current notification’s distance, road, ETA and artwork when Maps supplies them. The parked screen shows trip and session totals. [Setup and upgrade instructions](SETUP.md#share-google-maps-navigation) |
 | TPMS (4 wheels) | ✅ read out successfully during research; not on-screen |
@@ -73,7 +73,7 @@ flowchart LR
 Two independent data paths feed one shared model:
 
 - **AAOS companion app** ([`ex30-companion-aaos/`](ex30-companion-aaos/))
-  reads 13 vehicle properties through the public `android.car` API and
+  reads up to 16 vehicle properties through the public `android.car` API and
   streams them over the Pi's own WiFi access point. It is the live source
   for speed, SoC, range, gear, charging state, and day/night — the values
   the head unit itself trusts.
@@ -88,14 +88,14 @@ Two independent data paths feed one shared model:
 |---|---|---|
 | Speed | AAOS `PERF_VEHICLE_SPEED_DISPLAY` | numeral blanks to `–` — no OBD2 fallback, deliberately (see below) |
 | Power / regen gauge + session energy | AAOS battery power | OBD2 takes over automatically (HV V×I, polled in the background as a hot standby) |
-| SoC % | AAOS (Wh → % via pack capacity) | last value holds — a confirmed OBD2 SoC DID exists but is registered dormant, not polled |
+| SoC % | AAOS remaining Wh divided by current usable capacity, with nominal capacity as fallback | last value holds; the OBD2 SoC PID is dormant |
 | Range to 0% | AAOS | shown as a dash |
 | Gear, parking brake, ignition | AAOS | last value holds |
 | Day / night theme | AAOS `NIGHT_MODE` | falls back to the local clock |
 | Ambient temperature | AAOS | last reading remains available while OBD is connected |
 | Brake gauge | OBD2 (4-channel multi-DID) | unaffected — always OBD2 |
 | HV battery temperature, odometer | OBD2 | measured independently. A disconnected OBD link or a temperature older than 60 seconds clears the temperature and its alert |
-| Charging screen and power | AAOS charge port + battery power | holds the charging screen, blanks kW and pauses the curve |
+| Charging screen | AAOS charge port, battery power, charge target and time remaining | holds the charging screen, blanks kW, hides the target and time, and pauses the curve |
 
 While the bridge is fresh, the OBD2 poller suppresses its own writes for
 AAOS-covered fields so the two sources never fight over the same value.

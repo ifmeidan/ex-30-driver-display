@@ -50,7 +50,7 @@ constants used in `properties.md`; the snippet mirrors the app's actual
 | `CAR_EXTERIOR_ENVIRONMENT` | Normal | install | outside temp, night mode |
 | `CAR_ENERGY_PORTS` | Normal | install | charge-port connection |
 | `CAR_INFO` | Normal | install | battery pack capacity |
-| `CAR_ENERGY` | Dangerous | runtime | battery energy, instantaneous charge rate and range |
+| `CAR_ENERGY` | Dangerous | runtime | remaining energy, current usable capacity, charge rate, range, charge target and time remaining |
 | `CAR_SPEED` | Dangerous | runtime | speed (raw + display-calibrated) |
 
 ## Wi-Fi setup and SSID access

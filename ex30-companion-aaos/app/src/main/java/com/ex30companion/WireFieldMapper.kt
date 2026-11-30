@@ -12,9 +12,10 @@ import android.car.VehiclePropertyIds
  */
 object WireFieldMapper {
 
-    data class Wire(val field: String, val value: Any)
+    data class Wire(val field: String, val value: Any?)
 
     fun map(propertyId: Int, raw: Any?): Wire? {
+        PropertyCatalog.optionalEnergyFields[propertyId]?.let { return Wire(it, raw) }
         if (raw == null) return null
         return when (propertyId) {
             VehiclePropertyIds.PERF_VEHICLE_SPEED ->

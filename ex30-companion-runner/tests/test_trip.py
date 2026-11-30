@@ -21,10 +21,10 @@ import os
 
 import pytest
 
-from ui.trip import TripTracker, DEFAULT_PACK_WH, MIN_KM_FOR_EFFICIENCY
+from ui.trip import TripTracker, MIN_KM_FOR_EFFICIENCY
 
 
-PACK_WH = 64_000.0  # EX30 Long Range
+PACK_WH = 64_000.0  # Explicit capacity supplied by the test frames.
 
 
 def _state_file(tmp_path) -> str:
@@ -126,9 +126,8 @@ def test_pack_capacity_defaults_when_zero(tmp_path):
     m = tracker.update(
         **_frame(odometer=10_050, soc=87.5, pack_capacity_wh=0.0)
     )
-    # Falls back to DEFAULT_PACK_WH (64 kWh) and still computes.
-    expected_kwh = 0.125 * DEFAULT_PACK_WH / 1000.0
-    assert m.kwh_used == pytest.approx(expected_kwh)
+    # A 12.5 percentage point drop on the 66 kWh fallback uses 8.25 kWh.
+    assert m.kwh_used == pytest.approx(8.25)
 
 
 # --- regen tracking -----------------------------------------------------
@@ -334,3 +333,20 @@ def test_charge_end_persists_new_baseline(tmp_path):
     assert on_disk["start_odo"] == 10_050
     assert on_disk["start_soc"] == 100.0
     assert on_disk["trip_regen_kwh"] == 0.0
+
+
+def test_existing_nominal_trip_baseline_and_usable_reserve(tmp_path):
+    path = _state_file(tmp_path)
+    before_upgrade = TripTracker(path)
+    before_upgrade.update(**_frame(odometer=10_000, soc=70, pack_capacity_wh=66_000))
+    after_upgrade = TripTracker(path)
+    energy = 41_665
+    nominal_soc = energy / 66_000 * 100
+    frame = _frame(odometer=10_010, soc=nominal_soc, pack_capacity_wh=66_000)
+    result = after_upgrade.update(**frame, usable_capacity_wh=64_100)
+    lower_estimate = after_upgrade.update(**frame, usable_capacity_wh=64_080)
+    assert result.kwh_used == lower_estimate.kwh_used == pytest.approx(4.535)
+    assert after_upgrade.baseline[:2] == (10_000, 70)
+    assert result.range_to_10_km == pytest.approx((41.665 - 6.410) * 100 / result.efficiency_kwh_per_100km)
+    assert lower_estimate.range_to_10_km > result.range_to_10_km
+    assert after_upgrade.update(**frame, soc_available=False).kwh_used is None

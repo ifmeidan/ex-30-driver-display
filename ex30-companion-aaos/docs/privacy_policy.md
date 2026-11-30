@@ -1,6 +1,6 @@
 # Privacy Policy — EX30 Companion
 
-**Last updated**: 29 November 2026
+**Last updated**: 30 November 2026
 
 EX30 Companion ("the app") is a free, open-source companion app for the
 Raspberry Pi EX30 driver display project. This policy describes what data the
@@ -25,7 +25,7 @@ and includes:
 - Parking brake state
 - Outside temperature, night-mode flag
 - EV battery level (state of charge), battery capacity, instantaneous charge
-  rate, range remaining
+  rate, range remaining, current usable capacity, charge target and time remaining where available
 - Charge-port connection state
 - Ignition state
 
@@ -63,6 +63,8 @@ software.
   reporter, and no telemetry of any kind.
 - Vehicle telemetry and Maps guidance are processed in memory.
 
+The paired Raspberry Pi can record local vehicle telemetry over time. Its drive CSV includes the car's reported nominal and current usable battery capacities and their difference. Unavailable readings are left empty.
+
 ## What the app does **not** do
 
 - It is **read-only**: the app never calls any property write API on the
@@ -84,9 +86,9 @@ purpose stated:
 | `android.car.permission.CAR_POWERTRAIN` | Read gear position, parking brake and ignition. |
 | `android.car.permission.CAR_EXTERIOR_ENVIRONMENT` | Read outside temperature, night mode. |
 | `android.car.permission.CAR_ENERGY_PORTS` | Read charge-port connection state. |
-| `android.car.permission.CAR_ENERGY` | Read battery level, charge rate, range. |
+| `android.car.permission.CAR_ENERGY` | Read remaining energy, usable capacity, charge rate, range, charge target and time remaining. |
 | `android.car.permission.CAR_SPEED` | Read vehicle speed. |
-| `android.car.permission.CAR_INFO` | Read battery pack capacity (used to compute SoC %). |
+| `android.car.permission.CAR_INFO` | Read nominal battery capacity for capacity history and fallback SoC. |
 | `android.permission.INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` | Check whether WiFi is enabled and open the bridge socket on WiFi to the user's local receiver. |
 | `android.permission.CHANGE_NETWORK_STATE` | Keep a Wi-Fi network available for the bridge. |
 | `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `ACCESS_BACKGROUND_LOCATION` *(optional, named Wi-Fi profiles)* | Android gates the connected network name behind precise location access. Companion compares that name with the configured Pi network, including while the activity is closed. It does not request geographic coordinates. |

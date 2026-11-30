@@ -1,12 +1,10 @@
 # EX30 Companion for Android Automotive
 
-EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle properties and optional Google Maps notifications over local Wi-Fi to the Raspberry Pi driver display. Testers install the app through the car’s Google Play closed testing track. [Driver display](../README.md) · [Setup](../SETUP.md) · [Version 1.0.9 release notes](../CHANGELOG.md)
+EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle properties and optional Google Maps notifications over local Wi-Fi to the Raspberry Pi driver display. Testers install the app through the car’s Google Play closed testing track. [Driver display](../README.md) · [Setup](../SETUP.md) · [Version history](../CHANGELOG.md)
 
 ## What it does
 
-- Subscribes to 13 vehicle properties (speed, SoC, battery power, range,
-  gear, ignition, parking brake, charge port, ambient temperature, night
-  mode, pack capacity) via `CarPropertyManager`. The catalog with
+- Subscribes to up to 16 vehicle properties via `CarPropertyManager`. Readings include speed, remaining battery energy, power, range, gear, ignition, parking brake, charge port, ambient temperature, night mode, nominal and current usable capacity, charge target and estimated charge time. The catalog with
   per-property status lives in
   [`docs/properties.md`](docs/properties.md).
 - Streams them as line-delimited JSON over TCP to the Pi at `:7878` —

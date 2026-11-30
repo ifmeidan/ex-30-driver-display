@@ -45,11 +45,9 @@ class BridgeClient(
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val sendQueue = Channel<String>(capacity = QUEUE_CAPACITY)
     // Ordered, generation-checked publisher for `type: "nav"` frames so
     // renewals, changes, and reconnect seeds never reorder an older cue after a newer one.
     private val navPublisher = NavFramePublisher()
-    private val vehicleFields = PendingVehicleFields()
     // Serializes direct writes (hello / goodbye / synthetic parked frame)
     // against the queued writer, so two threads can't interleave bytes
     // mid-line and corrupt both frames.
@@ -67,10 +65,7 @@ class BridgeClient(
         }
         started = true
         wifi.start(!parked, userInitiated = reconnect)
-        scope.launch { VehicleStateRepository.state.collect { vehicleFields.stageLatest() } }
         scope.launch { observeNavigation() }
-        scope.launch { runCoalescer() }
-        scope.launch { runHeartbeat() }
         scope.launch { runConnectionLoop() }
         scope.launch { observeParked(parked) }
     }
@@ -110,17 +105,11 @@ class BridgeClient(
                     finishSocket(socket, "parked_" + st.reason, screenOff = st.reason == "screen_off")
                 }
                 withContext(Dispatchers.Main.immediate) { wifi.setAwake(false) }
-                drainQueue()
+                navPublisher.clearPending()
             } else {
                 withContext(Dispatchers.Main.immediate) { wifi.setAwake(true) }
             }
         }
-    }
-
-    private fun drainQueue() {
-        while (sendQueue.tryReceive().isSuccess) { /* drop stale frames */ }
-        navPublisher.clearPending()
-        vehicleFields.drain()
     }
 
     /**
@@ -170,22 +159,21 @@ class BridgeClient(
 
     // --- Coalescer ----------------------------------------------------------
 
-    private suspend fun runCoalescer() {
+    private suspend fun runCoalescer(vehicleFields: PendingVehicleFields, sendQueue: Channel<String>) {
         while (scope.isActive) {
             delay(TICK_MS)
-            val drained = vehicleFields.drain()
-            if (drained.isEmpty()) continue
-            val frame = JSONObject().apply {
-                put("type", "state")
-                put("ts", System.currentTimeMillis())
-                put("src", "aaos")
-                put("fields", JSONObject(drained))
+            vehicleFields.enqueueBatch(sendQueue) { fields ->
+                JSONObject().apply {
+                    put("type", "state")
+                    put("ts", System.currentTimeMillis())
+                    put("src", "aaos")
+                    put("fields", JSONObject(fields))
+                }.toString()
             }
-            enqueue(frame.toString())
         }
     }
 
-    private suspend fun runHeartbeat() {
+    private suspend fun runHeartbeat(sendQueue: Channel<String>) {
         while (scope.isActive) {
             delay(HEARTBEAT_CHECK_MS)
             if (socketRef.get() == null) continue
@@ -195,18 +183,8 @@ class BridgeClient(
                     put("type", "heartbeat")
                     put("ts", System.currentTimeMillis())
                 }
-                enqueue(frame.toString())
+                sendQueue.send(frame.toString())
             }
-        }
-    }
-
-    private fun enqueue(line: String) {
-        // Drop-oldest on overflow keeps memory bounded if the socket stalls.
-        while (true) {
-            val result = sendQueue.trySend(line)
-            if (result.isSuccess) return
-            if (result.isClosed) return
-            if (sendQueue.tryReceive().getOrNull() == null) return
         }
     }
 
@@ -256,7 +234,7 @@ class BridgeClient(
             writeHello(socket)
             connected = true
             withContext(Dispatchers.Main.immediate) { wifi.connected(route) }
-            seedInitialSnapshot()
+            seedNavigation()
             writeUntilDisconnected(socket)
         } catch (_: IOException) {
             // Lost route or Pi not listening yet.
@@ -268,6 +246,16 @@ class BridgeClient(
 
     // Traffic is car-to-Pi. Reading EOF observes a closed peer even between telemetry writes.
     private suspend fun writeUntilDisconnected(socket: Socket) = coroutineScope {
+        // A fresh queue and baseline for each socket prevent an earlier connection's
+        // buffered capacities or charge estimates from preceding the current snapshot.
+        val sendQueue = Channel<String>(capacity = QUEUE_CAPACITY)
+        val fields = PendingVehicleFields()
+        fields.stageLatest(resendAll = true)
+        val telemetry = launch {
+            launch { VehicleStateRepository.state.collect { fields.stageLatest() } }
+            launch { runHeartbeat(sendQueue) }
+            runCoalescer(fields, sendQueue)
+        }
         val reader = launch(Dispatchers.IO) {
             try {
                 val input = socket.getInputStream()
@@ -280,11 +268,13 @@ class BridgeClient(
             }
         }
         try {
-            runWriter(socket)
+            runWriter(socket, sendQueue)
         } finally {
             // Unblock the peer watcher if the writer or this coroutine stopped first.
             releaseSocket(socket)
             reader.cancel()
+            telemetry.cancel()
+            sendQueue.cancel()
         }
     }
 
@@ -294,7 +284,7 @@ class BridgeClient(
 
     private fun writeHello(socket: Socket) {
         val subscribed = JSONArray().apply {
-            for ((id, sample) in VehicleStateRepository.state.value) {
+            for ((id, sample) in VehicleStateRepository.wireSnapshot()) {
                 WireFieldMapper.map(id, sample.value)?.let { put(it.field) }
             }
         }
@@ -309,13 +299,7 @@ class BridgeClient(
         lastSentMs = System.currentTimeMillis()
     }
 
-    /**
-     * On (re)connect, restage every currently-known OK value so the next
-     * coalescer tick emits a full snapshot — the Pi must not be left
-     * inferring state from delta frames it never received.
-     */
-    private fun seedInitialSnapshot() {
-        vehicleFields.stageLatest(resendAll = true)
+    private fun seedNavigation() {
         // Discard any pre-connect nav frame and stage only the single latest
         // validated state after `hello` (including an inactive state when no route is active).
         navPublisher.clearPending()
@@ -336,7 +320,7 @@ class BridgeClient(
         }
     }
 
-    private suspend fun runWriter(socket: Socket) = withContext(Dispatchers.IO) {
+    private suspend fun runWriter(socket: Socket, sendQueue: Channel<String>) = withContext(Dispatchers.IO) {
         val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
         while (true) {
             val navLine = navPublisher.pollLine()
@@ -409,7 +393,7 @@ class BridgeClient(
         private const val HEARTBEAT_IDLE_MS = 5_000L
         private const val NAV_RENEW_MS = 5_000L
         private const val CONNECT_TIMEOUT_MS = 3_000
-        // ~2s of 30Hz frames of headroom for a brief socket stall.
+        // Bound per-connection storage; the vehicle collector can coalesce while the writer stalls.
         private const val QUEUE_CAPACITY = 192
         // Parked-mode: how long to let the coalescer/writer flush the final
         // ignition frame before goodbye + hangup. Several coalescer ticks.

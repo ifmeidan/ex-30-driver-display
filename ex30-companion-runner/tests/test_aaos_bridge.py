@@ -50,19 +50,18 @@ def _wait_until(predicate, timeout=2.0, interval=0.05):
 
 def test_state_frame_updates_shared_data(receiver):
     shared, _, port, _ = receiver
-    _send(port, [
-        {"type": "hello", "ts": 1, "app_version": "0.1.0",
-         "schema_version": 1, "fields_subscribed": ["gear"]},
-        {"type": "state", "ts": 2, "src": "aaos", "fields": {
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        _wire(sock, {"type": "hello", "ts": 1, "app_version": "0.1.0",
+                     "schema_version": 1, "fields_subscribed": ["gear"]})
+        _wire(sock, {"type": "state", "ts": 2, "src": "aaos", "fields": {
             "gear": "D",
             "parking_brake": False,
             "speed_aaos": 13.4,
             "soc_aaos": 32500.0,
             "ignition_state": "ON",
-        }},
-    ])
-    assert _wait_until(lambda: shared.snapshot().gear == "D")
-    snap = shared.snapshot()
+        }})
+        assert _wait_until(lambda: shared.snapshot().gear == "D")
+        snap = shared.snapshot()
     assert snap.gear == "D"
     assert snap.parking_brake is False
     assert abs(snap.speed_aaos - 13.4) < 1e-6
@@ -105,29 +104,17 @@ def test_display_speed_is_the_only_speed_source(tmp_path):
         rec.stop()
 
 
-def test_pack_capacity_calibrates_soc(tmp_path):
-    """INFO_EV_BATTERY_CAPACITY arriving in the seed snapshot should
-    re-calibrate the SoC % conversion away from the Settings default."""
-    shared = SharedVehicleData()
-    port = _free_port()
-    # Constructor default 64 kWh; the wire frame will override it to 51 kWh
-    # (Standard Range), so 25 500 Wh should read as 50% — not 39.8%.
-    rec = AaosBridgeReceiver(shared, host="127.0.0.1", port=port,
-                             log_dir=str(tmp_path), stale_after_s=999.0,
-                             pack_capacity_wh=64000.0)
-    rec.start()
-    time.sleep(0.1)
-    try:
-        _send(port, [
-            {"type": "state", "ts": 1, "src": "aaos", "fields": {
-                "pack_capacity_wh": 51000.0,
-                "soc_aaos": 25500.0,
-            }},
-        ])
-        assert _wait_until(lambda: shared.snapshot().pack_capacity_wh == 51000.0)
-        assert abs(shared.snapshot().soc - 50.0) < 1e-3
-    finally:
-        rec.stop()
+def test_pack_capacity_calibrates_soc(receiver):
+    shared, _, port, _ = receiver
+    _send(port, [{"type": "state", "ts": 1, "fields": {"soc_aaos": 33_000}}])
+    assert _wait_until(lambda: shared.snapshot().soc == 50.0)
+
+    _send(port, [{"type": "state", "ts": 2, "fields": {
+        "pack_capacity_wh": 51_000,
+        "soc_aaos": 38_250,
+    }}])
+    assert _wait_until(lambda: shared.snapshot().soc == 75.0)
+    assert shared.snapshot().pack_capacity_wh == 51_000
 
 
 def test_charge_port_connected_sets_is_charging(tmp_path):
@@ -170,16 +157,15 @@ def test_canonical_aliases_are_written(tmp_path):
     rec.start()
     time.sleep(0.1)
     try:
-        _send(port, [
-            {"type": "state", "ts": 1, "src": "aaos", "fields": {
+        with socket.create_connection(("127.0.0.1", port)) as sock:
+            _wire(sock, {"type": "state", "ts": 1, "src": "aaos", "fields": {
                 "speed_display_aaos": 27.7778,   # 100 km/h (drives display)
                 "speed_aaos": 10.0,              # 36 km/h raw — diagnostics only
                 "soc_aaos": 32000.0,             # 50% of 64 kWh
                 "ambient_temp_aaos": 18.5,
-            }},
-        ])
-        assert _wait_until(lambda: shared.snapshot().speed == 100)
-        snap = shared.snapshot()
+            }})
+            assert _wait_until(lambda: shared.snapshot().speed == 100)
+            snap = shared.snapshot()
         assert snap.speed == 100                  # km/h, int — from display, not raw
         assert abs(snap.soc - 50.0) < 1e-3        # %
         assert abs(snap.ambient_temp - 18.5) < 1e-6

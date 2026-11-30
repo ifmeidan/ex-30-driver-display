@@ -3,6 +3,10 @@
 from dataclasses import dataclass, field
 
 
+# Nominal capacity reported by INFO_EV_BATTERY_CAPACITY on the EX30 Long Range.
+DEFAULT_PACK_WH = 66_000.0
+
+
 @dataclass
 class BluetoothConfig:
     """Bluetooth connection settings for the vLinker MC+."""
@@ -62,9 +66,7 @@ class Settings:
     standby: StandbyConfig = field(default_factory=StandbyConfig)
     log_dir: str = "logs"
     debug: bool = False
-    # EX30 Long Range usable pack capacity. Used by the AAOS bridge to
-    # convert raw Wh from VHAL into a display % SoC. Override for the
-    # Standard Range (~51 kWh) or any future capacity.
-    pack_capacity_wh: float = 64000.0
+    # Capacity used at startup until AAOS reports the vehicle's own value.
+    pack_capacity_wh: float = DEFAULT_PACK_WH
     # Opt-in handling for AAOS Maps notification presentation frames.
     aaos_nav_enabled: bool = False

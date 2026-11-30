@@ -253,3 +253,34 @@ Start guidance in Google Maps. The Pi drive screen shows the distance, road, ETA
 | Values look stale | Only the power/regen gauge falls back to OBD2 when the bridge is stale; SoC retains its last reading, ambient remains available while OBD is connected, and the car’s range shows a dash. Brake, battery temp and odometer are always OBD2 |
 
 The Pi records connection events and vehicle telemetry in `logs/aaos_bridge_YYYYMMDD.jsonl`. The current Maps notification stays in memory and is excluded from Pi logs and drive CSVs.
+
+### Battery capacity history
+
+Companion 1.0.10 and the matching Pi runner can be installed in either order. Both continue to use bridge schema 1. An older sender provides nominal capacity and the usual dashboard fields. An older runner continues its nominal-capacity calculation and may log warnings for the three optional fields it ignores. Update both ends for usable-capacity SoC, the vehicle's charge target and its remaining charging time.
+
+The bridge JSONL records the car's reported `pack_capacity_wh` (nominal) and `current_pack_capacity_wh` (current usable) with the original event timestamps. JSON `null` clears an optional reading that became unavailable. A charge-time value of zero means there is no active estimate. Partial frames often contain just one changed field. The drive CSV combines the latest readings from the connected car. Its three appended columns contain nominal Wh, usable Wh and the signed difference (nominal minus usable). Missing or stale readings leave the corresponding cells empty. Existing drive files retain their original headers.
+
+From `ex30-companion-runner`, this command prints the changes recorded in each drive. It skips older files that lack the capacity columns.
+
+```sh
+python3 - <<'PY'
+import csv
+from pathlib import Path
+
+print("Pi time,nominal Wh,usable Wh,gap Wh")
+for path in sorted(Path("logs/drives").glob("drive_*.csv")):
+    previous = None
+    with path.open() as stream:
+        reader = csv.DictReader(stream)
+        keys = ("nominal_pack_capacity_wh", "current_pack_capacity_wh", "capacity_gap_wh")
+        if not set(keys).issubset(reader.fieldnames or []):
+            continue
+        for row in reader:
+            values = tuple(row[key] for key in keys)
+            if all(values) and values != previous:
+                print(",".join((row["timestamp"], *values)))
+            previous = values
+PY
+```
+
+The ratio of current usable to nominal capacity describes what the vehicle reports at that moment. Android's definition allows current usable capacity to reflect both aging and temperature. Use comparable conditions when looking for a long-term trend. [Android vehicle property reference](https://developer.android.com/reference/android/car/VehiclePropertyIds#EV_CURRENT_BATTERY_CAPACITY)
