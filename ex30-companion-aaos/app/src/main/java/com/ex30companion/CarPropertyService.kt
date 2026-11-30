@@ -49,6 +49,9 @@ class CarPropertyService(private val context: Context) {
             if (entry.propertyId in KEEP_WHILE_PARKED) continue
             if (nowParked) {
                 try { mgr.unregisterCallback(callback, entry.propertyId) } catch (_: Throwable) {}
+                if (entry.propertyId in PropertyCatalog.optionalEnergyFields) {
+                    VehicleStateRepository.updateFromVehicle(entry.propertyId, null)
+                }
             } else {
                 register(mgr, entry)
             }
@@ -70,6 +73,8 @@ class CarPropertyService(private val context: Context) {
         car = null
         manager = null
         waitingForPermission.clear()
+        VehicleStateRepository.updateFromVehicle(android.car.VehiclePropertyIds.EV_CHARGE_PORT_CONNECTED, null)
+        PropertyCatalog.optionalEnergyFields.keys.forEach { VehicleStateRepository.updateFromVehicle(it, null) }
     }
 
     private fun register(mgr: CarPropertyManager, entry: PropertyCatalog.Entry) {
@@ -128,6 +133,7 @@ class CarPropertyService(private val context: Context) {
         }
 
         override fun onErrorEvent(propId: Int, zone: Int) {
+            if (manager == null || (parked && propId !in KEEP_WHILE_PARKED)) return
             VehicleStateRepository.updateFromVehicle(propId, null)
         }
     }
@@ -151,6 +157,7 @@ class CarPropertyService(private val context: Context) {
             android.car.VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE to 30f,
             android.car.VehiclePropertyIds.EV_BATTERY_LEVEL to 0.5f,
             android.car.VehiclePropertyIds.RANGE_REMAINING to 0.5f,
+            PropertyCatalog.EV_CHARGE_TIME_REMAINING to 0.5f,
             android.car.VehiclePropertyIds.ENV_OUTSIDE_TEMPERATURE to 0.5f,
         )
     }
