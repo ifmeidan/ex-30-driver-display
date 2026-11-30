@@ -21,10 +21,10 @@ import os
 
 import pytest
 
-from ui.trip import TripTracker, DEFAULT_PACK_WH, MIN_KM_FOR_EFFICIENCY
+from ui.trip import TripTracker, MIN_KM_FOR_EFFICIENCY
 
 
-PACK_WH = 64_000.0  # EX30 Long Range
+PACK_WH = 64_000.0  # Explicit capacity supplied by the test frames.
 
 
 def _state_file(tmp_path) -> str:
@@ -126,9 +126,8 @@ def test_pack_capacity_defaults_when_zero(tmp_path):
     m = tracker.update(
         **_frame(odometer=10_050, soc=87.5, pack_capacity_wh=0.0)
     )
-    # Falls back to DEFAULT_PACK_WH (64 kWh) and still computes.
-    expected_kwh = 0.125 * DEFAULT_PACK_WH / 1000.0
-    assert m.kwh_used == pytest.approx(expected_kwh)
+    # A 12.5 percentage point drop on the 66 kWh fallback uses 8.25 kWh.
+    assert m.kwh_used == pytest.approx(8.25)
 
 
 # --- regen tracking -----------------------------------------------------

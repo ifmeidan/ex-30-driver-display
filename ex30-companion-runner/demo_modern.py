@@ -33,6 +33,7 @@ from PySide6.QtCore import QObject, QTimer, Qt, Slot
 from PySide6.QtGui import QGuiApplication
 
 from config.display import DisplayConfig
+from config.settings import DEFAULT_PACK_WH
 from shared.vehicle_data import SharedVehicleData
 from ui.modern.app import ModernDisplayApp
 from ui.modern.backend import ConnectionStatus
@@ -335,7 +336,7 @@ def main() -> int:
     app = QGuiApplication(sys.argv)
 
     shared = SharedVehicleData()
-    shared.update(pack_capacity_wh=64000.0)
+    shared.update(pack_capacity_wh=DEFAULT_PACK_WH)
     conn = ConnectionStatus()
     controller = BenchController(shared)
 
@@ -383,7 +384,7 @@ def main() -> int:
                               aaos_stale=False,
                               aaos_last_msg_ts=time.time(),
                               night_mode=False,
-                              pack_capacity_wh=64000.0))
+                              pack_capacity_wh=DEFAULT_PACK_WH))
 
     # ── Simulators ───────────────────────────────────────────────
     if args.charge:

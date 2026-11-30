@@ -42,11 +42,10 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
+from config.settings import DEFAULT_PACK_WH
+
 logger = logging.getLogger(__name__)
 
-# Fallback when AAOS hasn't pushed INFO_EV_BATTERY_CAPACITY yet. Matches the
-# Settings default for the EX30 Long Range usable pack.
-DEFAULT_PACK_WH = 64000.0
 # Minimum trip distance before efficiency stabilizes enough to display.
 MIN_KM_FOR_EFFICIENCY = 1.0
 # Default location for the persisted baseline.

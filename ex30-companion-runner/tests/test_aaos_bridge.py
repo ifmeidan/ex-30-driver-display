@@ -105,29 +105,17 @@ def test_display_speed_is_the_only_speed_source(tmp_path):
         rec.stop()
 
 
-def test_pack_capacity_calibrates_soc(tmp_path):
-    """INFO_EV_BATTERY_CAPACITY arriving in the seed snapshot should
-    re-calibrate the SoC % conversion away from the Settings default."""
-    shared = SharedVehicleData()
-    port = _free_port()
-    # Constructor default 64 kWh; the wire frame will override it to 51 kWh
-    # (Standard Range), so 25 500 Wh should read as 50% — not 39.8%.
-    rec = AaosBridgeReceiver(shared, host="127.0.0.1", port=port,
-                             log_dir=str(tmp_path), stale_after_s=999.0,
-                             pack_capacity_wh=64000.0)
-    rec.start()
-    time.sleep(0.1)
-    try:
-        _send(port, [
-            {"type": "state", "ts": 1, "src": "aaos", "fields": {
-                "pack_capacity_wh": 51000.0,
-                "soc_aaos": 25500.0,
-            }},
-        ])
-        assert _wait_until(lambda: shared.snapshot().pack_capacity_wh == 51000.0)
-        assert abs(shared.snapshot().soc - 50.0) < 1e-3
-    finally:
-        rec.stop()
+def test_pack_capacity_calibrates_soc(receiver):
+    shared, _, port, _ = receiver
+    _send(port, [{"type": "state", "ts": 1, "fields": {"soc_aaos": 33_000}}])
+    assert _wait_until(lambda: shared.snapshot().soc == 50.0)
+
+    _send(port, [{"type": "state", "ts": 2, "fields": {
+        "pack_capacity_wh": 51_000,
+        "soc_aaos": 38_250,
+    }}])
+    assert _wait_until(lambda: shared.snapshot().soc == 75.0)
+    assert shared.snapshot().pack_capacity_wh == 51_000
 
 
 def test_charge_port_connected_sets_is_charging(tmp_path):

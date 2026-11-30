@@ -23,6 +23,7 @@ import time
 from datetime import datetime
 from typing import Optional
 
+from config.settings import DEFAULT_PACK_WH
 from shared.vehicle_data import SharedVehicleData
 from aaos_bridge.clock_sync import ClockSyncer
 from aaos_bridge.navigation_display import NavigationDisplay
@@ -84,7 +85,7 @@ class AaosBridgeReceiver:
         port: int = DEFAULT_PORT,
         log_dir: str = "logs",
         stale_after_s: float = STALE_AFTER_S,
-        pack_capacity_wh: float = 64000.0,
+        pack_capacity_wh: float = DEFAULT_PACK_WH,
         clock_syncer: Optional[ClockSyncer] = None,
         nav_enabled: bool = False,
         nav_stale_after_s: Optional[float] = None,

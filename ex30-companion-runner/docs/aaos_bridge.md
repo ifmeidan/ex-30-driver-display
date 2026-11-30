@@ -46,10 +46,10 @@ The 13 v1 wire fields land on `SharedVehicleData` two ways:
 
    `pack_capacity_wh` is auto-calibrated from the wire field of the same
    name (sourced from `INFO_EV_BATTERY_CAPACITY` on the head unit), which
-   AAOS sends once per connect in the seed snapshot. The
-   `Settings.pack_capacity_wh` value (default 64 kWh, EX30 LR) is just the
-   pre-calibration fallback used until the first frame from AAOS arrives,
-   or while the bridge is stale and the OBD2 path is computing SoC %.
+   AAOS includes in the reconnect snapshot when available. Until the first
+   positive capacity arrives, the Pi uses `Settings.pack_capacity_wh`,
+   which defaults to 66,000 Wh for the EX30 Long Range. The receiver keeps
+   the reported capacity for subsequent energy readings.
 
    Notes:
    - **Speed is display-only (no fallback)**: AOSP's `PERF_VEHICLE_SPEED`
