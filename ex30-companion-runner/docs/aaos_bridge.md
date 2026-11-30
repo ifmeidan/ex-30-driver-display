@@ -26,7 +26,7 @@ daemon thread.
 
 ## Field mapping — AAOS is the live source when connected
 
-The 13 v1 wire fields land on `SharedVehicleData` two ways:
+Schema 1 telemetry includes the original 13 fields plus three optional readings for current usable capacity, charging time and charge target. The receiver stores the original readings and derives display values in `SharedVehicleData`.
 
 1. **Raw `_aaos`-suffixed fields** for divergence diagnostics:
    `speed_aaos`, `soc_aaos` (Wh), `ambient_temp_aaos`, etc. These mirror
@@ -38,18 +38,28 @@ The 13 v1 wire fields land on `SharedVehicleData` two ways:
    | Wire field                                       | Canonical field      | Conversion                          |
    |--------------------------------------------------|----------------------|-------------------------------------|
    | `speed_display_aaos` (m/s), display-only         | `speed` (km/h)       | `round(m/s × 3.6)`                  |
-   | `soc_aaos` (Wh)                                  | `soc` (%)            | `Wh / pack_capacity_wh × 100`       |
+   | `soc_aaos` (Wh)                                  | `soc` (%)            | `100 × Wh / selected capacity`       |
    | `ambient_temp_aaos`                              | `ambient_temp`       | identity (both °C)                  |
    | `gear`                                           | `gear`               | identity                            |
    | `charge_port_connected` (bool)                   | `is_charging`        | identity (drives the charging UI)   |
    | `battery_power_mw` (signed mW)                   | `charge_power_kw`    | mW ÷ 1e6 (signed; + = charging/regen) |
 
-   `pack_capacity_wh` is auto-calibrated from the wire field of the same
-   name (sourced from `INFO_EV_BATTERY_CAPACITY` on the head unit), which
-   AAOS includes in the reconnect snapshot when available. Until the first
-   positive capacity arrives, the Pi uses `Settings.pack_capacity_wh`,
-   which defaults to 66,000 Wh for the EX30 Long Range. The receiver keeps
-   the reported capacity for subsequent energy readings.
+   The dashboard first uses `current_pack_capacity_wh` (`EV_CURRENT_BATTERY_CAPACITY`),
+   then `pack_capacity_wh` (`INFO_EV_BATTERY_CAPACITY`), then the configured
+   fallback (66,000 Wh by default). Energy or capacity updates can recalculate
+   SoC. Only energy from the same live session can trigger a calculation.
+   For example, 41,665 Wh ÷ 64,100 Wh displays 65%. An older Companion
+   supplying only the 66,000 Wh nominal capacity displays 63% for that energy.
+   The runner holds the last displayed SoC through an outage. On the same
+   socket, unchanged measurements of capacity, plug state and charge target
+   can resume with the next battery message. The receiver requires fresh
+   energy to calculate SoC and a fresh estimate to show remaining charge
+   time. A new connection starts with no observations.
+
+   Trip energy continues to use nominal-normalized SoC so earlier persisted
+   trip baselines remain comparable. A change in usable capacity alone can
+   move the displayed SoC but cannot consume trip energy. The reserve distance
+   subtracts 10% of the usable pack when available.
 
    Notes:
    - **Speed is display-only (no fallback)**: AOSP's `PERF_VEHICLE_SPEED`
@@ -80,6 +90,7 @@ The 13 v1 wire fields land on `SharedVehicleData` two ways:
   to the local clock (`DAY_START_HOUR..NIGHT_START_HOUR`).
 - **Drive ↔ charging screen swap**: `d.is_charging` (canonical, fed from
   `charge_port_connected`).
+- A positive `charge_time_remaining_s` shows the vehicle's estimate in hours and minutes, rounded up to the next minute. A valid `charge_percent_limit_pct` shows the car's target. Each is optional and visible only with a confirmed plug and live cabin link. A zero duration clears the estimate.
 - Charging power comes from `d.charge_power_kw`, derived from `battery_power_mw`. It shows a dash and pauses curve sampling while the cabin feed is stale.
 
 The UI never branches on AAOS vs OBD — it just reads the canonical

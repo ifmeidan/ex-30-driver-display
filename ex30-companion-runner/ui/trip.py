@@ -172,6 +172,8 @@ class TripTracker:
         range_m_aaos: float,
         aaos_stale: bool,
         pack_capacity_wh: float,
+        usable_capacity_wh: float | None = None,
+        soc_available: bool = True,
     ) -> TripMetrics:
         """Advance the state machine and return the metrics for this frame."""
 
@@ -256,7 +258,7 @@ class TripTracker:
             km = float(odometer - self._start_odo)
 
         kwh_used: Optional[float] = None
-        if self._start_soc is not None:
+        if soc_available and self._start_soc is not None:
             kwh_used = max(0.0, (self._start_soc - soc) / 100.0 * pack_kwh)
 
         efficiency: Optional[float] = None
@@ -265,8 +267,12 @@ class TripTracker:
             efficiency = kwh_used / km * 100.0
 
         range_to_10: Optional[float] = None
-        if efficiency is not None and efficiency > 0 and soc > 10:
-            range_to_10 = (soc - 10) / 100.0 * pack_kwh / efficiency * 100.0
+        # Baselines and input soc use the same nominal basis across software
+        # versions. The 10% reserve, however, is 10% of today's usable energy.
+        reserve_kwh = 0.10 * (usable_capacity_wh / 1000.0 if usable_capacity_wh else pack_kwh)
+        above_reserve_kwh = soc / 100.0 * pack_kwh - reserve_kwh
+        if efficiency is not None and above_reserve_kwh > 0:
+            range_to_10 = above_reserve_kwh / efficiency * 100.0
 
         range_to_0: Optional[float] = None
         if not aaos_stale and range_m_aaos > 0:

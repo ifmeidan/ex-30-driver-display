@@ -62,7 +62,7 @@ class VehicleData:
     aaos_last_msg_ts: float = 0.0          # epoch seconds, last frame received
     speed_aaos: float = 0.0                # m/s (signed; negative = reverse)
     speed_display_aaos: float = 0.0        # m/s, dash-calibrated
-    soc_aaos: float = 0.0                  # Wh (raw); convert to % using pack capacity
+    soc_aaos: float | None = None          # reported remaining energy (Wh) in the current session
     battery_power_mw: float = 0.0          # raw VHAL mW: +charge/regen, -discharge
                                            # (AAOS v0.1.6 flips Volvo's inverted sign
                                            # so this matches the VHAL spec). The
@@ -74,12 +74,15 @@ class VehicleData:
     parking_brake: bool = False
     ignition_state: str = ''               # LOCK/OFF/ACC/ON/START/UNKNOWN
     # charge_port_open dropped — retail VHAL never flips it on the real EX30.
-    charge_port_connected: bool = False
+    charge_port_connected: bool | None = None
+    charge_time_remaining_s: int | None = None
+    charge_percent_limit_pct: float | None = None
     ambient_temp_aaos: float = 0.0         # °C
     night_mode: bool = False
-    pack_capacity_wh: float = 0.0          # Wh, INFO_EV_BATTERY_CAPACITY,
-                                           # STATIC — populated once on connect,
-                                           # used by receiver for soc% conversion.
+    nominal_pack_capacity_wh: float | None = None   # INFO_EV_BATTERY_CAPACITY sample
+    current_pack_capacity_wh: float | None = None   # EV_CURRENT_BATTERY_CAPACITY sample
+    pack_capacity_wh: float = 0.0       # nominal capacity used for trip accounting (config until measured)
+    nominal_soc_pct: float | None = None  # keep existing charge-to-charge trip baselines on their original basis
 
     battery_temp_at: float | None = None  # monotonic time of the last OBD temperature reading
     gear_known: bool = False

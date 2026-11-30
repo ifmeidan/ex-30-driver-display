@@ -50,19 +50,18 @@ def _wait_until(predicate, timeout=2.0, interval=0.05):
 
 def test_state_frame_updates_shared_data(receiver):
     shared, _, port, _ = receiver
-    _send(port, [
-        {"type": "hello", "ts": 1, "app_version": "0.1.0",
-         "schema_version": 1, "fields_subscribed": ["gear"]},
-        {"type": "state", "ts": 2, "src": "aaos", "fields": {
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        _wire(sock, {"type": "hello", "ts": 1, "app_version": "0.1.0",
+                     "schema_version": 1, "fields_subscribed": ["gear"]})
+        _wire(sock, {"type": "state", "ts": 2, "src": "aaos", "fields": {
             "gear": "D",
             "parking_brake": False,
             "speed_aaos": 13.4,
             "soc_aaos": 32500.0,
             "ignition_state": "ON",
-        }},
-    ])
-    assert _wait_until(lambda: shared.snapshot().gear == "D")
-    snap = shared.snapshot()
+        }})
+        assert _wait_until(lambda: shared.snapshot().gear == "D")
+        snap = shared.snapshot()
     assert snap.gear == "D"
     assert snap.parking_brake is False
     assert abs(snap.speed_aaos - 13.4) < 1e-6
@@ -158,16 +157,15 @@ def test_canonical_aliases_are_written(tmp_path):
     rec.start()
     time.sleep(0.1)
     try:
-        _send(port, [
-            {"type": "state", "ts": 1, "src": "aaos", "fields": {
+        with socket.create_connection(("127.0.0.1", port)) as sock:
+            _wire(sock, {"type": "state", "ts": 1, "src": "aaos", "fields": {
                 "speed_display_aaos": 27.7778,   # 100 km/h (drives display)
                 "speed_aaos": 10.0,              # 36 km/h raw — diagnostics only
                 "soc_aaos": 32000.0,             # 50% of 64 kWh
                 "ambient_temp_aaos": 18.5,
-            }},
-        ])
-        assert _wait_until(lambda: shared.snapshot().speed == 100)
-        snap = shared.snapshot()
+            }})
+            assert _wait_until(lambda: shared.snapshot().speed == 100)
+            snap = shared.snapshot()
         assert snap.speed == 100                  # km/h, int — from display, not raw
         assert abs(snap.soc - 50.0) < 1e-3        # %
         assert abs(snap.ambient_temp - 18.5) < 1e-6

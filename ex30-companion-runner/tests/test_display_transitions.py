@@ -111,3 +111,29 @@ def test_charging_pauses_sampling_during_cabin_outage(display):
     shared.update(is_charging=False)
     model._tick()
     assert not model.isCharging
+
+
+def test_charge_details_render_independently_and_hide_offline(display):
+    view, shared, _ = display
+    root = view.rootObject()
+    root.setProperty("phase", "dash")
+    target = root.findChild(QObject, "chargeTarget")
+    time_left = root.findChild(QObject, "chargeRemaining")
+    shared.update(aaos_stale=False, charge_port_connected=True, is_charging=True,
+                  charge_percent_limit_pct=80.5, charge_time_remaining_s=3601)
+    view.model._tick()
+    assert target.property("text") == "Target 80.5%"
+    assert time_left.property("text") == "1 h 1 min remaining"
+    for seconds, text in [(1, "1 min remaining"), (3599, "1 h remaining"), (7320, "2 h 2 min remaining")]:
+        shared.update(charge_time_remaining_s=seconds)
+        view.model._tick()
+        assert time_left.property("text") == text
+    shared.update(charge_percent_limit_pct=None)
+    view.model._tick()
+    assert view.model.chargeTargetPct < 0 and view.model.chargeTimeRemainingS == 7320
+    shared.update(charge_percent_limit_pct=100, charge_time_remaining_s=None)
+    view.model._tick()
+    assert target.property("text") == "Target 100%" and view.model.chargeTimeRemainingS == 0
+    shared.update(aaos_stale=True)
+    view.model._tick()
+    assert view.model.chargeTargetPct < 0 and view.model.chargeTimeRemainingS == 0

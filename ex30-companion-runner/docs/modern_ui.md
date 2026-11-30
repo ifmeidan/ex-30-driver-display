@@ -24,11 +24,11 @@ A missing speed or range reading shows a dash. The display distinguishes a measu
 
 ## Charging and battery temperature
 
-Plugging in switches to charge level on the left, measured charging power against SoC in the center, and live kW on the right. The footer retains the two ranges and odometer at the same coordinates and shows pack temperature in the center. Live kW is signed. The curve samples incoming power every two seconds and records zero during plugged-in discharge. A cabin-link outage blanks kW and suspends sampling. Unplugging switches back to the drive screen.
+Plugging in switches to charge level on the left, measured charging power against SoC in the center, and live kW on the right. The footer retains the two ranges and odometer at the same coordinates and shows pack temperature in the center. When the vehicle supplies them, the charge target appears under the battery and estimated time remaining below the live power. Seconds are rounded up to the next minute. A zero estimate, an unplugged cable or a lost cabin link hides the time. Live kW is signed. The curve samples incoming power every two seconds and records zero during plugged-in discharge. A cabin-link outage blanks kW and suspends sampling. Unplugging switches back to the drive screen.
 
 | Charging | Critical temperature while charging |
 |---|---|
-| ![Charging at night](screenshots/v1.0.9/charging-night-curve.png) | ![Critical warning with charge level and power](screenshots/v1.0.9/charging-critical-battery-temperature.png) |
+| ![Charging at 65% with an 80% target and 1 h 17 min remaining](screenshots/closed-beta/charging-target-time.png) | ![Critical warning with charge level and power](screenshots/v1.0.9/charging-critical-battery-temperature.png) |
 
 | Elevated temperature while driving | Critical temperature while driving |
 |---|---|
