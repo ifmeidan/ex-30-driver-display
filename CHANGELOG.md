@@ -6,7 +6,7 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
-### Companion 1.0.10 (build 26) · planned closed beta
+### Companion 1.0.10 (build 28) · planned closed beta
 
 - The Pi uses remaining battery energy divided by the vehicle's current usable capacity. Where the car only provides nominal capacity, the Pi uses that reading. Before either reading is available the default is 66,000 Wh.
 - The Pi records both reported capacities in Wh and their difference. A charge target and an estimated time remaining appear on the charging screen when the car supplies them. Both are read-only. [Battery capacity history](SETUP.md#battery-capacity-history)
