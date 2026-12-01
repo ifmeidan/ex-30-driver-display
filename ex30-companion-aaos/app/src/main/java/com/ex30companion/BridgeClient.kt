@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -239,7 +240,13 @@ class BridgeClient(
         } catch (_: IOException) {
             // Lost route or Pi not listening yet.
         } finally {
-            releaseSocket(socket)
+            try {
+                releaseSocket(socket)
+            } finally {
+                if (connected) withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    wifi.disconnected(route)
+                }
+            }
         }
         return connected
     }

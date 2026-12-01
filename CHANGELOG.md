@@ -6,6 +6,11 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
+### Companion 1.0.11 (build 29)
+
+- The car launcher and bridge notification open a host-rendered screen showing the Pi driver display’s connection state.
+- While parked, choose **Set up display** to edit receiver Wi-Fi, grant vehicle access or configure Google Maps sharing. Saving or cancelling Wi-Fi setup returns to display status.
+
 ### Companion 1.0.10 (build 28) · planned closed beta
 
 - The Pi uses remaining battery energy divided by the vehicle's current usable capacity. Where the car only provides nominal capacity, the Pi uses that reading. Before either reading is available the default is 66,000 Wh.

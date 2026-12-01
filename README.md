@@ -201,7 +201,7 @@ reverse-engineered into a data source:
 
 ## Getting the AAOS app
 
-EX30 Companion uses the **Google Play closed testing track**. In the parked app, **Wi-Fi settings** selects the Pi receiver and **Google Maps navigation** controls notification sharing. [Companion screens in portrait and landscape](ex30-companion-aaos/docs/play-store/README.md)
+EX30 Companion uses the **Google Play closed testing track**. The car app shows the Pi driver display’s connection state. While parked, choose **Set up display** to configure receiver Wi-Fi or Google Maps sharing.
 
 To request access, open a repository issue or contact the maintainer. Enroll with the Google account used in the car, then open Google Play on the car’s screen and search for **EX30 Companion**. [Issues](https://github.com/ifmeidan/ex-30-driver-display/issues) · [Maintainer](https://github.com/ifmeidan)
 

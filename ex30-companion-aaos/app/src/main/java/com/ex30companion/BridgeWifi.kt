@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Android owns auto-join. The bridge holds Wi-Fi and selects a route on the main thread. */
 class BridgeWifi(private val context: Context, private val closeSocket: () -> Unit) {
     enum class Status {
-        IDLE, WAKING, REQUESTING, AVAILABLE, UNAVAILABLE, PERMISSION_REQUIRED,
+        IDLE, WAKING, REQUESTING, AVAILABLE, RECEIVER_CONNECTED, UNAVAILABLE, PERMISSION_REQUIRED,
         WIFI_OFF, LOCATION_REQUIRED, LOCATION_OFF, SSID_HIDDEN
     }
 
@@ -122,9 +122,14 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
     internal fun connected(route: Route) {
         if (currentRoute.value !== route) return
         establishedThisWake = true
+        state.value = Status.RECEIVER_CONNECTED
         main.removeCallbacks(wakeAttempt)
         main.removeCallbacks(finishAttempt)
         if (hold == null) observedRequest?.let(::holdWifi)
+    }
+
+    internal fun disconnected(route: Route) {
+        if (currentRoute.value === route) state.value = Status.AVAILABLE
     }
 
     internal fun socketLost(route: Route): BridgeStartupAttempts? =

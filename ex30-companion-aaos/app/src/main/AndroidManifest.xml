@@ -67,6 +67,9 @@
         <meta-data
             android:name="androidx.car.app.minCarApiLevel"
             android:value="1" />
+        <meta-data
+            android:name="com.android.automotive"
+            android:resource="@xml/automotive_app_desc" />
 
         <!-- android.car is on the system framework path but not a public shared
              library, so required="false" is mandatory or install fails on every
@@ -78,19 +81,11 @@
 
         <activity
             android:name=".MainActivity"
-            android:exported="true"
-            android:theme="@style/Theme.Ex30Companion.Main">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:exported="false"
+            android:label="@string/set_up_display"
+            android:theme="@style/Theme.Ex30Companion.Main" />
 
-        <!-- CarAppActivity: the Car App Library host activity that renders
-             Ex30CarAppService's templated Session. Play requires a templated
-             Automotive OS app to declare it. Provided by androidx.car.app:
-             app-automotive. Declared as a launcher so the templated surface is
-             reachable. MainActivity opens the parked Wi-Fi and Maps settings. -->
+        <!-- The car host renders the display status and gates the parked setup action. -->
         <activity
             android:name="androidx.car.app.activity.CarAppActivity"
             android:exported="true"
@@ -126,9 +121,6 @@
             </intent-filter>
         </service>
 
-        <!-- Templated Car App Library service whose sole purpose is to declare
-             the IOT car-app category Play requires for the Automotive listing.
-             The real UI is MainActivity (the LAUNCHER activity above). -->
         <service
             android:name=".Ex30CarAppService"
             android:exported="true">

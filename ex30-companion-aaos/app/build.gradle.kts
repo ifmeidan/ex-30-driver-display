@@ -27,8 +27,8 @@ android {
         // requirement, satisfied via FOREGROUND_SERVICE_CONNECTED_DEVICE +
         // android:foregroundServiceType="connectedDevice" on BridgeService.
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.0.10"
+        versionCode = 29
+        versionName = "1.0.11"
     }
 
     signingConfigs {
@@ -84,10 +84,7 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
-    // Car App Library — used only to declare the androidx.car.app.category.IOT
-    // car-app category required by Play for the Automotive OS listing
-    // (Ex30CarAppService). 1.7.0 is the current stable and includes the
-    // CVE-2024-10382 fix so Play's SDK scanner stays quiet.
+    // The Automotive host renders the connected display's status.
     implementation("androidx.car.app:app:1.7.0")
     implementation("androidx.car.app:app-automotive:1.7.0")
 

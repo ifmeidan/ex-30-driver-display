@@ -18,13 +18,9 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.widget.doAfterTextChanged
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import com.ex30companion.databinding.ActivityMainBinding
 import com.ex30companion.databinding.DialogBridgeWifiBinding
 import java.security.GeneralSecurityException
-import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
@@ -40,15 +36,15 @@ class MainActivity : AppCompatActivity() {
 
     private val wifiSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         BridgeService.connect(this)
-        if (wifiEnabled()) continueWifiSetup() else pendingWifiSetup = WifiSetup.CONNECT
+        if (wifiEnabled()) continueWifiSetup() else finish()
     }
     private val appPermissions = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         BridgeService.connect(this)
-        if (BridgeWifi.canReadSsid(this)) continueWifiSetup() else pendingWifiSetup = WifiSetup.CONNECT
+        if (BridgeWifi.canReadSsid(this)) continueWifiSetup() else finish()
     }
     private val locationSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         BridgeService.connect(this)
-        if (BridgeWifi.locationEnabled(this)) continueWifiSetup() else pendingWifiSetup = WifiSetup.CONNECT
+        if (BridgeWifi.locationEnabled(this)) continueWifiSetup() else finish()
     }
     private val saveNetwork = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         // Some AAOS settings screens add the network but omit the result list or return CANCELED.
@@ -58,6 +54,7 @@ class MainActivity : AppCompatActivity() {
         if (result.resultCode == RESULT_OK && saved == Settings.ADD_WIFI_RESULT_ADD_OR_UPDATE_FAILED) {
             Toast.makeText(this, R.string.wifi_system_save_failed, Toast.LENGTH_LONG).show()
         }
+        finish()
     }
 
     private val notificationAccess = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -82,13 +79,10 @@ class MainActivity : AppCompatActivity() {
         pendingWifiSetup = savedInstanceState?.getString("pendingWifiSetup")?.let(WifiSetup::valueOf) ?: WifiSetup.CONNECT
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
         binding.wifiSetup.setOnClickListener { editWifi() }
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                BridgeWifi.status.collect { renderWifiStatus(it) }
-            }
-        }
+        renderWifiProfile()
         renderNavStatus()
         binding.navToggle.setOnCheckedChangeListener { _, checked ->
             if (renderingNavStatus) return@setOnCheckedChangeListener
@@ -105,7 +99,7 @@ class MainActivity : AppCompatActivity() {
         val missing = PropertyCatalog.dangerousPermissions.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
-        if (missing.isNotEmpty()) {
+        if (savedInstanceState == null && missing.isNotEmpty()) {
             startActivity(Intent(this, RationaleActivity::class.java))
         }
 
@@ -113,6 +107,11 @@ class MainActivity : AppCompatActivity() {
         // outlive this activity.
         BridgeService.start(this)
         savedInstanceState?.getBundle("wifiEditor")?.let(::editWifi)
+    }
+
+    override fun onSupportNavigateUp(): Boolean {
+        finish()
+        return true
     }
 
     override fun onDestroy() {
@@ -149,9 +148,10 @@ class MainActivity : AppCompatActivity() {
             .setView(fields.root)
             .setPositiveButton(R.string.wifi_save, null)
             .apply { if (savedSsid != null) setNeutralButton(R.string.wifi_add_to_car, null) }
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
             .create()
         wifiEditor = WifiEditor(dialog, fields)
+        dialog.setOnCancelListener { finish() }
         dialog.setOnDismissListener {
             fields.passphrase.text.clear()
             if (wifiEditor?.dialog === dialog) wifiEditor = null
@@ -183,7 +183,7 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             dialog.dismiss()
-            renderWifiStatus(BridgeWifi.status.value)
+            renderWifiProfile()
             val setup = when {
                 ssid.isEmpty() -> WifiSetup.CONNECT
                 forceAdd -> WifiSetup.ADD
@@ -202,12 +202,19 @@ class MainActivity : AppCompatActivity() {
     private fun connectBridge(setup: WifiSetup) {
         pendingWifiSetup = setup
         BridgeService.connect(this)
-        if (setup == WifiSetup.CONNECT && BridgeSettings.host(this) == null) return
+        if (setup == WifiSetup.CONNECT && BridgeSettings.host(this) == null) {
+            finish()
+            return
+        }
         if (!wifiEnabled()) openWifiSettings() else continueWifiSetup()
     }
 
     private fun continueWifiSetup() {
-        val ssid = BridgeSettings.ssid(this) ?: return
+        val ssid = BridgeSettings.ssid(this)
+        if (ssid == null) {
+            finish()
+            return
+        }
         if (!BridgeWifi.canReadSsid(this) || !BridgeWifi.locationEnabled(this)) {
             checkWifiAccess()
             return
@@ -216,6 +223,8 @@ class MainActivity : AppCompatActivity() {
         pendingWifiSetup = WifiSetup.CONNECT
         if (setup == WifiSetup.ADD || (setup == WifiSetup.ADD_IF_NEEDED && !alreadyOnNetwork(ssid))) {
             saveNetworkInAndroid()
+        } else {
+            finish()
         }
     }
 
@@ -267,7 +276,8 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setMessage(message)
                 .setPositiveButton(R.string.wifi_app_settings) { _, _ -> openPermissionSettings(details) }
-                .setNegativeButton(android.R.string.cancel, null)
+                .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
+                .setOnCancelListener { finish() }
                 .show()
         } else if (!BridgeWifi.locationEnabled(this)) {
             openPermissionSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
@@ -303,22 +313,14 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, R.string.wifi_settings_missing, Toast.LENGTH_LONG).show()
     }
 
-    private fun renderWifiStatus(status: BridgeWifi.Status) {
-        val messageId = when (status) {
-            BridgeWifi.Status.IDLE -> if (BridgeSettings.host(this) == null) R.string.wifi_host_needed else R.string.wifi_idle
-            BridgeWifi.Status.REQUESTING -> R.string.wifi_requesting
-            BridgeWifi.Status.WAKING -> R.string.wifi_waking
-            BridgeWifi.Status.AVAILABLE -> R.string.wifi_available
-            BridgeWifi.Status.UNAVAILABLE -> R.string.wifi_unavailable
-            BridgeWifi.Status.PERMISSION_REQUIRED -> R.string.wifi_blocked
-            BridgeWifi.Status.WIFI_OFF -> R.string.wifi_off
-            BridgeWifi.Status.LOCATION_REQUIRED -> R.string.wifi_location_required
-            BridgeWifi.Status.LOCATION_OFF -> R.string.wifi_location_off
-            BridgeWifi.Status.SSID_HIDDEN -> R.string.wifi_ssid_hidden
-        }
-        val message = getString(messageId)
+    private fun renderWifiProfile() {
+        val host = BridgeSettings.host(this)
         val ssid = BridgeSettings.ssid(this)
-        binding.wifiStatus.text = if (ssid == null) message else getString(R.string.wifi_named_status, ssid, message)
+        binding.wifiStatus.text = when {
+            host == null -> getString(R.string.wifi_host_needed)
+            ssid == null -> host
+            else -> getString(R.string.wifi_named_profile, ssid, host)
+        }
     }
 
     override fun onStart() {

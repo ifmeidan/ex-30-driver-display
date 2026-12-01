@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">EX30 Companion</string>
+    <string name="display_receiver_title">Pi driver display</string>
+    <string name="set_up_display">Set up display</string>
+    <string name="display_not_configured">No receiver configured</string>
+    <string name="display_connected">Connected</string>
+    <string name="display_receiver_disconnected">Wi-Fi connected · Receiver disconnected</string>
+    <string name="display_offline">Disconnected</string>
+    <string name="display_wifi_unavailable">Disconnected · Wi-Fi unavailable</string>
+    <string name="display_wifi_access_needed">Disconnected · Wi-Fi access needed</string>
+    <string name="display_bridge_unavailable">Disconnected · Bridge unavailable</string>
     <string name="rationale_title">Vehicle telemetry — read only</string>
     <string name="rationale_body">This app reads vehicle telemetry such as speed, gear, battery energy, and remaining range.\n\nIt never writes to any vehicle property.\n\nData leaves the car only over a local network connection to your Raspberry Pi driver display.</string>
     <string name="rationale_grant">Grant access</string>
@@ -8,7 +17,7 @@
     <string name="bridge_channel_name">Pi bridge</string>
     <string name="bridge_channel_desc">Notifies you that the EX30 Companion is forwarding vehicle telemetry to your Raspberry Pi driver display.</string>
     <string name="bridge_notification_title">EX30 Companion</string>
-    <string name="bridge_notification_text">Forwarding vehicle telemetry to Pi driver display</string>
+    <string name="bridge_notification_text">View your Pi driver display connection</string>
     <string name="pi_host_hint">Pi host (e.g. 192.168.4.1)</string>
     <string name="wifi_setup">Wi-Fi settings</string>
     <string name="wifi_open_indicator" translatable="false">›</string>
@@ -26,23 +35,14 @@
     <string name="wifi_save">Save and connect</string>
     <string name="wifi_add_to_car">Add to car Wi-Fi</string>
     <string name="wifi_save_failed">Could not save the Wi-Fi password on this device.</string>
-    <string name="wifi_idle">Idle</string>
     <string name="wifi_host_needed">Set the Pi host in Wi-Fi settings.</string>
     <string name="wifi_requesting">Waiting for Wi-Fi…</string>
-    <string name="wifi_waking">Connecting in 15 seconds…</string>
-    <string name="wifi_available">Wi-Fi available</string>
-    <string name="wifi_unavailable">Wi-Fi unavailable. Check the network in Wi-Fi settings.</string>
-    <string name="wifi_blocked">Android blocked the Wi-Fi request.</string>
-    <string name="wifi_off">Wi-Fi is off. Open Wi-Fi settings to connect.</string>
     <string name="wifi_credential_error">Open Wi-Fi and enter the password again.</string>
-    <string name="wifi_named_status">%1$s · %2$s</string>
+    <string name="wifi_named_profile">%1$s · %2$s</string>
     <string name="wifi_system_save_failed">Android could not save the network. Check the Wi-Fi name and password in car settings.</string>
     <string name="wifi_join_manually">Join the Pi network in car Wi-Fi settings and enable auto-connect.</string>
-    <string name="wifi_location_required">Open Wi-Fi settings to allow network name checks.</string>
     <string name="wifi_location_explanation">Android requires location access to read the Wi-Fi name, including after the car starts. Companion checks this name before sending data to the Pi. In Permissions → Location, choose “%1$s” and enable precise location.</string>
     <string name="wifi_app_settings">Open app settings</string>
     <string name="wifi_check_location_settings">Check Location and the Companion location permission in car settings.</string>
-    <string name="wifi_location_off">Location is off. Open Wi-Fi settings to enable network name checks.</string>
-    <string name="wifi_ssid_hidden">Android hid the Wi-Fi name. Check Location and the Companion location permission.</string>
     <string name="wifi_settings_missing">Open Wi-Fi in car settings, then retry from Wi-Fi settings.</string>
 </resources>

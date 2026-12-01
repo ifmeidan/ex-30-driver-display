@@ -10,7 +10,7 @@ EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle 
 - Streams them as line-delimited JSON over TCP to the Pi at `:7878` —
   wire protocol in [`pi_bridge/protocol.md`](pi_bridge/protocol.md).
 - Starts connecting 15 seconds after startup, wake or a dropped connection, then retries every five seconds for 30 seconds.
-- The parked setup screen shows **Wi-Fi settings** and **Google Maps navigation**. In version 1.0.9, the switch shares the current notification’s text, ETA and artwork with the selected Pi. Use the matching Pi runner with `--aaos-nav`. [Setup guide](../SETUP.md#share-google-maps-navigation)
+- The car’s template shows the Pi driver display’s connection state. While parked, choose **Set up display** for Wi-Fi settings and optional Google Maps sharing. The switch shares the current notification’s text, ETA and artwork with the selected Pi. Use the matching Pi runner with `--aaos-nav`. [Setup guide](../SETUP.md#share-google-maps-navigation)
 - Goes quiet when you leave the car (ignition/screen-off detection) so
   it never drains the 12 V battery or holds the vehicle network awake;
   stays up while charging so the Pi can render the charging screen.
@@ -18,15 +18,13 @@ EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle 
   a build-time source scan — see
   [`docs/safety_warranty.md`](docs/safety_warranty.md).
 
-### Parked setup on Android Automotive 15
+### Android Automotive 15
 
-These in-app captures show Companion 1.0.9 on a generic Android Automotive 15 emulator.
-
-| Parked setup | Wi-Fi settings |
+| Receiver status | Parked display setup |
 |---|---|
-| ![Companion home with receiver Wi-Fi settings and optional Maps sharing](docs/play-store/landscape/01-parked-setup.png) | ![Wi-Fi setup with the local receiver address and network settings](docs/play-store/landscape/03-wifi-settings.png) |
+| ![Template reporting the Pi driver display connected](docs/play-store/build29/landscape/01-receiver-status.png) | ![Parked Wi-Fi and Google Maps sharing settings](docs/play-store/build29/landscape/02-parked-setup.png) |
 
-The full gallery includes the first-run vehicle access explanation and the parked home with sharing enabled, in portrait and landscape. [All eight Google Play screenshots](docs/play-store/README.md)
+[Portrait and landscape Play listing screenshots](docs/play-store/README.md)
 
 ## Layout
 
