@@ -161,7 +161,7 @@ if it occurs. Fields without an OBD2 counterpart use the bare name.
 | `PARKING_BRAKE_ON` | `parking_brake` | bool | — |
 | `IGNITION_STATE` | `ignition_state` | string | `LOCK`, `OFF`, `ACC`, `ON`, `START`, `UNKNOWN` |
 | `EV_CURRENT_BATTERY_CAPACITY` | `current_pack_capacity_wh` | float or null | positive current usable capacity in Wh |
-| `EV_CHARGE_TIME_REMAINING` | `charge_time_remaining_s` | int or null | estimated seconds to the charge target while plugged in; zero means no estimate |
+| `EV_CHARGE_TIME_REMAINING` | `charge_time_remaining_s` | int or null | Raw vehicle estimate. AAOS specifies seconds. The tested Volvo EX30 supplies whole minutes. Zero means no active estimate. |
 | `EV_CHARGE_PERCENT_LIMIT` | `charge_percent_limit_pct` | float or null | user-selected charge target, from 0 to 100 inclusive |
 | `EV_CHARGE_PORT_CONNECTED` | `charge_port_connected` | bool | — |
 | `ENV_OUTSIDE_TEMPERATURE` | `ambient_temp_aaos` | float | °C |

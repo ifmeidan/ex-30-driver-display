@@ -11,9 +11,10 @@ from .test_aaos_bridge import _wait_until, _wire, receiver
 
 
 @pytest.fixture
-def feed(tmp_path):
+def feed(tmp_path, request):
     shared = SharedVehicleData()
-    bridge = AaosBridgeReceiver(shared, log_dir=str(tmp_path))
+    bridge = AaosBridgeReceiver(shared, log_dir=str(tmp_path),
+                                charge_time_in_minutes=getattr(request, "param", False))
 
     def state(**fields):
         bridge._process_line(json.dumps({"type": "state", "fields": fields}).encode())
@@ -50,8 +51,10 @@ def test_nonpositive_and_malformed_fields_clear_only_their_own_reading(feed):
     assert not feed(current_pack_capacity_wh=64_100).soc_known
 
 
-def test_charge_estimate_and_target_follow_partial_frames_and_unplug(feed):
-    snap = feed(charge_time_remaining_s=4200, charge_percent_limit_pct=80.5)
+@pytest.mark.parametrize(("feed", "raw_duration"), [(False, 4200), (True, 70)],
+                         indirect=["feed"], ids=["seconds", "ex30-minutes"])
+def test_charge_estimate_and_target_follow_partial_frames_and_unplug(feed, raw_duration):
+    snap = feed(charge_time_remaining_s=raw_duration, charge_percent_limit_pct=80.5)
     assert snap.charge_port_connected is None
     snap = feed(charge_port_connected=True)
     assert snap.charge_time_remaining_s == 4200 and snap.charge_percent_limit_pct == 80.5
@@ -62,6 +65,15 @@ def test_charge_estimate_and_target_follow_partial_frames_and_unplug(feed):
     snap = feed(charge_port_connected=True)
     assert snap.charge_percent_limit_pct == 100 and snap.charge_time_remaining_s is None
     assert feed(charge_percent_limit_pct=0).charge_percent_limit_pct == 0
+
+
+@pytest.mark.parametrize("feed", [True], indirect=True)
+def test_ex30_minutes_clear_when_withdrawn_or_too_large_for_qt(feed):
+    feed(charge_port_connected=True)
+    max_minutes = (2**31 - 1) // 60
+    for invalid in (0, None, max_minutes + 1):
+        assert feed(charge_time_remaining_s=max_minutes).charge_time_remaining_s == max_minutes * 60
+        assert feed(charge_time_remaining_s=invalid).charge_time_remaining_s is None
 
 
 def test_outage_and_old_client_reconnect_cannot_revive_stale_estimates(receiver):

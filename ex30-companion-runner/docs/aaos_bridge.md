@@ -90,7 +90,8 @@ Schema 1 telemetry includes the original 13 fields plus three optional readings 
   to the local clock (`DAY_START_HOUR..NIGHT_START_HOUR`).
 - **Drive ↔ charging screen swap**: `d.is_charging` (canonical, fed from
   `charge_port_connected`).
-- A positive `charge_time_remaining_s` shows the vehicle's estimate in hours and minutes, rounded up to the next minute. A valid `charge_percent_limit_pct` shows the car's target. Each is optional and visible only with a confirmed plug and live cabin link. A zero duration clears the estimate.
+- The EX30 dashboard interprets the raw `charge_time_remaining_s` value as whole minutes. A wire value of `153` stays `153` in the bridge JSONL and appears as **2 h 33 min remaining** on the charging screen. For a head unit or emulator that supplies AAOS-standard seconds, launch the dashboard with `--charge-time-unit seconds`. The standalone receiver defaults to seconds and accepts `--charge-time-unit minutes` for an EX30.
+- A valid `charge_percent_limit_pct` shows the car's target. The target and time are optional and visible only with a confirmed plug and live cabin link. A zero duration clears the estimate.
 - Charging power comes from `d.charge_power_kw`, derived from `battery_power_mw`. It shows a dash and pauses curve sampling while the cabin feed is stale.
 
 The UI never branches on AAOS vs OBD — it just reads the canonical

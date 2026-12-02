@@ -1,5 +1,6 @@
 """Exercise the Qt runner's startup and charging transitions on its real view."""
 
+import json
 import os
 
 import pytest
@@ -9,6 +10,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QObject
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QSignalSpy
 
+from aaos_bridge.receiver import AaosBridgeReceiver
 from config.display import DisplayConfig
 from shared.vehicle_data import SharedVehicleData
 from ui.modern.app import ModernDisplayApp
@@ -111,6 +113,23 @@ def test_charging_pauses_sampling_during_cabin_outage(display):
     shared.update(is_charging=False)
     model._tick()
     assert not model.isCharging
+
+
+def test_ex30_charge_minutes_reach_the_dashboard_and_remain_raw_in_logs(display, tmp_path):
+    view, shared, _ = display
+    view.rootObject().setProperty("phase", "dash")
+    label = view.rootObject().findChild(QObject, "chargeRemaining")
+    visibility = QSignalSpy(label.visibleChanged)
+    bridge = AaosBridgeReceiver(shared, log_dir=str(tmp_path), charge_time_in_minutes=True)
+    bridge._process_line(b'{"type":"state","fields":{"charge_port_connected":true,"charge_time_remaining_s":153}}')
+    view.model._tick()
+
+    if not label.isVisible():
+        assert visibility.wait(1500)
+    assert label.isVisible() and label.property("text") == "2 h 33 min remaining"
+    assert shared.get("charge_time_remaining_s") == 9180
+    log, = tmp_path.glob("aaos_bridge_*.jsonl")
+    assert json.loads(log.read_text())["fields"]["charge_time_remaining_s"] == 153
 
 
 def test_charge_details_render_independently_and_hide_offline(display):

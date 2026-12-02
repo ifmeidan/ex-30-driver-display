@@ -119,6 +119,8 @@ class AaosBridgeReceiver:
         clock_syncer: Optional[ClockSyncer] = None,
         nav_enabled: bool = False,
         nav_stale_after_s: Optional[float] = None,
+        *,
+        charge_time_in_minutes: bool = False,
     ) -> None:
         self._shared = shared
         self._host = host
@@ -126,6 +128,7 @@ class AaosBridgeReceiver:
         self._log_dir = log_dir
         self._stale_after_s = stale_after_s
         self._fallback_pack_wh = _nonnegative_number(pack_capacity_wh) or DEFAULT_PACK_WH
+        self._charge_time_scale_s = 60 if charge_time_in_minutes else 1
         self._resume_battery: dict = {}
         self._clock_syncer = clock_syncer if clock_syncer is not None else ClockSyncer()
         self._nav_enabled = nav_enabled
@@ -386,8 +389,12 @@ class AaosBridgeReceiver:
             limit = _nonnegative_number(wire["charge_percent_limit_pct"])
             out["charge_percent_limit_pct"] = limit if limit is not None and limit <= 100 else None
         if "charge_time_remaining_s" in wire:
-            secs = wire["charge_time_remaining_s"]
-            out["charge_time_remaining_s"] = secs if type(secs) is int and 0 < secs <= 2_147_483_647 else None
+            # The EX30 reports whole minutes under this legacy wire key. Qt uses signed int seconds.
+            raw = wire["charge_time_remaining_s"]
+            out["charge_time_remaining_s"] = (
+                raw * self._charge_time_scale_s
+                if type(raw) is int and 0 < raw <= 2_147_483_647 // self._charge_time_scale_s else None
+            )
         if wire.get("charge_port_connected") is False:
             out["charge_time_remaining_s"] = None
         elif "charge_time_remaining_s" in out and "charge_port_connected" not in wire:
@@ -502,6 +509,8 @@ def _main() -> int:
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--log-dir", default="logs")
     ap.add_argument("--aaos-nav", action="store_true", help="Enable experimental AAOS nav receiver (opt-in)")
+    ap.add_argument("--charge-time-unit", choices=("seconds", "minutes"), default="seconds",
+                    help="Unit reported by the head unit (standalone protocol default: seconds)")
     args = ap.parse_args()
 
     logging.basicConfig(
@@ -515,6 +524,7 @@ def _main() -> int:
         port=args.port,
         log_dir=args.log_dir,
         nav_enabled=args.aaos_nav,
+        charge_time_in_minutes=args.charge_time_unit == "minutes",
     )
     rec.start()
     try:

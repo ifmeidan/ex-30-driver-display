@@ -50,6 +50,8 @@ def main() -> int:
                         help="Disable parking standby (poll forever)")
     parser.add_argument("--aaos-nav", action="store_true",
                         help="Receive Google Maps notification display content (opt-in)")
+    parser.add_argument("--charge-time-unit", choices=("minutes", "seconds"), default="minutes",
+                        help="Unit reported by the head unit for charging time (EX30 default: minutes)")
     args = parser.parse_args()
 
     settings = Settings()
@@ -96,6 +98,7 @@ def main() -> int:
         shared_data,
         pack_capacity_wh=settings.pack_capacity_wh,
         nav_enabled=settings.aaos_nav_enabled,
+        charge_time_in_minutes=args.charge_time_unit == "minutes",
     )
     aaos_bridge.start()
     logger.info("AAOS bridge receiver started on :7878")

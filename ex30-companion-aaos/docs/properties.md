@@ -30,7 +30,7 @@ RANGE_REMAINING                          | Car.PERMISSION_ENERGY                
 | Property | Read permission | Units and purpose |
 |---|---|---|
 | `EV_CURRENT_BATTERY_CAPACITY` | `CAR_ENERGY` | Wh. Used with `EV_BATTERY_LEVEL` for displayed SoC. Nominal capacity remains a separate bridge field. |
-| `EV_CHARGE_TIME_REMAINING` | `CAR_ENERGY` | Seconds estimated by the car. The Pi shows positive estimates while plugged in. |
+| `EV_CHARGE_TIME_REMAINING` | `CAR_ENERGY` | Vehicle estimate forwarded as received. AAOS specifies seconds. The tested Volvo EX30 reports minutes. |
 | `EV_CHARGE_PERCENT_LIMIT` | `CAR_ENERGY` | The car's configured charging target in percent. The Pi shows valid targets on the charging screen. |
 
 The bridge discovers each optional property independently. Older head units can supply the original 13 fields. [Android vehicle property reference](https://developer.android.com/reference/android/car/VehiclePropertyIds)
@@ -46,7 +46,7 @@ Caps applied client-side in `CarPropertyService.kt#CONTINUOUS_RATE_CAP_HZ`:
 | `PERF_VEHICLE_SPEED_DISPLAY` | 10 | same |
 | `EV_BATTERY_INSTANTANEOUS_CHARGE_RATE` | 30 | throttle/regen power source — 30 Hz so the Pi's power gauge moves smoothly with pedal input; paired with the 33 ms coalescer tick in `BridgeClient` |
 | `EV_BATTERY_LEVEL` | 0.5 | SoC moves on the order of minutes |
-| `EV_CHARGE_TIME_REMAINING` | 0.5 | optional estimate in seconds |
+| `EV_CHARGE_TIME_REMAINING` | 0.5 | optional charging estimate |
 | `RANGE_REMAINING` | 0.5 | recomputed slowly |
 | `ENV_OUTSIDE_TEMPERATURE` | 0.5 | sensor noise dominates above this |
 
