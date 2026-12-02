@@ -215,10 +215,10 @@ Pi's AP IP. OBD link is Bluetooth so the WiFi radio is free.
   remembered client SSIDs at boot.
 
 Save the Pi network in the head unit's Wi-Fi settings and enable auto-connect.
-Companion starts connecting 15 seconds after startup, wake or loss of an
-established connection. It retries every five seconds through 45 seconds.
-When the timed attempts end, a newly available Wi-Fi link can start another
-window. **Wi-Fi settings → Save and connect** starts a manual attempt immediately.
+Use **Wi-Fi settings → Save and connect** during initial setup. Companion
+automatically tries the receiver when the Wi-Fi link becomes available.
+While awake it retries on the same link if the runner starts late or restarts,
+with up to 30 seconds between attempts.
 A named profile must match the joined SSID and security type. Leaving the SSID
 empty uses the Wi-Fi selected in car settings.
 

@@ -13,7 +13,8 @@ the same JSON framing over the serial stream.
 - The AAOS app uses the configured Wi-Fi network for its Pi connection.
 - One connection at a time. Server drops the previous connection if a new one
   arrives.
-- Automatic attempts after startup, wake or a dropped connection start after 15 seconds and repeat at five-second intervals for up to 30 more seconds. A successful connection ends the retry window. **Save and connect** starts a manual attempt immediately.
+- When a usable Wi-Fi route appears, the awake bridge tries the receiver immediately. After an established session closes, it retries after one second. Failed attempts back off for 2, 5, 10, 20 and then 30 seconds, continuing at that interval while the route is available. A route change starts a fresh attempt.
+- The car shows **Connected** after TCP connects and the `hello` write succeeds. The Pi sends no application-level acknowledgment. The bridge watches for socket closure and requests a 15-second TCP timeout on unacknowledged data so it can also detect a silent link failure. Head units that reject this option use their platform TCP timeout.
 
 ## Framing
 
@@ -136,7 +137,7 @@ WiFi network request, and unsubscribe every VHAL property except
 IGNITION_STATE and EV_CHARGE_PORT_CONNECTED.
 
 Ignition ON/START, screen on, or charge-port connection can wake the bridge.
-The first background request is 15 seconds after wake. Unsuccessful attempts retry at 5-second intervals through 45 seconds after wake. Once the configured link connects, the bridge sends `hello` and a fresh snapshot.
+On wake the bridge requests Wi-Fi and resumes monitoring the configured route. Once the receiver accepts a connection, the bridge sends `hello` and a fresh snapshot.
 
 ---
 

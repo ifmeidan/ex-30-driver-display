@@ -96,11 +96,14 @@ private class Ex30Screen(carContext: CarContext) : Screen(carContext) {
         return when (BridgeWifi.status.value) {
             BridgeWifi.Status.RECEIVER_CONNECTED -> R.string.display_connected
             BridgeWifi.Status.AVAILABLE -> R.string.display_receiver_disconnected
-            BridgeWifi.Status.WAKING, BridgeWifi.Status.REQUESTING -> R.string.wifi_requesting
+            BridgeWifi.Status.REQUESTING -> R.string.wifi_requesting
             BridgeWifi.Status.IDLE -> R.string.display_offline
-            BridgeWifi.Status.UNAVAILABLE, BridgeWifi.Status.WIFI_OFF -> R.string.display_wifi_unavailable
-            BridgeWifi.Status.PERMISSION_REQUIRED, BridgeWifi.Status.LOCATION_REQUIRED,
-            BridgeWifi.Status.LOCATION_OFF, BridgeWifi.Status.SSID_HIDDEN -> R.string.display_wifi_access_needed
+            BridgeWifi.Status.UNAVAILABLE -> R.string.display_wifi_unavailable
+            BridgeWifi.Status.WIFI_OFF -> R.string.display_wifi_off
+            BridgeWifi.Status.LOCATION_OFF -> R.string.display_location_off
+            BridgeWifi.Status.LOCATION_REQUIRED -> R.string.display_location_required
+            BridgeWifi.Status.SSID_HIDDEN -> R.string.display_wifi_name_hidden
+            BridgeWifi.Status.PERMISSION_REQUIRED -> R.string.display_wifi_access_needed
         }
     }
 }

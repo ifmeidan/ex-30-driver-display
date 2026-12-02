@@ -56,11 +56,10 @@ constants used in `properties.md`; the snippet mirrors the app's actual
 ## Wi-Fi setup and SSID access
 
 During setup the driver saves the named network in Android. The system can
-then auto-join it on subsequent drives. On startup, wake or disconnection the
-first automatic attempt is at 15 seconds, followed by five-second retries
-through 45 seconds. The bridge checks the joined SSID and security type before
-using a named profile. Permission
-prompts and settings screens are confined to manual setup.
+then auto-join it on subsequent drives. The awake bridge monitors Wi-Fi and
+checks the joined SSID and security type before using a named profile. Once
+Wi-Fi is available, it automatically retries the receiver connection as needed.
+Permission prompts and settings screens are confined to manual setup.
 
 Android classifies the SSID as location-sensitive. A named profile requires
 device Location and precise location access, including background access for

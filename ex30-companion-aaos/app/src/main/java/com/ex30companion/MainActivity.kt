@@ -1,10 +1,12 @@
 package com.ex30companion
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
+import android.net.wifi.SupplicantState
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSuggestion
 import android.os.Bundle
@@ -17,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.widget.doAfterTextChanged
 import com.ex30companion.databinding.ActivityMainBinding
 import com.ex30companion.databinding.DialogBridgeWifiBinding
@@ -35,24 +38,28 @@ class MainActivity : AppCompatActivity() {
     private var wifiEditor: WifiEditor? = null
 
     private val wifiSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        BridgeService.connect(this)
-        if (wifiEnabled()) continueWifiSetup() else finish()
+        continueWifiSetup(returnedFromWifiSettings = true)
+    }
+    private val preciseLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        afterWifiAccess(hasPreciseLocation())
     }
     private val appPermissions = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        BridgeService.connect(this)
-        if (BridgeWifi.canReadSsid(this)) continueWifiSetup() else finish()
+        afterWifiAccess(BridgeWifi.canReadSsid(this))
     }
     private val locationSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        BridgeService.connect(this)
-        if (BridgeWifi.locationEnabled(this)) continueWifiSetup() else finish()
+        afterWifiAccess(BridgeWifi.locationEnabled(this))
     }
     private val saveNetwork = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         // Some AAOS settings screens add the network but omit the result list or return CANCELED.
-        // Recheck the actual connection on return. A canceled form never opens another screen.
-        BridgeService.connect(this)
+        // The service observes the actual link independently of the form result.
         val saved = result.data?.getIntegerArrayListExtra(Settings.EXTRA_WIFI_NETWORK_RESULT_LIST)?.singleOrNull()
-        if (result.resultCode == RESULT_OK && saved == Settings.ADD_WIFI_RESULT_ADD_OR_UPDATE_FAILED) {
-            Toast.makeText(this, R.string.wifi_system_save_failed, Toast.LENGTH_LONG).show()
+        if (result.resultCode == RESULT_OK) {
+            if (saved == Settings.ADD_WIFI_RESULT_ADD_OR_UPDATE_FAILED) {
+                Toast.makeText(this, R.string.wifi_system_save_failed, Toast.LENGTH_LONG).show()
+            } else if (!alreadyOnNetwork(BridgeSettings.ssid(this))) {
+                joinInCarSettings()
+                return@registerForActivityResult
+            }
         }
         finish()
     }
@@ -121,9 +128,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun editWifi(draft: Bundle? = null) {
         val fields = DialogBridgeWifiBinding.inflate(layoutInflater)
+        val savedHost = BridgeSettings.host(this)
         val savedSsid = BridgeSettings.ssid(this)
         val savedPassword = BridgeSettings.hasPassphrase(this)
-        fields.hostInput.setText(draft?.getString("host") ?: BridgeSettings.host(this))
+        fields.hostInput.setText(draft?.getString("host") ?: savedHost)
         fields.ssid.setText(draft?.getString("ssid") ?: savedSsid)
         fields.protectedNetwork.isChecked = draft?.getBoolean("secured") ?: (savedSsid == null || savedPassword)
         fun updateFields() {
@@ -158,7 +166,13 @@ class MainActivity : AppCompatActivity() {
         }
         dialog.show()
         fun applyProfile(forceAdd: Boolean) {
+            val host = fields.hostInput.text.toString().trim()
             val ssid = fields.ssid.text.toString()
+            if (!forceAdd && host.isEmpty() && ssid.isNotEmpty() && savedHost == null) {
+                fields.hostInput.error = getString(R.string.wifi_missing_host)
+                fields.hostInput.requestFocus()
+                return
+            }
             if (!Charsets.UTF_8.newEncoder().canEncode(ssid) || ssid.toByteArray(Charsets.UTF_8).size > 32) {
                 fields.ssid.error = getString(R.string.wifi_name_invalid)
                 return
@@ -174,7 +188,6 @@ class MainActivity : AppCompatActivity() {
                 fields.passphrase.error = getString(R.string.wifi_password_invalid)
                 return
             }
-            val host = fields.hostInput.text.toString()
             try {
                 if (keepPassword) BridgeSettings.setHost(this, host)
                 else BridgeSettings.setConnection(this, host, ssid, passphrase)
@@ -206,38 +219,52 @@ class MainActivity : AppCompatActivity() {
             finish()
             return
         }
-        if (!wifiEnabled()) openWifiSettings() else continueWifiSetup()
+        continueWifiSetup()
     }
 
-    private fun continueWifiSetup() {
-        val ssid = BridgeSettings.ssid(this)
-        if (ssid == null) {
+    private fun afterWifiAccess(granted: Boolean) {
+        if (!granted) {
             finish()
             return
         }
-        if (!BridgeWifi.canReadSsid(this) || !BridgeWifi.locationEnabled(this)) {
+        if (BridgeWifi.canReadSsid(this) && BridgeWifi.locationEnabled(this)) BridgeService.connect(this)
+        continueWifiSetup()
+    }
+
+    private fun continueWifiSetup(returnedFromWifiSettings: Boolean = false) {
+        val ssid = BridgeSettings.ssid(this)
+        if (ssid != null && (!BridgeWifi.canReadSsid(this) || !BridgeWifi.locationEnabled(this))) {
             checkWifiAccess()
+            return
+        }
+        if (!wifiEnabled()) {
+            if (returnedFromWifiSettings) finish() else openWifiSettings()
             return
         }
         val setup = pendingWifiSetup
         pendingWifiSetup = WifiSetup.CONNECT
-        if (setup == WifiSetup.ADD || (setup == WifiSetup.ADD_IF_NEEDED && !alreadyOnNetwork(ssid))) {
-            saveNetworkInAndroid()
-        } else {
-            finish()
+        when {
+            ssid != null && setup == WifiSetup.ADD -> saveNetworkInAndroid()
+            alreadyOnNetwork(ssid) -> finish()
+            ssid != null && setup == WifiSetup.ADD_IF_NEEDED -> saveNetworkInAndroid()
+            returnedFromWifiSettings -> finish()
+            else -> openWifiSettings()
         }
     }
 
-    // One foreground snapshot avoids reopening a blank OEM add-network form for a joined Pi.
-    // Route selection in the service always uses the per-network capabilities callback.
+    // The service can see a matching non-default network. The foreground snapshot also
+    // avoids opening settings unnecessarily before the service's first callback arrives.
     @Suppress("DEPRECATION")
-    private fun alreadyOnNetwork(ssid: String): Boolean {
+    private fun alreadyOnNetwork(ssid: String?): Boolean {
+        val secured = ssid != null && BridgeSettings.hasPassphrase(this)
+        if (BridgeWifi.hasJoinedProfile(ssid, secured)) return true
         val info = try {
             applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo ?: return false
         } catch (_: SecurityException) {
             return false
         }
-        return matchesSavedWifi(ssid, BridgeSettings.hasPassphrase(this), info.ssid, info.currentSecurityType)
+        if (info.supplicantState != SupplicantState.COMPLETED) return false
+        return ssid == null || matchesSavedWifi(ssid, secured, info.ssid, info.currentSecurityType)
     }
 
     private fun saveNetworkInAndroid() {
@@ -269,8 +296,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkWifiAccess() {
-        if (BridgeSettings.ssid(this) == null) return
-        if (!BridgeWifi.canReadSsid(this)) {
+        val fine = Manifest.permission.ACCESS_FINE_LOCATION
+        val settings = getPreferences(MODE_PRIVATE)
+        if (!hasPreciseLocation() && (!settings.getBoolean("asked_precise_location", false) ||
+                shouldShowRequestPermissionRationale(fine))) {
+            settings.edit { putBoolean("asked_precise_location", true) }
+            preciseLocation.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, fine))
+        } else if (!BridgeWifi.canReadSsid(this)) {
             val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
             val message = getString(R.string.wifi_location_explanation, packageManager.backgroundPermissionOptionLabel)
             AlertDialog.Builder(this)
@@ -283,6 +315,9 @@ class MainActivity : AppCompatActivity() {
             openPermissionSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
         }
     }
+
+    private fun hasPreciseLocation() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun openPermissionSettings(intent: Intent) {
         try {

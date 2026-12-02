@@ -183,25 +183,24 @@ only returns after a power cycle.
    name (`ex30-pi` or your custom SSID). For the Pi setup in step 4, select
    **WPA2 password required** and enter your passphrase. Leave that option
    unchecked for an open access point.
-2. Tap **Save and connect**. For a named network, enable device Location
+2. Tap **Save and connect** once during setup. For a named network, enable device Location
    (including **Infotainment apps** if listed) and grant Companion **Precise**
    location with **Allow all the time**. Android uses this permission to reveal
    the joined SSID while the activity is closed. If the car is already on the
    Pi network, the bridge can connect immediately.
 
-   In car Wi-Fi settings, make sure the Pi network is saved with **Auto-connect**
-   enabled. An existing saved app profile can be reused.
-   If the network is missing from the car's saved networks, tap **Wi-Fi settings → Add
-   to car Wi-Fi**. Some AAOS versions show a blank **Add network** form where
-   you enter the SSID, security type and password. Choose **Stay connected**
-   if the car asks about the Pi's internet-free network.
+   If the car has yet to join the Pi network, approve Android's **Add network**
+   form for a new profile. Some AAOS versions show a blank form where you enter
+   the SSID, security type and password. When the Wi-Fi list opens, select the
+   Pi network and enable **Auto-connect**. Choose **Stay connected** if the car
+   asks about the Pi's internet-free network. On later edits, **Add to car Wi-Fi**
+   lets you restore a network the car has forgotten.
 
-   On startup, wake or loss of an established connection, the first automatic
-   attempt is at 15 seconds. While the receiver is unavailable, Companion
-   retries every 5 seconds for the next 30 seconds. A successful connection
-   ends the retries. A newly available Wi-Fi link can still reconnect later.
-   If Wi-Fi is off, turn it on in car settings. Android decides when a saved
-   network is eligible for auto-connect.
+   On later drives Android can rejoin the saved Wi-Fi automatically. As soon
+   as that link is available, Companion tries the Pi. If the Pi is still
+   starting or the connection drops, Companion keeps retrying while the bridge
+   is awake, with up to 30 seconds between attempts. If Wi-Fi is off, turn
+   it on in car settings.
 
 3. **Grant the car permissions** when prompted (a one-time consolidated
    prompt): vehicle **speed** and **energy** are "dangerous"-tier on
@@ -244,7 +243,7 @@ Start guidance in Google Maps. The Pi drive screen shows the distance, road, ETA
 |---|---|
 | `VEHICLE DATA` never connects | `sudo systemctl status rfcomm-bind`; re-pair with `bluetoothctl` (PIN `1234`); car must be awake |
 | `CABIN LINK` never connects | Check receiver power, the configured host, and the connected SSID in car Wi-Fi settings. For a named profile, also check device Location and Companion's precise, all-the-time location permission. |
-| The Pi started listening after the automatic retries ended | With the Pi ready and the car parked, tap **Set up display → Wi-Fi settings → Save and connect** for an immediate attempt. The home screen shows **Connected** once Companion establishes the receiver session and sends its greeting. |
+| Wi-Fi is connected and Companion is waiting for the Pi | Verify that the Pi runner is listening on the configured host at TCP port 7878. Companion keeps trying on the same Wi-Fi and shows **Connected** once it opens the socket and sends its greeting. |
 | The dashboard shows no guidance or turn arrow | Selecting P opens the trip summary. In drive, check the sharing switch, Notification Access, the runner’s `--aaos-nav` flag and an active Maps route. Active text-only directions can appear without an arrow. A passive current-road notification leaves the panel blank. [Examples](ex30-companion-runner/docs/navigation_display.md) |
 | The car joins a different network | Open the saved Pi network in car Wi-Fi settings and check **Auto-connect**. Select the Pi network manually if the head unit continues to prefer another saved network. |
 | Display blank | `journalctl -u driver-display -f`; HDMI ribbon seated? `display_auto_detect=0` present in `/boot/firmware/config.txt`? cage needs seatd — `systemctl status seatd` |

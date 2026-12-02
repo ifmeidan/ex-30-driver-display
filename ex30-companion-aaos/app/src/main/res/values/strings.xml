@@ -5,9 +5,13 @@
     <string name="set_up_display">Set up display</string>
     <string name="display_not_configured">No receiver configured</string>
     <string name="display_connected">Connected</string>
-    <string name="display_receiver_disconnected">Wi-Fi connected · Receiver disconnected</string>
+    <string name="display_receiver_disconnected">Wi-Fi connected · Waiting for Pi receiver</string>
     <string name="display_offline">Disconnected</string>
     <string name="display_wifi_unavailable">Disconnected · Wi-Fi unavailable</string>
+    <string name="display_wifi_off">Wi-Fi is off</string>
+    <string name="display_location_off">Turn on Location to verify the Pi Wi-Fi</string>
+    <string name="display_location_required">Allow precise location for the Pi Wi-Fi</string>
+    <string name="display_wifi_name_hidden">Android is hiding the Wi-Fi network name</string>
     <string name="display_wifi_access_needed">Disconnected · Wi-Fi access needed</string>
     <string name="display_bridge_unavailable">Disconnected · Bridge unavailable</string>
     <string name="rationale_title">Vehicle telemetry — read only</string>
@@ -26,7 +30,7 @@
     <string name="nav_access_missing">Allow Companion notification access in car settings to turn on navigation sharing.</string>
     <string name="wifi_setup_title">Wi-Fi settings</string>
     <string name="wifi_name_hint">Network name (SSID)</string>
-    <string name="wifi_name_help">Save the Pi network in car settings once for automatic reconnection. Leave the name empty to use the Wi-Fi network selected in car settings.</string>
+    <string name="wifi_name_help">Use Save and connect once, then enable Auto-connect for the Pi in car Wi-Fi settings. Leave the name empty to use the Wi-Fi selected in car settings.</string>
     <string name="wifi_name_invalid">Use up to 32 UTF-8 bytes for the network name.</string>
     <string name="wifi_protected">WPA2 password required</string>
     <string name="wifi_password">Wi-Fi password</string>
@@ -36,6 +40,7 @@
     <string name="wifi_add_to_car">Add to car Wi-Fi</string>
     <string name="wifi_save_failed">Could not save the Wi-Fi password on this device.</string>
     <string name="wifi_host_needed">Set the Pi host in Wi-Fi settings.</string>
+    <string name="wifi_missing_host">Enter the Pi address, for example 192.168.4.1.</string>
     <string name="wifi_requesting">Waiting for Wi-Fi…</string>
     <string name="wifi_credential_error">Open Wi-Fi and enter the password again.</string>
     <string name="wifi_named_profile">%1$s · %2$s</string>

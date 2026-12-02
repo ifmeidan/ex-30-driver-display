@@ -49,7 +49,7 @@ runnable checks listed below.
 
 - The head unit offers parked setup for Wi-Fi and optional Google Maps forwarding. Vehicle readings travel to the selected Pi.
 - The driver grants speed and energy access during setup. The bridge sends available properties and can add newly granted fields while connected. Sharing Maps guidance also requires the driver's switch and Android Notification Access.
-- The bridge starts automatic attempts 15 seconds after startup, wake or loss of the connection, then retries every five seconds through 45 seconds. [Connection protocol](../pi_bridge/protocol.md#connection)
+- The bridge monitors Wi-Fi while awake and automatically retries a disconnected receiver with up to 30 seconds between attempts. Entering parked standby releases Wi-Fi and stops retries. [Connection protocol](../pi_bridge/protocol.md#connection)
 - The Pi bridge is one-way (car → Pi). The Pi cannot push commands or property
   writes back. If we ever want bidirectional, that's a separate review with the
   user — not a quiet upgrade.

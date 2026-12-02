@@ -2,7 +2,12 @@ package com.ex30companion
 
 import android.content.Context
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -23,6 +28,7 @@ import org.json.JSONObject
 import java.io.BufferedWriter
 import java.io.IOException
 import java.io.OutputStreamWriter
+import java.io.UncheckedIOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.UnknownHostException
@@ -55,7 +61,7 @@ class BridgeClient(
     private val writeLock = ReentrantLock()
     private val socketRef = AtomicReference<Socket?>(null)
     private var started = false
-    @Volatile private var lastSentMs: Long = 0L
+    @Volatile private var lastTelemetrySentMs: Long = 0L
     private val wifi = BridgeWifi(context, ::closeSocketQuietly)
 
     fun start(reconnect: Boolean) {
@@ -178,8 +184,7 @@ class BridgeClient(
         while (scope.isActive) {
             delay(HEARTBEAT_CHECK_MS)
             if (socketRef.get() == null) continue
-            val idleFor = System.currentTimeMillis() - lastSentMs
-            if (lastSentMs > 0L && idleFor >= HEARTBEAT_IDLE_MS) {
+            if (SystemClock.elapsedRealtime() - lastTelemetrySentMs >= HEARTBEAT_IDLE_MS) {
                 val frame = JSONObject().apply {
                     put("type", "heartbeat")
                     put("ts", System.currentTimeMillis())
@@ -194,18 +199,9 @@ class BridgeClient(
     private suspend fun runConnectionLoop() {
         wifi.route.collectLatest { route ->
             if (route == null) return@collectLatest
-            var attempts = route.startupAttempts
-            var nextAt = attempts.firstAtMs
-            while (currentCoroutineContext().isActive) {
-                delay((nextAt - SystemClock.uptimeMillis()).coerceAtLeast(0))
+            maintainReceiverConnection {
                 parkedState?.first { !it.parked }
-                if (connectAndWrite(route)) {
-                    attempts = withContext(Dispatchers.Main.immediate) { wifi.socketLost(route) }
-                        ?: return@collectLatest
-                    nextAt = attempts.firstAtMs
-                } else {
-                    nextAt = attempts.nextAfter(SystemClock.uptimeMillis()) ?: return@collectLatest
-                }
+                connectAndWrite(route)
             }
         }
     }
@@ -232,6 +228,21 @@ class BridgeClient(
             socket.connect(target, CONNECT_TIMEOUT_MS)
             socket.tcpNoDelay = true
             socket.keepAlive = true
+            // A Pi can lose power without sending EOF or taking Android's Wi-Fi route down.
+            // Bound the time our telemetry/heartbeats can remain unacknowledged by TCP.
+            try {
+                ParcelFileDescriptor.fromSocket(socket)?.use { fd ->
+                    Os.setsockoptInt(
+                        fd.fileDescriptor, OsConstants.IPPROTO_TCP,
+                        OsConstants.TCP_USER_TIMEOUT, TCP_USER_TIMEOUT_MS,
+                    )
+                }
+            } catch (_: ErrnoException) {
+                Log.d("BridgeClient", "TCP user timeout unavailable, using platform timeout")
+            } catch (_: UncheckedIOException) {
+                // The route may have closed the socket before Android could duplicate its descriptor.
+                return false
+            }
             writeHello(socket)
             connected = true
             withContext(Dispatchers.Main.immediate) { wifi.connected(route) }
@@ -303,7 +314,7 @@ class BridgeClient(
             put("fields_subscribed", subscribed)
         }
         writeLine(socket, hello.toString())
-        lastSentMs = System.currentTimeMillis()
+        lastTelemetrySentMs = SystemClock.elapsedRealtime()
     }
 
     private fun seedNavigation() {
@@ -355,7 +366,7 @@ class BridgeClient(
                 writer.write("\n")
                 writer.flush()
             }
-            lastSentMs = System.currentTimeMillis()
+            lastTelemetrySentMs = SystemClock.elapsedRealtime()
         }
     }
 
@@ -400,6 +411,7 @@ class BridgeClient(
         private const val HEARTBEAT_IDLE_MS = 5_000L
         private const val NAV_RENEW_MS = 5_000L
         private const val CONNECT_TIMEOUT_MS = 3_000
+        private const val TCP_USER_TIMEOUT_MS = 15_000
         // Bound per-connection storage; the vehicle collector can coalesce while the writer stalls.
         private const val QUEUE_CAPACITY = 192
         // Parked-mode: how long to let the coalescer/writer flush the final
@@ -408,4 +420,25 @@ class BridgeClient(
         // Writer wakes at least this often to notice a swapped-out socket.
         private const val WRITER_POLL_MS = 1_000L
     }
+}
+
+/** One loop per selected Wi-Fi route. Route loss, parking and service shutdown cancel the loop. */
+internal suspend fun maintainReceiverConnection(
+    retryDelayMs: (Int) -> Long = ::receiverRetryDelayMs,
+    connect: suspend () -> Boolean,
+) {
+    var consecutiveFailures = 0
+    while (currentCoroutineContext().isActive) {
+        consecutiveFailures = if (connect()) 0 else consecutiveFailures + 1
+        delay(retryDelayMs(consecutiveFailures))
+    }
+}
+
+internal fun receiverRetryDelayMs(consecutiveFailures: Int): Long = when (consecutiveFailures) {
+    0 -> 1_000L // A previously established session just ended.
+    1 -> 2_000L
+    2 -> 5_000L
+    3 -> 10_000L
+    4 -> 20_000L
+    else -> 30_000L
 }

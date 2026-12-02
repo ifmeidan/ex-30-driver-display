@@ -6,6 +6,11 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
+### Companion 1.0.12 (build 30)
+
+- Use **Save and connect** once during parked Wi-Fi setup. On later drives, Companion watches for the saved network and retries automatically if the Pi starts late or disconnects.
+- The car shows **Wi-Fi connected · Waiting for Pi receiver** until Companion connects to the receiver and sends its greeting.
+
 ### Companion 1.0.11 (build 29)
 
 - The car launcher and bridge notification open a host-rendered screen showing the Pi driver display’s connection state.

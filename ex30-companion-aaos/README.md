@@ -9,7 +9,7 @@ EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle 
   [`docs/properties.md`](docs/properties.md).
 - Streams them as line-delimited JSON over TCP to the Pi at `:7878` —
   wire protocol in [`pi_bridge/protocol.md`](pi_bridge/protocol.md).
-- Starts connecting 15 seconds after startup, wake or a dropped connection, then retries every five seconds for 30 seconds.
+- Uses the Wi-Fi profile saved during setup on subsequent drives. While the bridge is awake, it connects as soon as the Wi-Fi route is available and keeps retrying if the Pi starts late or disconnects.
 - The car’s template shows the Pi driver display’s connection state. While parked, choose **Set up display** for Wi-Fi settings and optional Google Maps sharing. The switch shares the current notification’s text, ETA and artwork with the selected Pi. Use the matching Pi runner with `--aaos-nav`. [Setup guide](../SETUP.md#share-google-maps-navigation)
 - Goes quiet when you leave the car (ignition/screen-off detection) so
   it never drains the 12 V battery or holds the vehicle network awake;
