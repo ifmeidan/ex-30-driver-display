@@ -70,4 +70,14 @@ class BridgeWifiProfileTest {
         assertNull(networks.select("new"))
         assertEquals(BridgeWifi.Status.REQUESTING, networks.waitingStatus())
     }
+
+    @Test fun scanEligibilityReflectsTheCurrentPiAssociation() {
+        val networks = WifiRouteCandidates<String>(bestOnly = false)
+        networks.observed("other", BridgeWifi.Status.REQUESTING)
+        assertFalse(networks.hasMatchingNetwork())
+        networks.observed("pi", BridgeWifi.Status.AVAILABLE)
+        assertTrue(networks.hasMatchingNetwork()) // Even before route binding and TCP hello.
+        networks.lost("pi") // The Pi briefly connected, then dropped before the wake timer fired.
+        assertFalse(networks.hasMatchingNetwork())
+    }
 }

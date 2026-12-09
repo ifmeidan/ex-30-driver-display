@@ -40,14 +40,18 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
         .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
         .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         .build()
-    private var awake = false
+    private val wakeScan = WakeScanTimer(
+        schedule = { task, delay -> main.postDelayed(task, delay) },
+        remove = { task -> main.removeCallbacks(task) },
+        onDue = ::scanForPiIfNeeded,
+    )
     private var observer: WifiObserver? = null
     private var hold: ConnectivityManager.NetworkCallback? = null
     private val retryMonitor = Runnable { refresh() }
 
     private val settingsChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (awake && !isInitialStickyBroadcast) refresh()
+            if (wakeScan.awake && !isInitialStickyBroadcast) refresh()
         }
     }
 
@@ -60,7 +64,7 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
     }
 
     fun setAwake(active: Boolean, userInitiated: Boolean = false) {
-        awake = active
+        wakeScan.setAwake(active)
         refresh(userInitiated)
     }
 
@@ -69,9 +73,23 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
         setAwake(false)
     }
 
+    @Suppress("DEPRECATION") // Best-effort Wi-Fi discovery on AAOS when the saved Pi is still missing.
+    private fun scanForPiIfNeeded() {
+        val ssid = BridgeSettings.ssid(context) ?: return
+        if (BridgeSettings.host(context) == null || observer?.isJoinedTo(ssid) == true) return
+        val wifi = radio ?: return
+        try {
+            if (wifi.isWifiEnabled && canReadSsid(context) && locationEnabled(context)) {
+                wifi.startScan()
+            }
+        } catch (_: RuntimeException) {
+            // AAOS can reject a scan. Keep observing normal auto-join in either case.
+        }
+    }
+
     private fun refresh(userInitiated: Boolean = false) {
         main.removeCallbacks(retryMonitor)
-        val host = if (awake) BridgeSettings.host(context) else null
+        val host = if (wakeScan.awake) BridgeSettings.host(context) else null
         if (host == null) {
             release()
             state.value = Status.IDLE
@@ -128,6 +146,8 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
         if (profile.ssid == null) 0 else ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
     ) {
         private val candidates = WifiRouteCandidates<Network>(bestOnly = profile.ssid == null)
+
+        fun isJoinedTo(ssid: String) = profile.ssid == ssid && candidates.hasMatchingNetwork()
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
             if (observer !== this) return
@@ -300,6 +320,8 @@ internal class WifiRouteCandidates<T : Any>(private val bestOnly: Boolean) {
         fun usable(network: T) = profiles[network] == BridgeWifi.Status.AVAILABLE && network in unblocked
         return current?.takeIf(::usable) ?: profiles.keys.firstOrNull(::usable)
     }
+
+    fun hasMatchingNetwork() = BridgeWifi.Status.AVAILABLE in profiles.values
 
     fun waitingStatus(): BridgeWifi.Status =
         if (BridgeWifi.Status.SSID_HIDDEN in profiles.values) BridgeWifi.Status.SSID_HIDDEN else BridgeWifi.Status.REQUESTING

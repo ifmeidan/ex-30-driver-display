@@ -6,6 +6,10 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
+### Companion 1.0.13 (build 32) · prepared for closed testing
+
+- If the car has yet to join the configured Pi Wi-Fi 30 seconds after Companion starts or wakes, Companion asks Android to scan for nearby networks once. With **Auto-connect** enabled, Android can discover and rejoin the saved Pi network while car Wi-Fi settings are closed.
+
 ### Companion 1.0.12 (build 30)
 
 - Use **Save and connect** once during parked Wi-Fi setup. On later drives, Companion watches for the saved network and retries automatically if the Pi starts late or disconnects.
