@@ -185,9 +185,9 @@ only returns after a power cycle.
    unchecked for an open access point.
 2. Tap **Save and connect** once during setup. For a named network, enable device Location
    (including **Infotainment apps** if listed) and grant Companion **Precise**
-   location with **Allow all the time**. Android uses this permission to reveal
-   the joined SSID while the activity is closed. If the car is already on the
-   Pi network, the bridge can connect immediately.
+   location with **Allow all the time**. This lets Companion request a Wi-Fi scan
+   and check the joined network name while the activity is closed. If the car is
+   already on the Pi network, the bridge can connect immediately.
 
    If the car has yet to join the Pi network, approve Android's **Add network**
    form for a new profile. Some AAOS versions show a blank form where you enter
@@ -196,11 +196,12 @@ only returns after a power cycle.
    asks about the Pi's internet-free network. On later edits, **Add to car Wi-Fi**
    lets you restore a network the car has forgotten.
 
-   On later drives Android can rejoin the saved Wi-Fi automatically. As soon
-   as that link is available, Companion tries the Pi. If the Pi is still
+   On later drives Android can rejoin the saved Wi-Fi automatically. If the car
+   has yet to join the named Pi network 30 seconds after the bridge starts or
+   wakes, Companion asks Android to scan once. Keep Wi-Fi and Location enabled.
+   As soon as that link is available, Companion tries the Pi. If the Pi is still
    starting or the connection drops, Companion keeps retrying while the bridge
-   is awake, with up to 30 seconds between attempts. If Wi-Fi is off, turn
-   it on in car settings.
+   is awake, with up to 30 seconds between receiver connection attempts.
 
 3. **Grant the car permissions** when prompted (a one-time consolidated
    prompt): vehicle **speed** and **energy** are "dangerous"-tier on

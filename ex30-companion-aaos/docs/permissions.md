@@ -24,8 +24,9 @@ constants used in `properties.md`; the snippet mirrors the app's actual
 <uses-permission android:name="android.permission.INTERNET" />
 <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+<uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-<!-- Optional named Wi-Fi profile: identify the joined SSID while the activity is closed. -->
+<!-- Optional named Wi-Fi profile: request a wake scan and identify the joined SSID. -->
 <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
@@ -63,7 +64,11 @@ Permission prompts and settings screens are confined to manual setup.
 
 Android classifies the SSID as location-sensitive. A named profile requires
 device Location and precise location access, including background access for
-unattended operation. The app uses the permission to compare network names.
+unattended operation. Companion uses this access to compare the connected network
+name with the configured Pi name and to request a Wi-Fi scan. If the named Pi
+network is still missing 30 seconds after the bridge starts or wakes, Companion
+uses the install-time `CHANGE_WIFI_STATE` permission to request one scan.
+Android handles the scan results and selects a saved network to join.
 Host-only setups use the Wi-Fi selected by the driver and need no location
 grant. If the radio is off, the driver can enable it in car settings.
 

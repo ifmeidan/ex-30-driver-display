@@ -30,7 +30,7 @@
     <string name="nav_access_missing">Allow Companion notification access in car settings to turn on navigation sharing.</string>
     <string name="wifi_setup_title">Wi-Fi settings</string>
     <string name="wifi_name_hint">Network name (SSID)</string>
-    <string name="wifi_name_help">Use Save and connect once, then enable Auto-connect for the Pi in car Wi-Fi settings. Leave the name empty to use the Wi-Fi selected in car settings.</string>
+    <string name="wifi_name_help">Enable Auto-connect for the Pi in car Wi-Fi settings. With a network name, Companion uses precise location even when closed to verify the connection and request one Wi-Fi scan if the Pi network is still missing 30 seconds after wake. Leave the name empty to use the network selected in car settings.</string>
     <string name="wifi_name_invalid">Use up to 32 UTF-8 bytes for the network name.</string>
     <string name="wifi_protected">WPA2 password required</string>
     <string name="wifi_password">Wi-Fi password</string>
@@ -46,7 +46,7 @@
     <string name="wifi_named_profile">%1$s · %2$s</string>
     <string name="wifi_system_save_failed">Android could not save the network. Check the Wi-Fi name and password in car settings.</string>
     <string name="wifi_join_manually">Join the Pi network in car Wi-Fi settings and enable auto-connect.</string>
-    <string name="wifi_location_explanation">Android requires location access to read the Wi-Fi name, including after the car starts. Companion checks this name before sending data to the Pi. In Permissions → Location, choose “%1$s” and enable precise location.</string>
+    <string name="wifi_location_explanation">Companion uses location access to check the Pi Wi-Fi name and request a scan after wake, even when the app is closed. In Permissions → Location, choose “%1$s” and enable precise location.</string>
     <string name="wifi_app_settings">Open app settings</string>
     <string name="wifi_check_location_settings">Check Location and the Companion location permission in car settings.</string>
     <string name="wifi_settings_missing">Open Wi-Fi in car settings, then retry from Wi-Fi settings.</string>

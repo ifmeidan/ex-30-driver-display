@@ -1,6 +1,6 @@
 # Privacy Policy — EX30 Companion
 
-**Last updated**: 30 November 2026
+**Last updated**: 9 December 2026
 
 EX30 Companion ("the app") is a free, open-source companion app for the
 Raspberry Pi EX30 driver display project. This policy describes what data the
@@ -91,7 +91,8 @@ purpose stated:
 | `android.car.permission.CAR_INFO` | Read nominal battery capacity for capacity history and fallback SoC. |
 | `android.permission.INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` | Check whether WiFi is enabled and open the bridge socket on WiFi to the user's local receiver. |
 | `android.permission.CHANGE_NETWORK_STATE` | Keep a Wi-Fi network available for the bridge. |
-| `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `ACCESS_BACKGROUND_LOCATION` *(optional, named Wi-Fi profiles)* | Android gates the connected network name behind precise location access. Companion compares that name with the configured Pi network, including while the activity is closed. It does not request geographic coordinates. |
+| `android.permission.CHANGE_WIFI_STATE` | Request one Wi-Fi scan if the car has yet to join the configured Pi network 30 seconds after the bridge starts or wakes. Android handles the list of nearby networks and selects the network to join. |
+| `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `ACCESS_BACKGROUND_LOCATION` *(optional, named Wi-Fi profiles)* | Android requires precise location access for the scan request and the connected network name. Companion compares that name with the configured Pi network, including while the activity is closed. It does not request geographic coordinates. |
 | `android.permission.FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `POST_NOTIFICATIONS` | Keep the bridge running while the app is in the background; show an ongoing notification so the user can see and stop it. |
 | `android.permission.RECEIVE_BOOT_COMPLETED` | Restart the bridge automatically when the head unit boots, so the display works without opening the app each trip. |
 | Notification Access *(optional, user-granted in Settings)* | Lets Companion receive notifications from Android and read eligible Maps guidance while sharing is enabled. The service requires Android's `BIND_NOTIFICATION_LISTENER_SERVICE` binding permission. |
