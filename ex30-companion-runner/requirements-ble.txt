@@ -1,0 +1,3 @@
+# Optional Pi peripheral for --ble-key. No extra packages for Wi-Fi-only installs.
+dbus-next>=0.2.3,<0.3
+cryptography>=43

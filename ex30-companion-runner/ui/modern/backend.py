@@ -67,6 +67,8 @@ _FIELDS = [
     # battery / environment
     ("socPct",       float, 0.0),
     ("socAvailable",   bool, False),
+    ("batteryMode", str, ""),
+    ("batteryReadings", "QVariantMap", {}),
     ("batteryTemp",  float, 0.0),
     ("batteryTempAvailable", bool, False),
     ("ambientTempAvailable", bool, False),
@@ -118,13 +120,15 @@ class VehicleModel(_build_base()):
 
     def __init__(self, shared_data, conn_status=None, *,
                  trip_state_path: str = "state/trip.json",
-                 fps: int = 30, parent=None):
+                 fps: int = 30, parent=None, battery_lab=None, battery_screen=None):
         super().__init__(parent)
         self._values = {name: default for name, _t, default in _FIELDS}
         self._shared = shared_data
         self.artwork = NavigationArtwork()
         self._last_navigation_display = None
         self._conn = conn_status
+        self._battery_lab = battery_lab
+        self._battery_screen = battery_screen
         self._trip = TripTracker(trip_state_path)
 
         # Charge-curve sampler state.
@@ -173,6 +177,33 @@ class VehicleModel(_build_base()):
         h = datetime.now().hour
         return DAY_START_HOUR <= h < NIGHT_START_HOUR
 
+    def _update_battery_view(self, d, obd: str) -> None:
+        # Keep the demo and normal drive display independent of the OBD lab.
+        if self._battery_lab is None or self._battery_screen not in ("live", "test"):
+            return
+        from obd2.battery_lab import parked_for_lab
+
+        if obd != "connected" or not parked_for_lab(d):
+            self._set("batteryMode", "")
+            self._set("batteryReadings", {})
+            return
+        lab = self._battery_lab.snapshot()
+        keys = ("avg_c", "max_c", "sensor", "soh", "aux_v", "amps")
+        if self._battery_screen == "test":
+            keys += ("volts", "kw", "bms_soc", "coolant_c", "cell_hi", "cell_lo",
+                     "hi_id", "lo_id", "delta_mv")
+        readings = {k: lab[k] for k in keys if k in lab}
+        # Only show a charge percentage if we have a current AAOS energy
+        # observation. The driving display can retain a value across sessions.
+        if d.soc_aaos is not None:
+            readings["energy"] = d.soc_aaos / 1000
+            if d.soc_known:
+                readings["charge"] = d.soc
+        if d.charge_power_known:
+            readings["aaos_kw"] = -d.battery_power_mw / 1_000_000
+        self._set("batteryReadings", readings)
+        self._set("batteryMode", self._battery_screen)
+
     def _tick(self):
         d = self._shared.snapshot()
         display = self._shared.navigation_display()
@@ -212,6 +243,7 @@ class VehicleModel(_build_base()):
         self._set("socPct", float(d.soc))
         now = time.monotonic()
         obd = self._conn.obd() if self._conn else "idle"
+        self._update_battery_view(d, obd)
         fresh_battery = d.battery_temp_at is not None and now - d.battery_temp_at <= TEMPERATURE_MAX_AGE_S
         self._set("batteryTempAvailable", fresh_battery and obd == "connected")
         self._set("ambientTempAvailable", d.ambient_temp_known and (obd == "connected" or not d.aaos_stale))

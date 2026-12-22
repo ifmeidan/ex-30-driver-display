@@ -10,6 +10,9 @@ Item {
 
     // boot → loading → dash
     property string phase: uiSkipBoot ? "dash" : "boot"
+    property bool showBattery: true
+    readonly property bool batteryAllowed: phase === "dash" && vehicle.batteryMode !== ""
+                                            && !dash.heatCritical
 
     Component.onCompleted: {
         if (uiFontFamily && uiFontFamily.length > 0)
@@ -25,6 +28,11 @@ Item {
     }
 
     Keys.onPressed: (event) => {
+        if (root.batteryAllowed && event.key === Qt.Key_B && !event.isAutoRepeat) {
+            root.showBattery = !root.showBattery
+            event.accepted = true
+            return
+        }
         if (event.key === Qt.Key_Space && root.phase !== "dash") {
             root.phase = (root.phase === "boot") ? "loading" : "dash"
             event.accepted = true
@@ -128,6 +136,16 @@ Item {
 
             BlindSpotGlow { side: -1; active: vehicle.blindLeft }
             BlindSpotGlow { side: 1;  active: vehicle.blindRight }
+
+            Loader {
+                anchors.fill: parent
+                active: root.batteryAllowed && root.showBattery
+                source: "BatteryScreen.qml"
+            }
+            TapHandler {
+                enabled: root.batteryAllowed
+                onTapped: root.showBattery = !root.showBattery
+            }
         }
     }
 

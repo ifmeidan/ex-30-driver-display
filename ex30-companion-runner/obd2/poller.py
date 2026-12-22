@@ -41,6 +41,7 @@ import threading
 from typing import Callable, Optional
 
 from config.settings import PollingIntervals
+from obd2.battery_lab import BatteryLab
 from obd2.protocol import ELMProtocol
 from obd2.pids import PIDRegistry, PIDDefinition, PollGroup, ECUContext
 from shared.vehicle_data import SharedVehicleData
@@ -78,6 +79,7 @@ class Poller:
         callback: Optional[DataCallback] = None,
         raw_callback: Optional[RawCallback] = None,
         health=None,
+        battery_lab: BatteryLab | None = None,
     ):
         self.protocol = protocol
         self.registry = registry
@@ -89,6 +91,7 @@ class Poller:
         # response / successful decode so the supervisor can tell a dead
         # BT link (silence) from a sleeping car (NO DATA).
         self.health = health
+        self.battery_lab = battery_lab
 
         self._running = False
         self._thread: threading.Thread | None = None
@@ -172,6 +175,8 @@ class Poller:
         if self._thread:
             self._thread.join(timeout=5.0)
             self._thread = None
+        if self.battery_lab is not None:
+            self.battery_lab.clear()
         logger.info("Poller stopped (trip: %.3f kWh consumed, %.3f kWh regen)",
                     self._consumed_kwh, self._regen_kwh)
 
@@ -205,6 +210,12 @@ class Poller:
                         break
                     self._query_one(pid_def)
 
+            if self.battery_lab is not None and self._running:
+                try:
+                    self.battery_lab.after_cycle(self.protocol, self.shared, lambda: self._running)
+                except Exception:
+                    logger.exception("Battery lab cycle failed")
+
             self._cycle += 1
 
             # Sleep for remainder of base interval
@@ -215,6 +226,7 @@ class Poller:
 
     def _query_one(self, pid_def: PIDDefinition) -> None:
         """Query a single PID, decode, write to shared data, and optionally log."""
+        lab_raw = ""
         try:
             # Single query path for both modes: query_raw_logged returns the
             # raw string even on NO DATA/ERROR, which the link-health logic
@@ -222,6 +234,8 @@ class Poller:
             # car's ECUs are asleep. (Also drops query_raw's per-miss warning
             # that used to spam the log all night while parked.)
             raw, ok = self.protocol.query_raw_logged(pid_def.command)
+            if ok:
+                lab_raw = raw
             if self.health is not None and raw:
                 self.health.mark_alive()
             value = pid_def.decoder(raw) if ok else None
@@ -263,6 +277,12 @@ class Poller:
 
         except Exception:
             logger.exception("Error querying PID %s", pid_def.name)
+        finally:
+            if self.battery_lab is not None:
+                try:
+                    self.battery_lab.observe(pid_def.command, lab_raw)
+                except Exception:
+                    logger.exception("Battery lab observation failed")
 
     # ── PID → SharedVehicleData field mapping ─────────────────────────────────
 

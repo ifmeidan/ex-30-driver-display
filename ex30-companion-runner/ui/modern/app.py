@@ -54,13 +54,15 @@ class ModernDisplayApp(QQuickView):
 
     def __init__(self, display_config, shared_data, conn_status=None, *,
                  rotated: bool = True, skip_boot: bool = False,
-                 bench=None, trip_state_path: str = "state/trip.json"):
+                 bench=None, trip_state_path: str = "state/trip.json",
+                 battery_lab=None, battery_screen=None):
         _register_theme_singleton()
         super().__init__()
 
         self._fullscreen = display_config.fullscreen
         self.model = VehicleModel(
             shared_data, conn_status, trip_state_path=trip_state_path,
+            battery_lab=battery_lab, battery_screen=battery_screen,
             parent=self)
 
         self.engine().addImageProvider("maps", self.model.artwork)

@@ -77,6 +77,7 @@ class VehicleData:
     charge_port_connected: bool | None = None
     charge_time_remaining_s: int | None = None
     charge_percent_limit_pct: float | None = None
+    charge_current_limit_a: float | None = None  # user-selected AC limit
     ambient_temp_aaos: float = 0.0         # °C
     night_mode: bool = False
     nominal_pack_capacity_wh: float | None = None   # INFO_EV_BATTERY_CAPACITY sample
