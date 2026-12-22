@@ -72,9 +72,9 @@ Android handles the scan results and selects a saved network to join.
 Host-only setups use the Wi-Fi selected by the driver and need no location
 grant. If the radio is off, the driver can enable it in car settings.
 
-### Internal reconnect test (34)
+### Internal reconnect test (34 and 35)
 
-The opt-in `-PwifiDiagnostics=true` build also listens for fresh system scan
+Internal 35 keeps both Wi-Fi flags from internal 34 enabled. It listens for fresh system scan
 results while a named Pi is missing. It matches the configured SSID and
 security mode locally and uses the matching access point address (BSSID)
 in memory. Diagnostic history contains event times, counts and connection
@@ -95,6 +95,17 @@ restarts discovery after 10 seconds. Sleep, shutdown and profile changes
 release the outstanding callbacks. The same SSID, security, access and
 local receiver checks apply to auto-joined and requested networks.
 
+## Optional Bluetooth LE access on internal 35
+
+While parked, entering the Pi code and tapping **Connect** requests
+`BLUETOOTH_SCAN` (neverForLocation) and `BLUETOOTH_CONNECT`. BLE hardware
+is optional. The connected-device foreground service scans for the Pi service
+UUID, sends a fixed list of vehicle readings and reads battery responses.
+The Pi code is encrypted with Android Keystore. **Turn off and forget** removes
+the saved code and releases the app's GATT client. The service uses no phone,
+audio or pairing APIs. The Wi-Fi permissions above still apply when using
+a named access point. [Pi setup](../../ex30-companion-runner/docs/battery_ble.md)
+
 ## Optional Maps access
 
 Turning on **Google Maps navigation** opens Android's Notification Access settings if needed. The driver grants access to Companion's notification listener there. Companion reads eligible Google Maps guidance only while sharing is enabled. The manifest reserves listener binding for the Android system with `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE`. This access is separate from permission to show the foreground service's own status notification.
@@ -105,7 +116,7 @@ Turning on **Google Maps navigation** opens Android's Notification Access settin
 2. If any missing, route to a `RationaleActivity` that explains:
    - What we read (broadly: vehicle telemetry — speed, gear, EV state, etc.)
    - That we **never** write to the car
-   - That data leaves the car only over a local-network connection to the user's Pi
+   - That vehicle readings go to the user's Pi via local Wi-Fi or optional BLE
 3. **Grant access** requests the outstanding vehicle permissions through
    Android's multiple-permission contract. After a grant, the running service
    retries the previously blocked property subscriptions on the existing bridge connection.
