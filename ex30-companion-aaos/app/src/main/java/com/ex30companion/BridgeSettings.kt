@@ -17,6 +17,9 @@ object BridgeSettings {
     private const val KEY_HOST = "pi_host"
     private const val KEY_SSID = "pi_ssid"
     private const val KEY_PASSPHRASE = "pi_wpa2_encrypted"
+    // A new password for the same SSID must invalidate an outstanding Android request.
+    var profileRevision = 0L
+        private set
     // The older token-only opt-in did not authorize sharing Maps text or artwork.
     private const val KEY_NAV_ENABLED = "maps_presentation_enabled"
     private const val KEY_ALIAS = "ex30_bridge_wifi"
@@ -77,6 +80,7 @@ object BridgeSettings {
             .putString(KEY_SSID, ssid.ifEmpty { null })
             .putString(KEY_PASSPHRASE, encrypted)
             .apply()
+        profileRevision++
     }
 
     private fun loadKey(): SecretKey? =

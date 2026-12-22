@@ -18,7 +18,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -29,8 +31,11 @@ import java.io.BufferedWriter
 import java.io.IOException
 import java.io.OutputStreamWriter
 import java.io.UncheckedIOException
+import java.net.ConnectException
 import java.net.InetSocketAddress
+import java.net.NoRouteToHostException
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
@@ -67,11 +72,22 @@ class BridgeClient(
     fun start(reconnect: Boolean) {
         val parked = parkedState?.value?.parked == true
         if (started) {
-            if (reconnect) wifi.setAwake(!parked, userInitiated = true)
+            if (reconnect) {
+                wifi.setAwake(!parked, userInitiated = true)
+            } else {
+                WifiDebugLog.record(context, "Service already running · wake timer unchanged")
+            }
             return
         }
         started = true
         wifi.start(!parked, userInitiated = reconnect)
+        if (BuildConfig.WIFI_TARGETED_RECONNECT) {
+            scope.launch {
+                VehicleStateRepository.state.map { BridgeWifi.inPark(it) }.distinctUntilChanged().collect {
+                    withContext(Dispatchers.Main.immediate) { wifi.onParkChanged(it) }
+                }
+            }
+        }
         scope.launch { observeNavigation() }
         scope.launch { runConnectionLoop() }
         scope.launch { observeParked(parked) }
@@ -199,22 +215,37 @@ class BridgeClient(
     private suspend fun runConnectionLoop() {
         wifi.route.collectLatest { route ->
             if (route == null) return@collectLatest
-            maintainReceiverConnection {
+            var failure: String? = null
+            maintainReceiverConnection(retryDelayMs = { failures ->
+                val waitMs = receiverRetryDelayMs(failures)
+                // Preserve the wake and scan events during long periods without a receiver.
+                val sampled = failures <= 5 || failures % 10 == 0
+                if (sampled && scope.isActive && wifi.route.value === route && parkedState?.value?.parked != true) {
+                    val reason = failure?.let { "attempt $failures failed ($it)" } ?: "session ended"
+                    WifiDebugLog.record(context, "Pi TCP $reason. Retry in ${waitMs / 1_000} s")
+                }
+                waitMs
+            }) {
                 parkedState?.first { !it.parked }
-                connectAndWrite(route)
+                if (failure == null) {
+                    WifiDebugLog.record(context, "Pi TCP starting. Connect timeout ${CONNECT_TIMEOUT_MS / 1_000} s")
+                }
+                failure = connectAndWrite(route)
+                failure == null
             }
         }
     }
 
-    private suspend fun connectAndWrite(route: BridgeWifi.Route): Boolean {
+    /** Returns a safe failure category, or null when a session completed its hello. */
+    private suspend fun connectAndWrite(route: BridgeWifi.Route): String? {
         // Resolve on the selected link and validate the actual address passed to
         // connect(). Never fall back to cellular DNS or a public destination.
         val address = try {
             route.network.getByName(route.host)
         } catch (_: UnknownHostException) {
-            return false
+            return "host lookup"
         }
-        if (!address.isSiteLocalAddress && !address.isLoopbackAddress) return false
+        if (!address.isSiteLocalAddress && !address.isLoopbackAddress) return "non-local address"
 
         // Keep target construction before Socket() for the retail 12L release
         // build. On newer builds bind just this socket to the requested network.
@@ -223,7 +254,7 @@ class BridgeClient(
         socketRef.set(socket)
         var connected = false
         try {
-            if (wifi.route.value !== route) return false
+            if (wifi.route.value !== route) return "route changed"
             if (Build.VERSION.SDK_INT > 32) route.network.bindSocket(socket)
             socket.connect(target, CONNECT_TIMEOUT_MS)
             socket.tcpNoDelay = true
@@ -241,25 +272,35 @@ class BridgeClient(
                 Log.d("BridgeClient", "TCP user timeout unavailable, using platform timeout")
             } catch (_: UncheckedIOException) {
                 // The route may have closed the socket before Android could duplicate its descriptor.
-                return false
+                return "socket setup"
             }
             writeHello(socket)
             connected = true
+            WifiDebugLog.record(context, "Pi TCP connected and hello sent")
             withContext(Dispatchers.Main.immediate) { wifi.connected(route) }
             seedNavigation()
             writeUntilDisconnected(socket)
-        } catch (_: IOException) {
-            // Lost route or Pi not listening yet.
+        } catch (error: IOException) {
+            if (!connected) return when {
+                socket.isConnected -> "socket setup or hello"
+                error is SocketTimeoutException -> "connect timeout"
+                error is NoRouteToHostException -> "host unreachable"
+                error is ConnectException -> "connect error"
+                else -> "socket I/O"
+            }
         } finally {
             try {
                 releaseSocket(socket)
             } finally {
                 if (connected) withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    if (wifi.route.value !== route || parkedState?.value?.parked == true || !scope.isActive) {
+                        WifiDebugLog.record(context, "Pi TCP session closed with the bridge or Wi-Fi route")
+                    }
                     wifi.disconnected(route)
                 }
             }
         }
-        return connected
+        return null
     }
 
     // Traffic is car-to-Pi. Reading EOF observes a closed peer even between telemetry writes.

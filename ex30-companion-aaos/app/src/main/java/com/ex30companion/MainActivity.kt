@@ -36,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingWifiSetup = WifiSetup.CONNECT
     private class WifiEditor(val dialog: AlertDialog, val fields: DialogBridgeWifiBinding)
     private var wifiEditor: WifiEditor? = null
+    private var wifiDiagnostics: AlertDialog? = null
 
     private val wifiSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         continueWifiSetup(returnedFromWifiSettings = true)
@@ -72,6 +73,9 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("pendingWifiSetup", pendingWifiSetup.name)
+        if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) {
+            outState.putBoolean("wifiDiagnostics", wifiDiagnostics?.isShowing == true)
+        }
         wifiEditor?.takeIf { it.dialog.isShowing }?.fields?.let { fields ->
             outState.putBundle("wifiEditor", Bundle().apply {
                 putString("host", fields.hostInput.text.toString())
@@ -89,6 +93,14 @@ class MainActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
         binding.wifiSetup.setOnClickListener { editWifi() }
+        if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) {
+            val button = layoutInflater.inflate(R.layout.wifi_diagnostics_button, binding.setupItems, false)
+            binding.setupItems.addView(button)
+            button.setOnClickListener { wifiDiagnostics = WifiDebugLog.show(this) }
+            if (savedInstanceState?.getBoolean("wifiDiagnostics") == true) {
+                wifiDiagnostics = WifiDebugLog.show(this)
+            }
+        }
         renderWifiProfile()
         renderNavStatus()
         binding.navToggle.setOnCheckedChangeListener { _, checked ->
@@ -122,12 +134,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        wifiDiagnostics?.dismiss()
         wifiEditor?.dialog?.dismiss()
         super.onDestroy()
     }
 
     private fun editWifi(draft: Bundle? = null) {
         val fields = DialogBridgeWifiBinding.inflate(layoutInflater)
+        if (BuildConfig.WIFI_TARGETED_RECONNECT) fields.wifiNameHelp.setText(R.string.wifi_targeted_help)
         val savedHost = BridgeSettings.host(this)
         val savedSsid = BridgeSettings.ssid(this)
         val savedPassword = BridgeSettings.hasPassphrase(this)
@@ -304,7 +318,9 @@ class MainActivity : AppCompatActivity() {
             preciseLocation.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, fine))
         } else if (!BridgeWifi.canReadSsid(this)) {
             val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
-            val message = getString(R.string.wifi_location_explanation, packageManager.backgroundPermissionOptionLabel)
+            val explanation = if (BuildConfig.WIFI_TARGETED_RECONNECT) R.string.wifi_targeted_location
+                else R.string.wifi_location_explanation
+            val message = getString(explanation, packageManager.backgroundPermissionOptionLabel)
             AlertDialog.Builder(this)
                 .setMessage(message)
                 .setPositiveButton(R.string.wifi_app_settings) { _, _ -> openPermissionSettings(details) }

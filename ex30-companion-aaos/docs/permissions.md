@@ -72,6 +72,29 @@ Android handles the scan results and selects a saved network to join.
 Host-only setups use the Wi-Fi selected by the driver and need no location
 grant. If the radio is off, the driver can enable it in car settings.
 
+### Internal reconnect test (34)
+
+The opt-in `-PwifiDiagnostics=true` build also listens for fresh system scan
+results while a named Pi is missing. It matches the configured SSID and
+security mode locally and uses the matching access point address (BSSID)
+in memory. Diagnostic history contains event times, counts and connection
+status. Network names, addresses and passwords stay out of that history.
+
+The first scheduled scan is due 30 seconds after wake. Missing results
+trigger retries after 45, 90, 180 and then 300 seconds. A fresh match
+starts a 5-second auto-join window, even if AAOS found the AP first.
+If needed, the service then replaces the generic Wi-Fi request with a
+45-second request for that SSID and BSSID using the saved credentials.
+Android can ask for consent. A first request for an AP in this service
+session waits for Park and an active screen. After rejection or timeout,
+auto-join stays enabled and another exact request waits for the next wake
+or a manual setup action.
+
+A successful request is held for the connection lifetime. Link loss
+restarts discovery after 10 seconds. Sleep, shutdown and profile changes
+release the outstanding callbacks. The same SSID, security, access and
+local receiver checks apply to auto-joined and requested networks.
+
 ## Optional Maps access
 
 Turning on **Google Maps navigation** opens Android's Notification Access settings if needed. The driver grants access to Companion's notification listener there. Companion reads eligible Google Maps guidance only while sharing is enabled. The manifest reserves listener binding for the Android system with `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE`. This access is separate from permission to show the foreground service's own status notification.

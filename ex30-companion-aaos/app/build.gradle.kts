@@ -13,6 +13,8 @@ val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) FileInputStream(keystorePropsFile).use { load(it) }
 }
+// Use -PwifiDiagnostics=true with bundleRelease for the signed internal test.
+val wifiDiagnostics = providers.gradleProperty("wifiDiagnostics").orNull.toBoolean()
 
 android {
     namespace = "com.ex30companion"
@@ -27,8 +29,10 @@ android {
         // requirement, satisfied via FOREGROUND_SERVICE_CONNECTED_DEVICE +
         // android:foregroundServiceType="connectedDevice" on BridgeService.
         targetSdk = 35
-        versionCode = 32
-        versionName = "1.0.13"
+        versionCode = if (wifiDiagnostics) 34 else 32
+        versionName = if (wifiDiagnostics) "1.0.13-internal.3" else "1.0.13"
+        buildConfigField("boolean", "WIFI_SCAN_DIAGNOSTICS", wifiDiagnostics.toString())
+        buildConfigField("boolean", "WIFI_TARGETED_RECONNECT", wifiDiagnostics.toString())
     }
 
     signingConfigs {

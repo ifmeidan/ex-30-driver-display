@@ -46,6 +46,7 @@ private class Ex30Screen(carContext: CarContext) : Screen(carContext) {
                 bridgeStartFailed = false
                 if (BridgeSettings.host(carContext) != null) {
                     try {
+                        WifiDebugLog.record(carContext, "Companion display resumed · bridge service requested")
                         BridgeService.start(carContext)
                     } catch (e: IllegalStateException) {
                         bridgeStartFailed = true

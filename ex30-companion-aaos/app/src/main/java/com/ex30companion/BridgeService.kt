@@ -31,6 +31,7 @@ class BridgeService : Service() {
     override fun onCreate() {
         super.onCreate()
         startForeground(NOTIFICATION_ID, buildNotification())
+        WifiDebugLog.record(this, "Bridge service started · build ${BuildConfig.VERSION_CODE}")
         val monitor = ParkedModeMonitor(this, scope)
         parkedMonitor = monitor
         carService = CarPropertyService(this).also { it.start() }
@@ -43,7 +44,13 @@ class BridgeService : Service() {
         // no 30 Hz power callbacks for a locked, empty car.
         // Car callbacks and permission refreshes also run on the main thread.
         scope.launch(Dispatchers.Main.immediate) {
-            monitor.state.collect { st -> carService?.setParked(st.parked) }
+            monitor.state.collect { st ->
+                if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) {
+                    val mode = if (st.parked) "asleep" else "awake"
+                    WifiDebugLog.record(this@BridgeService, "Power monitor · $mode (${st.reason})")
+                }
+                carService?.setParked(st.parked)
+            }
         }
     }
 
@@ -59,6 +66,7 @@ class BridgeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        WifiDebugLog.record(this, "Bridge service stopping")
         parkedMonitor?.release()
         parkedMonitor = null
         scope.cancel()
