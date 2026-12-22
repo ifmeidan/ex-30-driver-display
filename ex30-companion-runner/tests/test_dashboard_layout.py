@@ -186,7 +186,12 @@ def test_navigation_wraps_the_full_instruction_with_optional_details(dashboard):
         assert panel.isVisible() and street.isVisible() and street.property("text") == road
         headline = panel.findChild(QObject, "guidanceHeadline")
         assert headline.isVisible() == bool(title and text)
-        assert not headline.property("truncated")
+        # Qt may report truncation on a hidden, zero-height empty Text.
+        if headline.isVisible():
+            assert headline.property("text") == title
+            assert not headline.property("truncated")
+        else:
+            assert headline.property("text") == ""
         assert panel.findChild(QObject, "mapsArtwork").isVisible()
         assert panel.findChild(QObject, "guidanceSummary").isVisible()
         assert panel.findChild(QObject, "guidanceDetails").isVisible() == bool(lines)
