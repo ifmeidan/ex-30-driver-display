@@ -106,6 +106,24 @@ def test_temporary_service_lifecycle(tool, monkeypatch, fails):
     assert tool.props['WorkingDirectory'] == str(tool.old)
 
 
+@pytest.mark.parametrize('offset_ms, fresh', [(0, True), (1, True), (-1, False), (8000, False)])
+def test_snap_dates_samples_after_reading_live_log(tool, offset_ms, fresh):
+    tool.props.update(WorkingDirectory=str(tool.RUN), ExecStart=str(tool.RUN / 'main.py'))
+    clock = types.SimpleNamespace(monotonic=lambda: 100., time=tool.time.time,
+                                  strftime=tool.time.strftime)
+
+    def rows():
+        # The display can write while snap reads the service state and logs.
+        clock.monotonic = lambda: (100226 + offset_ms) / 1000
+        yield dict(mono_ms=100226, source='tcp', read='4803', ok=True)
+
+    tool.scope.update(time=clock, lab_rows=rows, out=lambda *_: '')
+    tool.snap('mixed')
+    mark = json.loads(tool.MARKS.read_text())
+    assert mark['lab_age_s'] == offset_ms / 1000
+    assert (mark.get('source') == 'tcp') is fresh
+
+
 def test_archive_excludes_credentials_and_raw_app_logs(tool, capsys):
     tool.KEY.write_text('SECRET')
     tool.APP.write_text('2026-12-22 12:12:12,345 [bridge] INFO: connected: SECRET\n'

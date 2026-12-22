@@ -294,19 +294,21 @@ def snap(phase):
     current = prop('ActiveState')
     active = (current == 'active' and prop('WorkingDirectory') == str(RUN)
               and str(RUN / 'main.py') in prop('ExecStart'))
-    now = round(time.monotonic() * 1000)
     sockets = out('ss', '-Htn', 'state', 'established', '( sport = :7878 )') if shutil.which('ss') else None
+    history = list(events())
+    data = list(lab_rows())
+    # The runner can append samples while we read the logs. Timestamp the
+    # completed snapshot so those samples are not mistaken for future data.
+    now = round(time.monotonic() * 1000)
     info = dict(phase=phase, unix_ms=round(time.time() * 1000), mono_ms=now,
                 service=current, test_active=active, restarts=prop('NRestarts'),
                 tcp=bool(sockets) if sockets is not None else None)
     print(time.strftime('%H:%M:%S'), phase, current, 'test_active=', active,
           'tcp=', info['tcp'], 'restarts=', info['restarts'])
-    history = list(events())
     start_index = max((i for i, s in enumerate(history) if 'Modern display initialized' in s), default=0)
     recent = history[start_index:]
     print(*[s for s in recent if 'TEST35_BLE' not in s][-6:], sep='\n')
     print(*[s for s in recent if 'TEST35_BLE' in s][-3:], sep='\n')
-    data = list(lab_rows())
     row = data[-1] if data else {}
     if row:
         age = (now - row['mono_ms']) / 1000
