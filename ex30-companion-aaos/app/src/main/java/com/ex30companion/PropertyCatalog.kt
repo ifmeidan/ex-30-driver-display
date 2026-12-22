@@ -21,7 +21,10 @@ object PropertyCatalog {
     const val EV_CHARGE_TIME_REMAINING = 0x11400f43
     const val EV_CURRENT_BATTERY_CAPACITY = 0x1160030d
 
+    const val EV_CHARGE_CURRENT_DRAW_LIMIT = 0x11600f3f
+
     internal val optionalEnergyFields = mapOf(
+        EV_CHARGE_CURRENT_DRAW_LIMIT to "charge_current_limit_a",
         EV_CHARGE_PERCENT_LIMIT to "charge_percent_limit_pct",
         EV_CHARGE_TIME_REMAINING to "charge_time_remaining_s",
         EV_CURRENT_BATTERY_CAPACITY to "current_pack_capacity_wh",

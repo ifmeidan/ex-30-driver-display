@@ -1,0 +1,23 @@
+<resources>
+    <string name="lab_open">Battery health and Bluetooth LE</string>
+    <string name="lab_battery">Battery</string>
+    <string name="lab_ble_only">Bluetooth LE only</string>
+    <string name="ble_idle">Waiting for Pi</string>
+    <string name="ble_off">Off</string>
+    <string name="ble_permission">Nearby devices permission required</string>
+    <string name="ble_explanation">Enter the code generated on your Pi. Only vehicle readings and battery data travel over BLE. Phone calls, audio and pairing are left to the car.</string>
+    <string name="ble_key">32 hexadecimal characters from Pi</string>
+    <string name="ble_saved">Leave blank to keep saved code</string>
+    <string name="ble_exclusive">Use BLE only · Pause display Wi-Fi and Maps forwarding</string>
+    <string name="ble_connect">Connect</string>
+    <string name="ble_forget">Turn off and forget</string>
+    <string name="ble_cannot_save">Could not save. Enter the Pi code again.</string>
+    <string name="ble_radio">Bluetooth off or unavailable</string>
+    <string name="ble_sleep">Paused · vehicle asleep</string>
+    <string name="ble_search">Looking for Pi</string>
+    <string name="ble_retry">Pi unavailable · retrying</string>
+    <string name="ble_handshake">Verifying Pi</string>
+    <string name="ble_ok">Connected · two-way data</string>
+    <string name="ble_mtu">BLE packet size too small</string>
+    <string name="ble_auth">Check Pi key and BLE version</string>
+</resources>

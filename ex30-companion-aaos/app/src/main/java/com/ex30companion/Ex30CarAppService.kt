@@ -44,7 +44,7 @@ private class Ex30Screen(carContext: CarContext) : Screen(carContext) {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 bridgeStartFailed = false
-                if (BridgeSettings.host(carContext) != null) {
+                if (BridgeSettings.host(carContext) != null || BleSetup.enabled(carContext)) {
                     try {
                         WifiDebugLog.record(carContext, "Companion display resumed · bridge service requested")
                         BridgeService.start(carContext)
@@ -57,6 +57,7 @@ private class Ex30Screen(carContext: CarContext) : Screen(carContext) {
                     }
                 }
                 // StateFlow replays the current value on return from parked setup.
+                launch { BleSetup.state.collect { invalidate() } }
                 BridgeWifi.status.collect { invalidate() }
             }
         }
@@ -71,6 +72,20 @@ private class Ex30Screen(carContext: CarContext) : Screen(carContext) {
                     .setTitle(carContext.getString(R.string.display_receiver_title))
                     .addText(carContext.getString(receiverStatus()))
                     .build()
+            )
+            .apply {
+                if (BleSetup.enabled(carContext)) {
+                    addRow(Row.Builder().setTitle("Bluetooth LE").addText(BleSetup.status(carContext)).build())
+                }
+            }
+            .addAction(
+                Action.Builder()
+                    .setTitle(carContext.getString(R.string.lab_battery))
+                    .setOnClickListener(ParkedOnlyOnClickListener.create {
+                        val context = carContext.applicationContext
+                        context.startActivity(Intent(context, BatteryActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }).build()
             )
             .addAction(
                 Action.Builder()
@@ -92,6 +107,7 @@ private class Ex30Screen(carContext: CarContext) : Screen(carContext) {
     }
 
     private fun receiverStatus(): Int {
+        if (BleSetup.only(carContext)) return R.string.lab_ble_only
         if (BridgeSettings.host(carContext) == null) return R.string.display_not_configured
         if (bridgeStartFailed) return R.string.display_bridge_unavailable
         return when (BridgeWifi.status.value) {

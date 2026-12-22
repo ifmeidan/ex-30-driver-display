@@ -15,7 +15,7 @@
     <string name="display_wifi_access_needed">Disconnected · Wi-Fi access needed</string>
     <string name="display_bridge_unavailable">Disconnected · Bridge unavailable</string>
     <string name="rationale_title">Vehicle telemetry — read only</string>
-    <string name="rationale_body">This app reads vehicle telemetry such as speed, gear, battery energy, and remaining range.\n\nIt never writes to any vehicle property.\n\nData leaves the car only over a local network connection to your Raspberry Pi driver display.</string>
+    <string name="rationale_body">This app reads vehicle telemetry such as speed, gear, battery energy, and remaining range.\n\nIt never writes to any vehicle property.\n\nData leaves the car only to your Raspberry Pi display over local Wi-Fi or optional Bluetooth LE.</string>
     <string name="rationale_grant">Grant access</string>
     <string name="rationale_skip">Not now</string>
     <string name="bridge_channel_name">Pi bridge</string>

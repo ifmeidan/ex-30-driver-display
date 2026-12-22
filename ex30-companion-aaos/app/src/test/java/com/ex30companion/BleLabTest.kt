@@ -1,0 +1,74 @@
+package com.ex30companion
+
+import android.car.VehiclePropertyIds
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import javax.crypto.AEADBadTagException
+
+class BleLabTest {
+    private fun hex(s: String) = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    @Test fun matchesPiAuthenticatedExchangeAndRejectsModifiedPackets() {
+        val encoded = "00010203-04050607-08090a0b-0c0d0e0f"
+        val protocol = BleProtocol(checkNotNull(BleProtocol.decodeKey(encoded)))
+        assertNull(BleProtocol.decodeKey("abcd"))
+        assertEquals("c03d5541-07f2-a6ee-fa0d-c0b8f6566550", protocol.service.toString())
+        val challenge = ByteArray(16) { (16 + it).toByte() }
+        val request = protocol.request(challenge, "[1.0,1.1,123.0]".toByteArray(), ByteArray(12) { (32 + it).toByte() })
+        assertArrayEquals(hex("202122232425262728292a2b9bc43c94aac157389779bde75fffc9d78fdc6811af99c8d83ce814709b7ea0"), request)
+        val reply = hex("2c2d2e2f30313233343536378a697f998872e10ae353c0e51dc9daa4557505cfe90cde8ff532ed07f855b2e5b79151da6bca")
+        assertEquals(20.5, JSONObject(protocol.response(challenge, request, reply)).getDouble("avg_c"), 0.0)
+        assertThrows(AEADBadTagException::class.java) { protocol.response(ByteArray(16), request, reply) }
+        reply[12] = (reply[12] + 1).toByte()
+        assertThrows(AEADBadTagException::class.java) { protocol.response(challenge, request, reply) }
+    }
+
+    @Test fun bluetoothUsesTheSameUnitsAsWifiAndNeverCarriesMaps() {
+        val samples = mapOf(
+            VehiclePropertyIds.PERF_VEHICLE_SPEED_DISPLAY to 13.4f,
+            VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE to -20_000_000f,
+            VehiclePropertyIds.CURRENT_GEAR to 4,
+            PropertyCatalog.EV_CHARGE_CURRENT_DRAW_LIMIT to 32f
+        )
+        try {
+            samples.forEach { (id, v) -> VehicleStateRepository.updateFromVehicle(id, v) }
+            val payload = BleProtocol.payload()
+            assertTrue(payload.size <= 216)
+            val values = JSONArray(String(payload))
+            assertEquals(17, values.length())
+            assertEquals(13.4, values.getDouble(1), 0.001)
+            assertEquals(20_000_000, values.getInt(3))
+            assertEquals("P", values.getString(5))
+            assertEquals(32, values.getInt(16))
+        } finally {
+            samples.keys.forEach { VehicleStateRepository.updateFromVehicle(it, null) }
+        }
+    }
+
+    @Test fun streamDropsOversizedLinesAndSanitizesInputs() {
+        val lines = mutableListOf<String>()
+        val reader = BatteryFrames { lines += it }
+        reader.accept(("x".repeat(2100) + "\nabc").toByteArray())
+        reader.accept("de\nf\n".toByteArray())
+        assertEquals(listOf("abcde", "f"), lines)
+        val fields = JSONObject("""{"avg_c":22,"volts":-5,"4907":"301010","vin":"sensitive","soh":"NaN","AAFF":"odd"}""")
+        assertEquals(mapOf("avg_c" to "22", "4907" to "301010"), BatteryFeed.parse(fields))
+    }
+
+    @Test fun noStaleReadingsOrMixingBetweenTransports() {
+        var now = 5000L
+        val cache = BatteryCache { now }
+        cache.replace("BLE", mapOf("soh" to "99"))
+        now += 4000L
+        cache.replace("Wi-Fi", mapOf("avg_c" to "20"))
+        assertEquals("BLE", cache.current()?.source)
+        now += 600L
+        assertEquals(mapOf("avg_c" to "20"), cache.current()?.fields)
+        cache.replace("Wi-Fi", emptyMap())
+        assertTrue(cache.current()!!.fields.isEmpty())
+        now += 4501L
+        assertNull(cache.current())
+    }
+}

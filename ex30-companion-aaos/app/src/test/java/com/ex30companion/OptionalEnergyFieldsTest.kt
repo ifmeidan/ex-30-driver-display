@@ -28,7 +28,7 @@ class OptionalEnergyFieldsTest {
     }
 
     @Test fun probeUsesExistingEnergyPermissionAndRetainsTheLegacyCapacityAndEnergy() {
-        assertEquals(3, PropertyCatalog.optionalEnergyFields.size)
+        assertEquals(4, PropertyCatalog.optionalEnergyFields.size)
         assertTrue(PropertyCatalog.optionalEnergyFields.keys.all { id ->
             PropertyCatalog.entries.single { it.propertyId == id }.permission == Car.PERMISSION_ENERGY
         })
@@ -78,6 +78,13 @@ class OptionalEnergyFieldsTest {
         update(EV_CHARGE_TIME_REMAINING, 2800)
         update(EV_CHARGE_TIME_REMAINING, -20)
         assertEquals(mapOf("charge_time_remaining_s" to null), pending.drain())
+    }
+
+    @Test fun acCurrentLimitIsASettingAndCanBeWithdrawn() {
+        update(PropertyCatalog.EV_CHARGE_CURRENT_DRAW_LIMIT, 32f)
+        assertEquals(mapOf("charge_current_limit_a" to 32f), pending.drain())
+        update(PropertyCatalog.EV_CHARGE_CURRENT_DRAW_LIMIT, Float.NaN)
+        assertEquals(mapOf("charge_current_limit_a" to null), pending.drain())
     }
 
     @Test fun chargeTargetIsIndependentOfThePortAndPreservesFractionalAndZeroSettings() {

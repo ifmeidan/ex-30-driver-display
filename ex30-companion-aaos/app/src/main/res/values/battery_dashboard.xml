@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="battery_background">#0B1015</color>
+    <color name="battery_surface">#161F28</color>
+    <color name="battery_divider">#2D3A45</color>
+    <color name="battery_text">#F2F7FA</color>
+    <color name="battery_label">#AFC0CF</color>
+    <color name="battery_accent">#6BE3C2</color>
+    <color name="battery_warning">#FFD486</color>
+    <style name="Theme.Ex30Companion.Battery" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/battery_background</item>
+        <item name="android:colorAccent">@color/battery_accent</item>
+        <item name="colorAccent">@color/battery_accent</item>
+        <item name="android:statusBarColor">@color/battery_background</item>
+        <item name="android:navigationBarColor">@color/battery_background</item>
+    </style>
+    <style name="BatteryAction" parent="Widget.AppCompat.Button.Borderless">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textColor">@color/battery_text</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingHorizontal">8dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_width">wrap_content</item>
+    </style>
+    <style name="BatteryLabel">
+        <item name="android:textColor">@color/battery_label</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_width">match_parent</item>
+    </style>
+    <style name="BatteryHeading" parent="BatteryLabel">
+        <item name="android:textColor">@color/battery_text</item>
+        <item name="android:textSize">20sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:layout_marginBottom">10dp</item>
+    </style>
+    <style name="BatterySection">
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:padding">18dp</item>
+        <item name="android:layout_marginTop">14dp</item>
+        <item name="android:background">@drawable/battery_panel</item>
+    </style>
+    <style name="BatteryGrid">
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:layout_marginTop">6dp</item>
+    </style>
+</resources>

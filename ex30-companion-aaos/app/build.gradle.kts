@@ -13,8 +13,8 @@ val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) FileInputStream(keystorePropsFile).use { load(it) }
 }
-// Use -PwifiDiagnostics=true with bundleRelease for the signed internal test.
-val wifiDiagnostics = providers.gradleProperty("wifiDiagnostics").orNull.toBoolean()
+// This branch builds the internal battery test only. Keep the internal 34 Wi-Fi profile.
+val wifiDiagnostics = true
 
 android {
     namespace = "com.ex30companion"
@@ -29,8 +29,8 @@ android {
         // requirement, satisfied via FOREGROUND_SERVICE_CONNECTED_DEVICE +
         // android:foregroundServiceType="connectedDevice" on BridgeService.
         targetSdk = 35
-        versionCode = if (wifiDiagnostics) 34 else 32
-        versionName = if (wifiDiagnostics) "1.0.13-internal.3" else "1.0.13"
+        versionCode = 35
+        versionName = "1.0.14-internal.1"
         buildConfigField("boolean", "WIFI_SCAN_DIAGNOSTICS", wifiDiagnostics.toString())
         buildConfigField("boolean", "WIFI_TARGETED_RECONNECT", wifiDiagnostics.toString())
     }
@@ -93,6 +93,7 @@ dependencies {
     implementation("androidx.car.app:app-automotive:1.7.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
 }

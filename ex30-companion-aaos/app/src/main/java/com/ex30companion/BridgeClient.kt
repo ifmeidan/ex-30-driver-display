@@ -303,7 +303,7 @@ class BridgeClient(
         return null
     }
 
-    // Traffic is car-to-Pi. Reading EOF observes a closed peer even between telemetry writes.
+    // Internal receivers may stream bounded battery summaries back on this same socket.
     private suspend fun writeUntilDisconnected(socket: Socket) = coroutineScope {
         // A fresh queue and baseline for each socket prevent an earlier connection's
         // buffered capacities or charge estimates from preceding the current snapshot.
@@ -318,8 +318,15 @@ class BridgeClient(
         val reader = launch(Dispatchers.IO) {
             try {
                 val input = socket.getInputStream()
-                val buffer = ByteArray(256)
-                while (isActive && input.read(buffer) != -1) { /* Ignore any unsolicited bytes. */ }
+                val buffer = ByteArray(2048)
+                val frames = BatteryFrames { frame ->
+                    if (socketRef.get() === socket) BatteryFeed.wifi(frame)
+                }
+                while (isActive) {
+                    val size = input.read(buffer)
+                    if (size < 0) break
+                    frames.accept(buffer, size)
+                }
             } catch (_: IOException) {
                 // A reset or network loss ends this session just like an orderly EOF.
             } finally {
@@ -338,7 +345,10 @@ class BridgeClient(
     }
 
     private fun releaseSocket(socket: Socket) {
-        if (socketRef.compareAndSet(socket, null)) socket.close()
+        if (socketRef.compareAndSet(socket, null)) {
+            BatteryFeed.clearWifi()
+            socket.close()
+        }
     }
 
     private fun writeHello(socket: Socket) {
@@ -353,6 +363,7 @@ class BridgeClient(
             put("app_version", appVersion)
             put("schema_version", 1)
             put("fields_subscribed", subscribed)
+            put("battery_return", 1)
         }
         writeLine(socket, hello.toString())
         lastTelemetrySentMs = SystemClock.elapsedRealtime()

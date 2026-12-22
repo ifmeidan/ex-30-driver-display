@@ -26,6 +26,7 @@ class BridgeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var carService: CarPropertyService? = null
     private var bridge: BridgeClient? = null
+    private var ble: BleBridge? = null
     private var parkedMonitor: ParkedModeMonitor? = null
 
     override fun onCreate() {
@@ -35,11 +36,7 @@ class BridgeService : Service() {
         val monitor = ParkedModeMonitor(this, scope)
         parkedMonitor = monitor
         carService = CarPropertyService(this).also { it.start() }
-        bridge = BridgeClient(
-            this,
-            parkedState = monitor.state,
-            navEnabledProvider = { BridgeSettings.navEnabled(this) },
-        )
+        ble = BleBridge(this, scope, monitor.state)
         // Parked flips also trim/restore the VHAL subscriptions themselves —
         // no 30 Hz power callbacks for a locked, empty car.
         // Car callbacks and permission refreshes also run on the main thread.
@@ -56,7 +53,18 @@ class BridgeService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         carService?.refreshPermissions()
-        bridge?.start(reconnect = intent?.action == ACTION_CONNECT)
+        if (intent?.action == ACTION_BLE) ble?.refresh()
+        if (BleSetup.only(this)) {
+            bridge?.stop()
+            bridge = null
+            BatteryFeed.clearWifi()
+        } else {
+            if (bridge == null) bridge = BridgeClient(
+                this, parkedState = parkedMonitor?.state,
+                navEnabledProvider = { BridgeSettings.navEnabled(this) },
+            )
+            bridge?.start(reconnect = intent?.action == ACTION_CONNECT)
+        }
         // START_STICKY: if Android kills us under memory pressure, restart
         // automatically with a null intent. Acceptable because every dependency
         // (host setting, repository) is global state, not request-scoped.
@@ -70,6 +78,9 @@ class BridgeService : Service() {
         parkedMonitor?.release()
         parkedMonitor = null
         scope.cancel()
+        ble = null
+        BatteryFeed.clearBle()
+        BatteryFeed.clearWifi()
         bridge?.stop()
         bridge = null
         carService?.stop()
@@ -108,6 +119,10 @@ class BridgeService : Service() {
     companion object {
         private const val CHANNEL_ID = "ex30_bridge_status"
         private const val NOTIFICATION_ID = 1
+
+        private const val ACTION_BLE = "com.ex30companion.BLE"
+
+        fun refreshBle(context: Context) = start(context, ACTION_BLE)
 
         private const val ACTION_CONNECT = "com.ex30companion.CONNECT"
 

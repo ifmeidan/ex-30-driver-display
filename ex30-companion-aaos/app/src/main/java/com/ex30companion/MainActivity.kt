@@ -92,6 +92,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
+        binding.openBattery.setOnClickListener { startActivity(Intent(this, BatteryActivity::class.java)) }
         binding.wifiSetup.setOnClickListener { editWifi() }
         if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) {
             val button = layoutInflater.inflate(R.layout.wifi_diagnostics_button, binding.setupItems, false)

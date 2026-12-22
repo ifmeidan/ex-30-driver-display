@@ -83,12 +83,12 @@ object BridgeSettings {
         profileRevision++
     }
 
-    private fun loadKey(): SecretKey? =
-        KeyStore.getInstance(KEY_STORE).apply { load(null) }.getKey(KEY_ALIAS, null) as SecretKey?
+    private fun loadKey(alias: String = KEY_ALIAS): SecretKey? =
+        KeyStore.getInstance(KEY_STORE).apply { load(null) }.getKey(alias, null) as SecretKey?
 
-    private fun generateKey(): SecretKey {
+    private fun generateKey(alias: String = KEY_ALIAS): SecretKey {
         val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
         ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .build()
@@ -97,6 +97,38 @@ object BridgeSettings {
             generateKey()
         }
     }
+
+    private const val BLE_ALIAS = "ex30_ble_v1"
+
+    fun storeBleKey(context: Context, key: ByteArray?, only: Boolean) {
+        val encrypted = key?.let {
+            require(it.size == 16)
+            val cipher = Cipher.getInstance(CIPHER)
+            cipher.init(Cipher.ENCRYPT_MODE, loadKey(BLE_ALIAS) ?: generateKey(BLE_ALIAS))
+            Base64.encodeToString(cipher.iv + cipher.doFinal(it), Base64.NO_WRAP)
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(BLE_ALIAS, encrypted)
+            .putBoolean("ble_only", only && encrypted != null)
+            .apply()
+    }
+
+    fun bleKey(context: Context): ByteArray? {
+        val value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(BLE_ALIAS, null) ?: return null
+        val bytes = Base64.decode(value, Base64.NO_WRAP)
+        require(bytes.size == 44)
+        val cipher = Cipher.getInstance(CIPHER)
+        cipher.init(Cipher.DECRYPT_MODE, loadKey(BLE_ALIAS) ?: error("Missing BLE key"),
+            GCMParameterSpec(128, bytes, 0, 12))
+        return cipher.doFinal(bytes, 12, bytes.size - 12)
+    }
+
+    fun hasBleKey(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains(BLE_ALIAS)
+
+    fun bleOnly(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("ble_only", false)
 
     /**
      * Experimental opt-in toggle for Google Maps notification

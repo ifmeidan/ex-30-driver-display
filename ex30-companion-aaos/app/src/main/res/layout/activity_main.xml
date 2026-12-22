@@ -60,6 +60,14 @@
             android:layout_marginHorizontal="16dp"
             android:background="?android:attr/listDivider" />
 
+        <Button
+            android:id="@+id/open_battery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="64dp"
+            android:text="@string/lab_open"
+            android:textAllCaps="false" />
+
         <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/nav_toggle"
             android:layout_width="match_parent"

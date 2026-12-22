@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battery_title">Batarya</string>
+    <string name="battery_back">Geri</string>
+    <string name="battery_bluetooth">Bluetooth</string>
+    <string name="battery_demo">Demo</string>
+    <string name="battery_demo_end">Demoyu kapat</string>
+    <string name="battery_demo_notice">DEMO · Yalnızca örnek veriler</string>
+    <string name="battery_live">Canlı</string>
+    <string name="battery_test">Test</string>
+    <string name="battery_energy">Şarj seviyesi · AAOS</string>
+    <string name="battery_pack">Batarya ölçümleri · OBD</string>
+    <string name="battery_candidates">Test ölçümleri · OBD</string>
+    <string name="battery_aaos_soc">AAOS şarjı</string>
+    <string name="battery_aaos_kw">AAOS gücü</string>
+    <string name="battery_unverified">OBD hesaplamaları bu EX30 üzerinde henüz doğrulanmadı.\n− Şarj     + Tüketim</string>
+    <string name="battery_raw">Ham yanıtlar · DID</string>
+    <string name="battery_no_raw">Ham yanıt bekleniyor…</string>
+    <string name="battery_offline">OBD verisi bekleniyor</string>
+    <string name="battery_received">OBD · %1$s ile %2$d sn önce</string>
+    <string name="battery_parked">Batarya verileri için aracı P konumuna alın.</string>
+    <string name="battery_remain">Kalan enerji</string>
+    <string name="battery_usable">Kullanılabilir</string>
+    <string name="battery_nominal">Nominal kapasite</string>
+    <string name="battery_target">Şarj hedefi</string>
+    <string name="battery_limit">AC akım sınırı</string>
+    <string name="battery_power">Batarya gücü</string>
+    <string name="battery_avg">Ort. sıcaklık</string>
+    <string name="battery_max">En yüksek sıcaklık</string>
+    <string name="battery_sensor">Sensör no.</string>
+    <string name="battery_soh">Sağlık (SoH)</string>
+    <string name="battery_aux">12 V besleme</string>
+    <string name="battery_amps">Batarya akımı</string>
+    <string name="battery_volts">Batarya gerilimi</string>
+    <string name="battery_bms">BMS şarjı</string>
+    <string name="battery_kw">OBD gücü</string>
+    <string name="battery_high">En yüksek hücre</string>
+    <string name="battery_low">En düşük hücre</string>
+    <string name="battery_hid">Yüksek hücre no.</string>
+    <string name="battery_lid">Düşük hücre no.</string>
+    <string name="battery_delta">Hücre farkı</string>
+    <string name="battery_coolant">Soğutma sıvısı</string>
+    <string name="battery_grant">Batarya verilerine erişim izni ver</string>
+    <string name="battery_sample">Örnek</string>
+    <string name="battery_links">BLE · %1$s　/　%2$s</string>
+</resources>

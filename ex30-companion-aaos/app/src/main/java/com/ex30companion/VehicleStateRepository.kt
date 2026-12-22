@@ -28,6 +28,7 @@ object VehicleStateRepository {
     fun updateFromVehicle(propertyId: Int, value: Any?) {
         samples.update { current ->
             val sample = when (propertyId) {
+                PropertyCatalog.EV_CHARGE_CURRENT_DRAW_LIMIT -> (value as? Float)?.takeIf { it in 0f..200f }
                 EV_CHARGE_PERCENT_LIMIT -> (value as? Float)?.takeIf { it in 0f..100f }
                 EV_CURRENT_BATTERY_CAPACITY -> (value as? Float)?.takeIf { it.isFinite() && it > 0f }
                 EV_CHARGE_TIME_REMAINING -> (value as? Int)?.takeIf {

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@color/battery_background">
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal" android:paddingEnd="12dp">
+        <ImageButton
+            android:id="@+id/back" android:layout_width="56dp" android:layout_height="56dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/battery_back" android:src="@drawable/battery_back" />
+        <TextView
+            style="@style/BatteryLabel" android:layout_width="0dp" android:layout_weight="1"
+            android:text="@string/battery_title" android:textSize="24sp"
+            android:fontFamily="sans-serif-medium" android:textColor="@color/battery_text" />
+        <Button android:id="@+id/demo" style="@style/BatteryAction"
+            android:textColor="@color/battery_warning" android:text="@string/battery_demo" />
+    </LinearLayout>
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="12dp">
+        <Button android:id="@+id/liveTab" style="@style/BatteryAction"
+            android:layout_width="0dp" android:layout_weight="1" android:text="@string/battery_live" />
+        <Button android:id="@+id/testTab" style="@style/BatteryAction"
+            android:layout_width="0dp" android:layout_weight="1" android:text="@string/battery_test" />
+        <Button android:id="@+id/bluetooth" style="@style/BatteryAction"
+            android:layout_width="0dp" android:layout_weight="1.25" android:text="@string/battery_bluetooth" />
+    </LinearLayout>
+    <View android:layout_width="match_parent" android:layout_height="1dp"
+        android:background="@color/battery_divider" />
+    <TextView
+        android:id="@+id/demoNotice" style="@style/BatteryLabel" android:visibility="gone"
+        android:background="@color/battery_warning" android:textColor="@color/battery_background"
+        android:gravity="center" android:padding="8dp" android:fontFamily="sans-serif-medium"
+        android:text="@string/battery_demo_notice" />
+    <ScrollView
+        android:id="@+id/scroll" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:saveEnabled="false">
+        <LinearLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingHorizontal="16dp" android:paddingBottom="24dp" android:orientation="vertical">
+            <TextView android:id="@+id/status" style="@style/BatteryLabel"
+                android:layout_marginTop="14dp" android:paddingHorizontal="4dp" />
+            <Button android:id="@+id/grant" style="@style/BatteryAction" android:visibility="gone"
+                android:text="@string/battery_grant" android:textColor="@color/battery_accent" />
+            <LinearLayout android:id="@+id/energy" style="@style/BatterySection">
+                <TextView style="@style/BatteryLabel" android:text="@string/battery_energy" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:gravity="center_vertical" android:orientation="horizontal">
+                    <TextView android:id="@+id/soc" style="@style/BatteryLabel"
+                        android:layout_width="0dp" android:layout_weight="1"
+                        android:textSize="48sp" android:textColor="@color/battery_accent"
+                        android:fontFamily="sans-serif-medium" />
+                    <TextView android:id="@+id/range" style="@style/BatteryLabel"
+                        android:layout_width="0dp" android:layout_weight="0.9"
+                        android:gravity="end" android:textSize="22sp" android:textColor="@color/battery_text" />
+                </LinearLayout>
+                <ProgressBar
+                    android:id="@+id/bar" style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent" android:layout_height="14dp"
+                    android:max="1000" android:progressTint="@color/battery_accent"
+                    android:progressBackgroundTint="@color/battery_divider"
+                    android:importantForAccessibility="no" />
+                <LinearLayout android:id="@+id/aaosValues" style="@style/BatteryGrid" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/pack" style="@style/BatterySection">
+                <TextView style="@style/BatteryHeading" android:text="@string/battery_pack" />
+                <LinearLayout android:id="@+id/obdValues" style="@style/BatteryGrid" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/candidates" style="@style/BatterySection" android:visibility="gone">
+                <TextView style="@style/BatteryHeading" android:text="@string/battery_candidates"
+                    android:textColor="@color/battery_warning" />
+                <TextView style="@style/BatteryLabel" android:text="@string/battery_unverified" />
+                <LinearLayout android:id="@+id/testValues" style="@style/BatteryGrid" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/hex" style="@style/BatterySection" android:visibility="gone">
+                <TextView style="@style/BatteryHeading" android:text="@string/battery_raw" />
+                <TextView android:id="@+id/hexValues" style="@style/BatteryLabel"
+                    android:textColor="@color/battery_text" android:fontFamily="monospace"
+                    android:lineSpacingExtra="6dp" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

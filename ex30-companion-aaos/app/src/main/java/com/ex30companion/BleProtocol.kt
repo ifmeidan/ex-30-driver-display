@@ -1,0 +1,75 @@
+package com.ex30companion
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.UUID
+import java.util.zip.InflaterInputStream
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/** Pi GATT v1. Only the fixed numeric/enum telemetry schema travels over BLE. */
+internal class BleProtocol(key: ByteArray) {
+    private val secret = SecretKeySpec(key, "AES")
+    private val random = SecureRandom()
+    val service: UUID = ByteBuffer.wrap(
+        MessageDigest.getInstance("SHA-256").digest("ex30-ble-v1".toByteArray() + key)
+    ).let { UUID(it.long, it.long) }
+
+    fun request(challenge: ByteArray, payload: ByteArray, nonce: ByteArray = ByteArray(12).also(random::nextBytes)): ByteArray {
+        require(challenge.size == 16 && nonce.size == 12 && payload.size <= 216)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secret, GCMParameterSpec(128, nonce))
+        cipher.updateAAD(byteArrayOf(65) + challenge)
+        return nonce + cipher.doFinal(payload)
+    }
+
+    fun response(challenge: ByteArray, request: ByteArray, packet: ByteArray): String {
+        require(packet.size in 29..512 && challenge.size == 16 && request.size >= 28)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, packet, 0, 12))
+        cipher.updateAAD(byteArrayOf(80) + challenge + request.copyOf(12))
+        val compressed = cipher.doFinal(packet, 12, packet.size - 12)
+        return InflaterInputStream(compressed.inputStream()).use { input ->
+            val bytes = ByteArray(2049)
+            var used = 0
+            while (used < bytes.size) {
+                val n = input.read(bytes, used, bytes.size - used)
+                if (n <= 0) break
+                used += n
+            }
+            require(used in 2..2048)
+            String(bytes, 0, used, Charsets.UTF_8)
+        }
+    }
+
+    companion object {
+        val challengeId: UUID = UUID.fromString("5e803a01-5f21-4044-8e73-0e586f41f001")
+        val dataId: UUID = UUID.fromString("5e803a02-5f21-4044-8e73-0e586f41f001")
+        private val order = listOf("speed_aaos", "speed_display_aaos", "soc_aaos", "battery_power_mw",
+            "range_m_aaos", "gear", "gear_selected", "parking_brake", "ignition_state",
+            "charge_port_connected", "ambient_temp_aaos", "night_mode", "pack_capacity_wh",
+            "current_pack_capacity_wh", "charge_time_remaining_s", "charge_percent_limit_pct",
+            "charge_current_limit_a")
+        fun payload(): ByteArray {
+            val mapped = VehicleStateRepository.wireSnapshot().mapNotNull { (id, sample) ->
+                WireFieldMapper.map(id, sample.value)?.let { it.field to it.value }
+            }.toMap()
+            return JSONArray().apply {
+                for (field in order) {
+                    val v = mapped[field]
+                    put(if (v is Number && !v.toDouble().isFinite()) JSONObject.NULL else v ?: JSONObject.NULL)
+                }
+            }.toString().toByteArray()
+        }
+
+        fun decodeKey(s: String): ByteArray? {
+            val raw = s.replace("-", "").filterNot { it.isWhitespace() }
+            if (!raw.matches(Regex("[0-9a-fA-F]{32}"))) return null
+            return ByteArray(16) { raw.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+        }
+    }
+}
