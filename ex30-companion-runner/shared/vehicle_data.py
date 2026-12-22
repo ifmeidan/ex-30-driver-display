@@ -60,6 +60,7 @@ class VehicleData:
     aaos_stale: bool = True                # True until first frame; flipped
                                            # back to True after >15s silence.
     aaos_last_msg_ts: float = 0.0          # epoch seconds, last frame received
+    aaos_source: str = "none"              # receiver-owned metadata, never accepted on the wire
     speed_aaos: float = 0.0                # m/s (signed; negative = reverse)
     speed_display_aaos: float = 0.0        # m/s, dash-calibrated
     soc_aaos: float | None = None          # reported remaining energy (Wh) in the current session

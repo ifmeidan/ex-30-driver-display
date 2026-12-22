@@ -266,7 +266,7 @@ class AaosBridgeReceiver:
                     self._active = None
                     self._resume_battery.clear()
                     if self._last_ble is None:
-                        self._shared.update(**EMPTY_BATTERY_SESSION)
+                        self._shared.update(aaos_source="none", **EMPTY_BATTERY_SESSION)
                     self._clear_nav()
             logger.info("disconnected: %s", addr)
 
@@ -323,7 +323,8 @@ class AaosBridgeReceiver:
             if "battery_power_mw" not in clean:
                 self._last_power_ts = None
                 update.update(battery_power_mw=0.0, power_kw=0.0, throttle_pct=0.0, regen_pct=0.0)
-            self._shared.update(**update, aaos_stale=False, aaos_last_msg_ts=time.time())
+            self._shared.update(**update, aaos_stale=False, aaos_last_msg_ts=time.time(),
+                                aaos_source="ble")
 
     # --- frame handling ---------------------------------------------------
 
@@ -370,12 +371,19 @@ class AaosBridgeReceiver:
             reset = EMPTY_BATTERY_SESSION if kind in ("hello", "goodbye") else {}
             if reset:
                 self._resume_battery.clear()
-            self._shared.update(aaos_stale=False, aaos_last_msg_ts=time.time(), **reset,
-                                **(UNKNOWN_LIVE_FIELDS if kind == "hello" else {}))
-
+            # Stamp transport, freshness and values together. A reader must
+            # never see the new transport attached to the previous frame.
             if kind == "state":
-                self._apply_state(msg)
-            elif kind == "hello":
+                update = self._state_update(msg)
+                if update:
+                    update["aaos_source"] = "tcp"
+            else:
+                update = dict(reset, aaos_source="none" if kind == "goodbye" else "tcp")
+                if kind == "hello":
+                    update.update(UNKNOWN_LIVE_FIELDS)
+            self._shared.update(aaos_stale=False, aaos_last_msg_ts=time.time(), **update)
+
+            if kind == "hello":
                 self._clear_nav(conn)
                 subs = msg.get("fields_subscribed")
                 logger.info(
@@ -413,11 +421,11 @@ class AaosBridgeReceiver:
             self._nav_last_ts = 0.0
             self._shared.replace_navigation_display(None)
 
-    def _apply_state(self, msg: dict) -> None:
+    def _state_update(self, msg: dict) -> dict:
         fields = msg.get("fields")
         if not isinstance(fields, dict):
             logger.warning("state without fields dict, dropping")
-            return
+            return {}
         clean = {k: v for k, v in fields.items() if k in WIRE_FIELDS}
         unknown = set(fields) - WIRE_FIELDS
         if unknown:
@@ -427,8 +435,7 @@ class AaosBridgeReceiver:
             # on-change settings may never be resent after a silent interval.
             clean = self._resume_battery | clean
             self._resume_battery.clear()
-        if clean:
-            self._shared.update(**(clean | self._canonical_aliases(clean)))
+        return clean | self._canonical_aliases(clean) if clean else {}
 
     def _canonical_aliases(self, wire: dict) -> dict:
         """Map wire fields onto the OBD-shared canonical fields with unit
@@ -570,7 +577,7 @@ class AaosBridgeReceiver:
                                 wire: value for wire, attr in BATTERY_SETTINGS.items()
                                 if (value := getattr(last_battery, attr)) is not None
                             }
-                        self._shared.update(aaos_stale=True, **EMPTY_BATTERY_SESSION)
+                        self._shared.update(aaos_stale=True, aaos_source="none", **EMPTY_BATTERY_SESSION)
                         self._clear_nav()
                         logger.info("AAOS source marked stale")
                 if self._nav_last_ts > 0.0 and (time.monotonic() - self._nav_last_ts) > self._nav_stale_after_s:

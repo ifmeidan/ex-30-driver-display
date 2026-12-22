@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import re
 import threading
 import time
@@ -71,12 +72,19 @@ def _fresh(s: VehicleData) -> bool:
             and 0 <= time.time() - s.aaos_last_msg_ts < 8)
 
 
+def _park_checks(s: VehicleData) -> dict[str, bool]:
+    return {
+        "aaos_fresh": _fresh(s),
+        "park_gear": bool(s.gear_known and s.gear == "P"
+                          and s.gear_selected in ("", "P", "UNKNOWN")),
+        "zero_speed": bool(s.speed_known and s.speed == 0
+                           and s.speed_display_aaos == 0 and s.speed_aaos == 0),
+        "awake": s.ignition_state not in ("LOCK", "OFF", "ACC") or s.charge_port_connected is True,
+    }
+
+
 def parked_for_lab(s: VehicleData) -> bool:
-    return (_fresh(s) and s.gear_known and s.gear == "P" and s.speed_known and s.speed == 0
-            and s.gear_selected in ("", "P", "UNKNOWN")
-            and s.speed_display_aaos == 0 and s.speed_aaos == 0
-            and (s.ignition_state not in ("LOCK", "OFF", "ACC")
-                 or s.charge_port_connected is True))
+    return all(_park_checks(s).values())
 
 
 def _decode(samples: dict[str, _Sample]) -> dict[str, int | float | str]:
@@ -139,6 +147,7 @@ class BatteryLab:
         self._lock = threading.Lock()
         self._samples: dict[str, _Sample] = {}
         self._log_path = log_path
+        self._log_checks = os.environ.get("EX30_TEST35") == "1"
         self._next_log = self._next_read = 0.0
         self._slot = 0
 
@@ -232,7 +241,12 @@ class BatteryLab:
             if attempted != "ATRV" and attempted in recent:
                 # Preserve the full response of a long module array locally.
                 row["payload_hex"] = recent[attempted].data.hex().upper()
-        if _fresh(s):
+        checks = _park_checks(s)
+        if self._log_checks:
+            row["checks"] = dict(checks, current_ok="amps" in row["values"])
+            row["source"] = (s.aaos_source if checks["aaos_fresh"]
+                             and s.aaos_source in ("tcp", "ble") else "none")
+        if checks["aaos_fresh"]:
             # Derive reference SoC from live AAOS Wh only, never the display
             # fallback or the production OBD power estimate.
             aaos = {"remaining_wh": s.soc_aaos, "nominal_wh": s.nominal_pack_capacity_wh,
@@ -242,7 +256,7 @@ class BatteryLab:
             if capacity and capacity > 0 and s.soc_aaos is not None:
                 aaos["soc_pct"] = round(100 * s.soc_aaos / capacity, 3)
             row["aaos"] = {k: v for k, v in aaos.items() if v is not None and math.isfinite(v)}
-            row["parked"] = parked_for_lab(s)
+            row["parked"] = all(checks.values())
             row["plugged"] = s.charge_port_connected
         try:
             line = (json.dumps(row, separators=(",", ":"), allow_nan=False) + "\n").encode()

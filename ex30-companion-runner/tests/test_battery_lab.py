@@ -182,3 +182,61 @@ def test_bounded_jsonl_with_raw_and_aaos_reference(tmp_path, monkeypatch, parked
     assert json.loads(path.with_name("test.jsonl.1").read_text()) == row
     newer = json.loads(path.read_text())
     assert "aaos" not in newer and "4803" not in newer["values"]
+
+
+@pytest.mark.parametrize("mode", [None, "0", "true"])
+def test_checks_require_explicit_test35_opt_in(mode, monkeypatch, tmp_path, parked, proto):
+    if mode is None:
+        monkeypatch.delenv("EX30_TEST35", raising=False)
+    else:
+        monkeypatch.setenv("EX30_TEST35", mode)
+    path = tmp_path / "battery_lab.jsonl"
+    BatteryLab(path).after_cycle(proto, parked, lambda: True)
+    assert {"source", "checks"}.isdisjoint(json.loads(path.read_text()))
+
+
+@pytest.mark.parametrize("change,failed", [
+    ({}, None),
+    ({"gear_selected": "R"}, "park_gear"),
+    ({"gear_known": False}, "park_gear"),
+    ({"speed_aaos": 0.01}, "zero_speed"),
+    ({"speed_display_aaos": -0.01}, "zero_speed"),
+    ({"speed_known": False}, "zero_speed"),
+    ({"ignition_state": "ACC"}, "awake"),
+    ({"ignition_state": "OFF", "charge_port_connected": True}, None),
+    ({"aaos_stale": True}, "aaos_fresh"),
+    ({"aaos_last_msg_ts": 92}, "aaos_fresh"),
+])
+def test_test35_local_checks_match_lab_gates(change, failed, monkeypatch, tmp_path, parked, proto):
+    monkeypatch.setenv("EX30_TEST35", "1")
+    path = tmp_path / "battery_lab.jsonl"
+    lab = BatteryLab(path)
+    parked.update(aaos_source="ble", **change)
+    lab.observe("224802", "6248024000")  # an actual zero is a valid current
+    lab.after_cycle(proto, parked, lambda: True)
+    row = json.loads(path.read_text())
+    assert row["source"] == ("none" if failed == "aaos_fresh" else "ble")
+    names = ("aaos_fresh", "park_gear", "zero_speed", "awake", "current_ok")
+    assert row["checks"] == {key: key != failed for key in names}
+    assert all(type(v) is bool for v in row["checks"].values())
+    assert module.parked_for_lab(parked.snapshot()) == (failed is None)
+    assert {"source", "checks"}.isdisjoint(lab.snapshot())
+
+
+def test_test35_reports_expired_current_and_only_known_transports(monkeypatch, tmp_path,
+                                                                parked, proto, clock):
+    monkeypatch.setenv("EX30_TEST35", "1")
+    path = tmp_path / "battery_lab.jsonl"
+    lab = BatteryLab(path)
+    parked.update(aaos_source="tcp")
+    lab.observe("224802", "6248024000")
+    clock.now += 4
+    lab.after_cycle(proto, parked, lambda: True)
+    row = json.loads(path.read_text())
+    assert row["source"] == "tcp" and row["checks"]["current_ok"] is False
+    parked.update(aaos_source="private-data")
+    clock.now += 1
+    lab.after_cycle(proto, parked, lambda: True)
+    assert json.loads(path.read_text().splitlines()[-1])["source"] == "none"
+    assert "private-data" not in path.read_text()
+    proto.query_raw_logged.assert_not_called()

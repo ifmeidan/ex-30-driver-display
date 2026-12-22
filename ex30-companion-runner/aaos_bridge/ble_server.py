@@ -2,7 +2,9 @@
 
 import argparse
 import asyncio
+from dataclasses import dataclass
 import logging
+import os
 from pathlib import Path
 import threading
 from typing import Callable
@@ -21,6 +23,26 @@ SERVICE = APP + "/service0"
 ADVERT = "/com/ex30companion/advert0"
 GATT = "org.bluez.GattManager1"
 ADV = "org.bluez.LEAdvertisingManager1"
+
+
+@dataclass
+class _Counters:
+    """Interval totals on the GATT event loop. Never retain peers or payloads."""
+    challenges: int = 0
+    writes_ok: int = 0
+    reads: int = 0
+    rejected: int = 0
+    mtu: int = 0
+
+    def observe_mtu(self, options):
+        mtu = options.get("mtu")
+        if mtu is not None and mtu.signature == "q":
+            self.mtu = mtu.value
+
+    def report(self):
+        log.info("TEST35_BLE challenges=%d writes_ok=%d reads=%d rejected=%d mtu=%d",
+                 self.challenges, self.writes_ok, self.reads, self.rejected, self.mtu)
+        self.challenges = self.writes_ok = self.reads = self.rejected = self.mtu = 0
 
 
 class _BatteryService(ServiceInterface):
@@ -46,10 +68,11 @@ def _peer(options):
 
 
 class _Value(ServiceInterface):
-    def __init__(self, exchange, uuid):
+    def __init__(self, exchange, uuid, counters):
         super().__init__("org.bluez.GattCharacteristic1")
         self.exchange = exchange
         self.uuid = uuid
+        self.counters = counters
 
     @dbus_property(access=PropertyAccess.READ)
     def UUID(self) -> 's':
@@ -65,24 +88,43 @@ class _Value(ServiceInterface):
 
     @method()
     def ReadValue(self, options: 'a{sv}') -> 'ay':
+        if self.counters:
+            self.counters.observe_mtu(options)
         device = _peer(options)
         offset = options["offset"].value if "offset" in options else 0
         if self.uuid == CHALLENGE_UUID:
             if offset:
                 raise DBusError("org.bluez.Error.InvalidOffset", "Challenge is one read")
-            return self.exchange.challenge(device)
+            challenge = self.exchange.challenge(device)
+            if self.counters:
+                self.counters.challenges += 1
+            return challenge
         try:
             payload = self.exchange.read(device)
         except PermissionError:
             raise DBusError("org.bluez.Error.NotPermitted", "No valid exchange") from None
         if not 0 <= offset <= len(payload):
             raise DBusError("org.bluez.Error.InvalidOffset", "Offset exceeds frame")
+        if self.counters and offset == 0:
+            self.counters.reads += 1
         # BlueZ slices this to the connection MTU. Subsequent Read Blob calls
         # must return slices of precisely the same encrypted response.
         return payload[offset:]
 
     @method()
     def WriteValue(self, value: 'ay', options: 'a{sv}'):
+        if self.counters:
+            self.counters.observe_mtu(options)
+        try:
+            self._write(value, options)
+        except DBusError:
+            if self.counters:
+                self.counters.rejected += 1
+            raise
+        if self.counters:
+            self.counters.writes_ok += 1
+
+    def _write(self, value, options):
         device = _peer(options)
         if (self.uuid != DATA_UUID or
                 ("type" in options and options["type"].value != "request") or
@@ -131,7 +173,7 @@ async def _call(bus, path, interface, member, signature="", body=None,
     return reply
 
 
-async def _register(bus, exchange, released):
+async def _register(bus, exchange, released, counters=None):
     objects = await _call(bus, "/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")
     adapter = next((path for path, services in objects.body[0].items()
                     if GATT in services and ADV in services
@@ -141,8 +183,8 @@ async def _register(bus, exchange, released):
     # dbus-next serves GetManagedObjects automatically for the subtree at APP.
     # The advertisement must be outside that subtree.
     bus.export(SERVICE, _BatteryService(exchange.uuid))
-    bus.export(SERVICE + "/char0", _Value(exchange, CHALLENGE_UUID))
-    bus.export(SERVICE + "/char1", _Value(exchange, DATA_UUID))
+    bus.export(SERVICE + "/char0", _Value(exchange, CHALLENGE_UUID, counters))
+    bus.export(SERVICE + "/char1", _Value(exchange, DATA_UUID, counters))
     bus.export(ADVERT, _Advertisement(exchange.uuid, released))
     await _call(bus, adapter, GATT, "RegisterApplication", "oa{sv}", [APP, {}])
     reply = await _call(bus, adapter, ADV, "RegisterAdvertisement", "oa{sv}", [ADVERT, {}])
@@ -193,12 +235,19 @@ class BleServer:
                 bus = await asyncio.wait_for(MessageBus(bus_type=BusType.SYSTEM).connect(), 10)
                 released = asyncio.Event()
                 exchange = Exchange(self._key, self._on_fields, self._snapshot)
-                owner = await _register(bus, exchange, released)
+                counters = _Counters() if os.environ.get("EX30_TEST35") == "1" else None
+                owner = await _register(bus, exchange, released, counters)
                 log.info("BLE battery service advertising")
+                next_owner_check = self._loop.time() + 15
                 while not released.is_set() and not self._stop.is_set():
                     try:
-                        await asyncio.wait_for(released.wait(), timeout=15)
+                        await asyncio.wait_for(released.wait(), timeout=5 if counters else 15)
                     except asyncio.TimeoutError:
+                        if counters:
+                            counters.report()
+                            if self._loop.time() < next_owner_check:
+                                continue
+                            next_owner_check = self._loop.time() + 15
                         # Re-register if bluetoothd restarted independently of D-Bus.
                         reply = await _call(
                             bus, "/org/freedesktop/DBus", "org.freedesktop.DBus",

@@ -162,11 +162,17 @@ def test_register_and_gatt_transcript():
     assert len(received) == 1
 
 
-def test_server_shutdown_only_closes_its_dbus_connection(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", [None, "0", "1"])
+def test_server_shutdown_only_closes_its_dbus_connection(tmp_path, monkeypatch, mode):
     import threading
 
+    if mode is None:
+        monkeypatch.delenv("EX30_TEST35", raising=False)
+    else:
+        monkeypatch.setenv("EX30_TEST35", mode)
     registered, closed = threading.Event(), threading.Event()
     calls = []
+    reporting = []
 
     class ConnectedBus(FakeBus):
         async def connect(self):
@@ -176,6 +182,7 @@ def test_server_shutdown_only_closes_its_dbus_connection(tmp_path, monkeypatch):
             result = await super().call(message)
             calls.append(message.member)
             if message.member == "RegisterAdvertisement":
+                reporting.append(self.exports[ble.SERVICE + "/char1"].counters is not None)
                 registered.set()
             return result
 
@@ -193,6 +200,35 @@ def test_server_shutdown_only_closes_its_dbus_connection(tmp_path, monkeypatch):
     finally:
         service.stop()
         service.stop()
+    assert reporting == [mode == "1"]
     assert closed.is_set()
     assert not service._thread.is_alive()
     assert calls == ["GetManagedObjects", "RegisterApplication", "RegisterAdvertisement"]
+
+
+def test_interval_counts_are_numeric_and_reset_even_while_idle(caplog):
+    caplog.set_level("INFO", logger=ble.__name__)
+    bus = FakeBus()
+    counts = ble._Counters()
+    exchange = wire.Exchange(KEY, lambda fields: None, dict)
+    asyncio.run(ble._register(bus, exchange, asyncio.Event(), counts))
+    challenge = bus.exports[ble.SERVICE + "/char0"]
+    data = bus.exports[ble.SERVICE + "/char1"]
+    opts = {"device": Variant("o", DEVICE)}
+    packet = request(invoke(challenge, "ReadValue", opts))
+    with pytest.raises(DBusError):
+        invoke(data, "WriteValue", packet, dict(opts, mtu=Variant("q", 23)))
+    invoke(data, "WriteValue", packet, dict(opts, mtu=Variant("q", 247)))
+    invoke(data, "ReadValue", opts)
+    invoke(data, "ReadValue", dict(opts, offset=Variant("q", 1)))
+    with pytest.raises(DBusError):
+        invoke(data, "WriteValue", packet, opts)  # replay
+    counts.report()
+    counts.report()
+    invoke(challenge, "ReadValue", opts)
+    counts.report()
+    assert caplog.messages == [
+        "TEST35_BLE challenges=1 writes_ok=1 reads=1 rejected=2 mtu=247",
+        "TEST35_BLE challenges=0 writes_ok=0 reads=0 rejected=0 mtu=0",
+        "TEST35_BLE challenges=1 writes_ok=0 reads=0 rejected=0 mtu=0",
+    ]

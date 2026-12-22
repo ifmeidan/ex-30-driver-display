@@ -18,6 +18,7 @@ def test_wifi_takes_priority_ble_snapshot_replaces_and_expires(tmp_path):
                           "current_pack_capacity_wh": 64000, "soc_aaos": 32000,
                           "battery_power_mw": 4300000, "unexpected_key": "no"})
     snap = shared.snapshot()
+    assert snap.aaos_source == "ble"
     assert snap.gear_known and snap.gear == "P" and snap.speed_known and snap.charge_current_limit_a == 32
     assert snap.soc_known and snap.charge_power_known
     assert snap.soc == 50 and snap.power_kw == -4.3 and not hasattr(snap, "unexpected_key")
@@ -35,11 +36,13 @@ def test_wifi_takes_priority_ble_snapshot_replaces_and_expires(tmp_path):
                 break
             time.sleep(.02)
         assert shared.get("aaos_stale")
+        assert shared.get("aaos_source") == "none"
         with socket.socket() as tcp:
             receiver._activate_connection(tcp, "local")
             receiver._process_line(b'{"type":"state","fields":{"gear":"D"}}', conn=tcp)
             receiver.receive_ble({"gear": "P", "battery_power_mw": 0})
             assert shared.get("gear") == "D"
+            assert shared.get("aaos_source") == "tcp"
     finally:
         receiver.stop()
         guard.join(1)
@@ -89,6 +92,35 @@ def test_ble_can_cover_a_silent_tcp_socket_without_closing_it(tmp_path):
         assert shared.get("gear") == "P" and tcp.fileno() >= 0
         receiver._process_line(b'{"type":"heartbeat"}', conn=tcp)
         assert receiver._last_ble is not None
+        assert shared.get("aaos_source") == "ble"
         receiver._process_line(b'{"type":"state","fields":{"gear":"N"}}', conn=tcp)
         receiver.receive_ble({"gear": "P"})
         assert shared.get("gear") == "N" and receiver._last_ble is None
+        assert shared.get("aaos_source") == "tcp"
+
+
+def test_received_source_is_local_and_atomic_with_values(tmp_path, monkeypatch):
+    shared = SharedVehicleData()
+    receiver = AaosBridgeReceiver(shared, log_dir=str(tmp_path))
+    assert shared.get("aaos_source") == "none"
+    receiver._process_line(b'{"type":"nav","active":false}')
+    receiver._process_line(b'{"type":"state","fields":{"aaos_source":"tcp"}}')
+    receiver.receive_ble({"aaos_source": "ble"})
+    assert shared.get("aaos_source") == "none"
+
+    writes, update = [], shared.update
+
+    def record(**values):
+        update(**values)
+        writes.append(shared.snapshot())
+
+    monkeypatch.setattr(shared, "update", record)
+    receiver._process_line(b'{"type":"hello"}')
+    receiver._process_line(b'{"type":"state","fields":{"gear":"D","aaos_source":"ble"}}')
+    receiver._process_line(b'{"type":"heartbeat"}')
+    receiver._process_line(b'{"type":"goodbye"}')
+    receiver.receive_ble({"gear": "P", "aaos_source": "tcp"})
+    assert [(s.aaos_source, s.gear) for s in writes] == [
+        ("tcp", ""), ("tcp", "D"), ("tcp", "D"), ("none", "D"), ("ble", "P"),
+    ]
+    assert all(not s.aaos_stale and s.aaos_last_msg_ts > 0 for s in writes)

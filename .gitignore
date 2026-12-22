@@ -31,3 +31,6 @@ captures/
 .DS_Store
 Thumbs.db
 .claude/
+
+# Local dependencies for the temporary internal test
+/.test35/
