@@ -8,7 +8,7 @@ import pytest
 from config.settings import PollingIntervals
 from obd2 import battery_lab as module
 from obd2.battery_lab import BatteryLab
-from obd2.pids import BECM, ECU_F, PIDRegistry
+from obd2.pids import BECM, PIDRegistry
 from obd2.poller import Poller
 from obd2.protocol import ELMProtocol
 from obd2.supervisor import LinkHealth
@@ -45,7 +45,7 @@ def proto():
     answers = {
         "4801": "A73A", "4802": "3F9C", "4803": "9C40", "491B": "1FD1",
         "4907": "301010", "4908": "431007", "4804": "46", "4945": "112026",
-        "496D": "00002710", "E303": "4000", "E304": "1FFC", "E306": "43",
+        "496D": "00002710",
     }
 
     def answer(command):
@@ -59,18 +59,19 @@ def proto():
     return protocol
 
 
-def test_lab_round_is_opt_in_isolated_and_bounded(clock, parked, proto):
+def test_dashboard_round_is_isolated_and_bounded(clock, parked, proto):
     lab, health = BatteryLab(None), LinkHealth()
     registry = PIDRegistry()
     poller = Poller(proto, registry, PollingIntervals(), parked, health=health, battery_lab=lab)
-    for name in ("hv_voltage", "hv_current", "hv_batt_temp_avg"):
+    for name in ("hv_voltage", "hv_current", "hv_soc", "hv_batt_temp_avg"):
         poller._query_one(registry.get(name))
-    assert parked.snapshot().hv_voltage == 428.1  # existing production interpretation
+    assert parked.snapshot().hv_voltage == 400
+    assert parked.snapshot().hv_soc == 85.62
     assert lab.snapshot()["bms_soc"] == 85.62
     before = parked.snapshot()
     stamped = (health.last_alive, health.last_decode)
     proto.reset_mock()
-    for i in range(36):
+    for i in range(6):
         clock.now += 0.51
         if i:
             parked.update(aaos_last_msg_ts=clock.now)
@@ -79,21 +80,17 @@ def test_lab_round_is_opt_in_isolated_and_bounded(clock, parked, proto):
         lab.after_cycle(proto, parked, lambda: True)
         assert proto.query_raw_logged.call_count == i + 1
     reads = [call.args[0] for call in proto.query_raw_logged.call_args_list]
-    assert reads[::2] == ["224803"] * 18
-    assert reads[1::2] == ["224945", "22496D", "ATRV", "224907", "224908", "224804",
-                            "22E303", "22E304", "22E306", "22495E", "22495F", "22496A",
-                            "22497C", "2249A1", "224B2C", "22EE83", "22EE13", "22EE14"]
+    assert reads == ["224945", "22496D", "ATRV", "224907", "224908", "224804"]
     for read, switch in zip(reads, proto.switch_ecu.call_args_list):
-        assert switch.args[0] == (None if read == "ATRV" else ECU_F if read.startswith("22E3") else BECM)
+        assert switch.args[0] == (None if read == "ATRV" else BECM)
     after = parked.snapshot()
     before.aaos_last_msg_ts = after.aaos_last_msg_ts
     assert before == after
     assert (health.last_alive, health.last_decode) == stamped
     snap = lab.snapshot()
     assert snap.items() >= dict(max_c=32.3, avg_c=31.45, sensor=17, aux_v=12.6,
-                                volts=400, amps=-10, kw=-4, soh=100, hi_id=48, lo_id=67,
-                                cell_hi=4.112, cell_lo=4.103, delta_mv=9, coolant_c=20,
-                                E303="4000", E304="1FFC", E306="43", EE13="AA" * 12).items()
+                                amps=-10, soh=100, hi_id=48, lo_id=67,
+                                cell_hi=4.112, cell_lo=4.103, delta_mv=9, coolant_c=20).items()
     assert len(json.dumps(snap).encode()) < 1400
     poller.stop()
     assert lab.snapshot() == {}
@@ -168,20 +165,25 @@ def test_bounded_jsonl_with_raw_and_aaos_reference(tmp_path, monkeypatch, parked
     path = tmp_path / "logs" / "test.jsonl"
     lab = BatteryLab(path)
     lab.observe("224801", "624801A73A")
+    lab.observe("224803", "6248039C40")
     lab.observe("224802", "6248023F9C")
+    parked.update(display_metrics={"soc_source": "bms", "soc_active": "bms"})
     lab.after_cycle(proto, parked, lambda: True)
     row = json.loads(path.read_text())
     assert row["aaos"]["soc_pct"] == 50 and row["aaos"]["kw"] == -4
     assert row["values"]["kw"] == -4
     assert row["values"]["4803"] == "9C40"
     assert row["age_ms"]["4802"] == 0
+    assert row["display"] == {"soc_source": "bms", "soc_active": "bms"}
     monkeypatch.setattr(module, "_MAX_LOG_BYTES", path.stat().st_size)
     parked.update(aaos_stale=True)
     clock.now += 1
     lab.after_cycle(proto, parked, lambda: True)
     assert json.loads(path.with_name("test.jsonl.1").read_text()) == row
     newer = json.loads(path.read_text())
-    assert "aaos" not in newer and "4803" not in newer["values"]
+    # The drive lane keeps reading pack voltage. Park-only probes are removed.
+    assert "aaos" not in newer and "4945" not in newer["values"]
+    assert newer["values"]["volts"] == 400
 
 
 @pytest.mark.parametrize("mode", [None, "0", "true"])

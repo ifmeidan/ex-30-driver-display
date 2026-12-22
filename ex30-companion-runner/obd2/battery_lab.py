@@ -1,9 +1,7 @@
-"""An opt-in, read-only EX30 experiment. Never publishes to VehicleData.
+"""Read-only dashboard measurements and bounded local diagnostics.
 
-The existing poller is the sole serial-port owner. It forwards its three
-battery replies and grants at most one extra read after each normal cycle.
-The experimental interpretations of 4801 and 4803 deliberately live here,
-separate from the production gauge and energy integrators.
+The poller mirrors the normal lane's BMS replies. While the vehicle is
+parked, it also grants at most one optional read after a normal cycle.
 """
 
 from __future__ import annotations
@@ -19,20 +17,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from obd2.pids import BECM, ECU_F
+from obd2.pids import BECM, pack_current, pack_soc, pack_voltage
 from obd2.protocol import ELMProtocol
-from shared.vehicle_data import SharedVehicleData, VehicleData
+from shared.vehicle_data import BMS_MAX_GAP_S, BMS_MAX_SKEW_S, SharedVehicleData, VehicleData
 
 logger = logging.getLogger(__name__)
 
-_BASE = {"4801", "4802", "491B"}
-# Alternate voltage with one item from this fixed list. Nothing on the
-# network or in the log can supply an ECU, DID, or adapter command.
-_MOTOR = ("E303", "E304", "E306")
-_EXTRA = ("4945", "496D", "ATRV", "4907", "4908", "4804", *_MOTOR,
-          "495E", "495F", "496A", "497C", "49A1", "4B2C", "EE83", "EE13", "EE14")
+_BASE = {"4801", "4802", "4803", "491B"}
+# The two cell extrema must be read in order within one round.
+_EXTRA = ("4945", "496D", "ATRV", "4907", "4908", "4804")
 _INTERVAL = 0.5
-_TTL = {"4801": 4.0, "4802": 3.0, "4803": 3.0, "491B": 20.0}
+_TTL = {"4801": BMS_MAX_GAP_S, "4802": 3.0, "4803": 3.0, "491B": 20.0}
 _MAX_LOG_BYTES = 2 * 1024 * 1024
 
 
@@ -99,18 +94,18 @@ def _decode(samples: dict[str, _Sample]) -> dict[str, int | float | str]:
             return int.from_bytes(sample.data, "big")
         return None
 
-    soc = word("4801")
-    if soc is not None and soc <= 50000:
-        out["bms_soc"] = soc / 500
-    amps = word("4802")
-    if amps is not None and 6384 <= amps <= 26384:
-        out["amps"] = (amps - 16384) / 10
-    volts = word("4803")
-    if volts is not None and 20000 <= volts <= 55000:
-        out["volts"] = volts / 100
-    if (volts is not None and amps is not None and "volts" in out and "amps" in out
-            and abs(samples["4802"].at - samples["4803"].at) <= 1.25):
-        out["kw"] = round((volts / 100) * ((amps - 16384) / 10) / 1000, 4)
+    soc = pack_soc(word("4801"))
+    if soc is not None:
+        out["bms_soc"] = soc
+    amps = pack_current(word("4802"))
+    if amps is not None:
+        out["amps"] = amps
+    volts = pack_voltage(word("4803"))
+    if volts is not None:
+        out["volts"] = volts
+    if (volts is not None and amps is not None
+            and 0 <= samples["4802"].at - samples["4803"].at <= BMS_MAX_SKEW_S):
+        out["kw"] = round(volts * amps / 1000, 4)
 
     avg = word("491B")
     if avg is not None and avg <= 16000:
@@ -202,10 +197,10 @@ class BatteryLab:
         if not parked_for_lab(s):
             self._leave_park()
         elif now >= self._next_read and running() and "amps" in self.snapshot():
-            attempted = "4803" if self._slot % 2 == 0 else _EXTRA[self._slot // 2]
-            self._slot = (self._slot + 1) % (2 * len(_EXTRA))
+            attempted = _EXTRA[self._slot]
+            self._slot = (self._slot + 1) % len(_EXTRA)
             self._next_read = now + _INTERVAL
-            ecu = None if attempted == "ATRV" else ECU_F if attempted in _MOTOR else BECM
+            ecu = None if attempted == "ATRV" else BECM
             command = "ATRV" if ecu is None else "22" + attempted
             raw = ""
             try:
@@ -236,11 +231,10 @@ class BatteryLab:
         row = {"unix_ms": round(time.time() * 1000), "mono_ms": round(now * 1000),
                "values": _decode(recent),
                "age_ms": {did: round((now - v.at) * 1000) for did, v in recent.items()}}
+        if s.display_metrics:
+            row["display"] = s.display_metrics
         if attempted:
             row.update(read=attempted, ok=success)
-            if attempted != "ATRV" and attempted in recent:
-                # Preserve the full response of a long module array locally.
-                row["payload_hex"] = recent[attempted].data.hex().upper()
         checks = _park_checks(s)
         if self._log_checks:
             row["checks"] = dict(checks, current_ok="amps" in row["values"])

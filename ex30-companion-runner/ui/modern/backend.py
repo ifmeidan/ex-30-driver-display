@@ -14,8 +14,9 @@ import logging
 import time
 from datetime import datetime
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal
+from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal, Slot
 
+from shared.vehicle_data import BMS_MAX_GAP_S
 from ui.modern.navigation import NavigationArtwork, dashboard_guidance
 from ui.trip import TripTracker
 
@@ -67,8 +68,10 @@ _FIELDS = [
     # battery / environment
     ("socPct",       float, 0.0),
     ("socAvailable",   bool, False),
-    ("batteryMode", str, ""),
-    ("batteryReadings", "QVariantMap", {}),
+    ("socUsesBms", bool, False),
+    ("consumptionUsesBms", bool, False),
+    ("consumptionPartial", bool, False),
+    ("bmsTrackedKm", float, -1.0),
     ("batteryTemp",  float, 0.0),
     ("batteryTempAvailable", bool, False),
     ("ambientTempAvailable", bool, False),
@@ -120,16 +123,18 @@ class VehicleModel(_build_base()):
 
     def __init__(self, shared_data, conn_status=None, *,
                  trip_state_path: str = "state/trip.json",
-                 fps: int = 30, parent=None, battery_lab=None, battery_screen=None):
+                 fps: int = 30, parent=None):
         super().__init__(parent)
         self._values = {name: default for name, _t, default in _FIELDS}
         self._shared = shared_data
         self.artwork = NavigationArtwork()
         self._last_navigation_display = None
         self._conn = conn_status
-        self._battery_lab = battery_lab
-        self._battery_screen = battery_screen
         self._trip = TripTracker(trip_state_path)
+        self._was_driving = False
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._flush_trip)
 
         # Charge-curve sampler state.
         self._charge_history: list[tuple[float, float]] = []
@@ -177,32 +182,9 @@ class VehicleModel(_build_base()):
         h = datetime.now().hour
         return DAY_START_HOUR <= h < NIGHT_START_HOUR
 
-    def _update_battery_view(self, d, obd: str) -> None:
-        # Keep the demo and normal drive display independent of the OBD lab.
-        if self._battery_lab is None or self._battery_screen not in ("live", "test"):
-            return
-        from obd2.battery_lab import parked_for_lab
-
-        if obd != "connected" or not parked_for_lab(d):
-            self._set("batteryMode", "")
-            self._set("batteryReadings", {})
-            return
-        lab = self._battery_lab.snapshot()
-        keys = ("avg_c", "max_c", "sensor", "soh", "aux_v", "amps")
-        if self._battery_screen == "test":
-            keys += ("volts", "kw", "bms_soc", "coolant_c", "cell_hi", "cell_lo",
-                     "hi_id", "lo_id", "delta_mv")
-        readings = {k: lab[k] for k in keys if k in lab}
-        # Only show a charge percentage if we have a current AAOS energy
-        # observation. The driving display can retain a value across sessions.
-        if d.soc_aaos is not None:
-            readings["energy"] = d.soc_aaos / 1000
-            if d.soc_known:
-                readings["charge"] = d.soc
-        if d.charge_power_known:
-            readings["aaos_kw"] = -d.battery_power_mw / 1_000_000
-        self._set("batteryReadings", readings)
-        self._set("batteryMode", self._battery_screen)
+    @Slot()
+    def _flush_trip(self):
+        self._trip.flush()
 
     def _tick(self):
         d = self._shared.snapshot()
@@ -213,6 +195,24 @@ class VehicleModel(_build_base()):
                 self._set("guidance", dashboard_guidance(display, self.artwork))
             self._last_navigation_display = display
 
+        now = time.monotonic()
+        obd = self._conn.obd() if self._conn else "idle"
+        fresh_odo = (d.odometer_known and d.odometer_at is not None
+                     and 0 <= now - d.odometer_at <= TEMPERATURE_MAX_AGE_S)
+        bms = d.bms_energy
+        if (obd != "connected" or not fresh_odo
+                or (bms is not None and not 0 <= now - bms.at <= BMS_MAX_GAP_S)):
+            bms = None
+        use_bms_soc = (d.soc_source == "bms" and obd == "connected"
+                       and d.hv_soc_at is not None and 0 <= now - d.hv_soc_at <= BMS_MAX_GAP_S)
+        soc = d.hv_soc if use_bms_soc else d.soc
+        # A held gauge can outlive a TCP session. Never use that held value
+        # for trip accounting or as a fallback from BMS. Local simulations
+        # populate only the canonical percentage, without a nominal basis.
+        fresh_aaos_soc = (d.soc_known and not d.aaos_stale
+                          and (d.soc_aaos is not None or d.nominal_soc_pct is None))
+        soc_available = use_bms_soc or (fresh_aaos_soc if d.soc_source == "bms" else d.soc_known)
+
         trip = self._trip.update(
             odometer=d.odometer,
             soc=d.nominal_soc_pct if d.nominal_soc_pct is not None else d.soc,
@@ -222,8 +222,15 @@ class VehicleModel(_build_base()):
             aaos_stale=d.aaos_stale,
             pack_capacity_wh=d.pack_capacity_wh,
             usable_capacity_wh=d.current_pack_capacity_wh,
-            soc_available=d.soc_known,
+            soc_available=fresh_aaos_soc,
+            bms_energy=bms,
+            consumption_source=d.consumption_source,
+            odometer_available=fresh_odo,
         )
+        if d.gear_known and not d.aaos_stale:
+            if self._was_driving and d.gear == "P":
+                self._trip.flush()
+            self._was_driving = d.gear in ("D", "R", "N")
         history = self._sample_charge_history(d)
 
         self._set("gearAvailable", d.gear_known and not d.aaos_stale)
@@ -239,11 +246,9 @@ class VehicleModel(_build_base()):
         self._set("blinkerLeft", bool(d.blinker_left))
         self._set("blinkerRight", bool(d.blinker_right))
 
-        self._set("socAvailable", d.soc_known)
-        self._set("socPct", float(d.soc))
-        now = time.monotonic()
-        obd = self._conn.obd() if self._conn else "idle"
-        self._update_battery_view(d, obd)
+        self._set("socAvailable", soc_available)
+        self._set("socPct", float(soc))
+        self._set("socUsesBms", use_bms_soc)
         fresh_battery = d.battery_temp_at is not None and now - d.battery_temp_at <= TEMPERATURE_MAX_AGE_S
         self._set("batteryTempAvailable", fresh_battery and obd == "connected")
         self._set("ambientTempAvailable", d.ambient_temp_known and (obd == "connected" or not d.aaos_stale))
@@ -267,8 +272,27 @@ class VehicleModel(_build_base()):
         if len(old) != len(history) or (history and old and old[-1] != list(history[-1])):
             self._set("chargeHistory", [[float(s), float(k)] for s, k in history])
 
-        self._set("consumedKwh", float(d.consumed_kwh))
-        self._set("regenKwh", float(d.regen_kwh))
+        self._set("consumedKwh", bms.consumed_kwh if trip.uses_bms else float(d.consumed_kwh))
+        self._set("regenKwh", bms.recovered_kwh if trip.uses_bms else float(d.regen_kwh))
+        self._set("consumptionUsesBms", trip.uses_bms)
+        self._set("consumptionPartial", trip.partial)
+        self._set("bmsTrackedKm", trip.bms_km if trip.bms_km is not None else -1.0)
+
+        # Numeric diagnostics only. Source fields describe preference vs. the
+        # fallback actually rendered, so headless checks require no test page.
+        metrics = {
+            "soc_source": d.soc_source,
+            "consumption_source": d.consumption_source,
+            "soc_active": "bms" if use_bms_soc else "aaos" if soc_available else "none",
+            "consumption_active": "bms" if trip.uses_bms else "aaos" if fresh_aaos_soc else "none",
+            "soc_pct": soc if soc_available else None,
+            "aaos_kwh_per_100km": trip.aaos_efficiency,
+            "bms_kwh_per_100km": trip.bms_efficiency,
+            "bms_km": trip.bms_km,
+            "partial": trip.partial,
+        }
+        if d.display_metrics != metrics:
+            self._shared.update(display_metrics=metrics)
 
         def _f(v):
             return float(v) if v is not None else -1.0

@@ -31,24 +31,40 @@ class BatteryDisplayTest {
         assertEquals(62.15758, BatteryDisplay.percent(readings - "usable")!!, 0.0001)
         assertEquals(-18.86, readings.getValue("power"), 0.0001)
         assertEquals(32.0, readings.getValue("limit"), 0.0001)
-        assertEquals(listOf("volts", "bms_soc", "kw", "amps", "percent", "power"),
-            BatteryMetric.comparison.take(6).map { it.key })
         assertNull(readings["soh"])
         assertNull(BatteryDisplay.percent(readings - "remain"))
         assertNull(BatteryDisplay.percent(readings - "usable" - "nominal"))
     }
 
-    @Test fun livePageUsesOnlyConfirmedKeysAndNeverSubstitutesDemoSamples() {
-        val live = BatteryMetric.confirmed.map { it.key }.toSet()
-        assertEquals(setOf("avg_c", "max_c", "sensor", "soh", "aux_v", "amps"), live)
-        assertFalse(BatteryMetric.candidates.any { it.key in live })
+    @Test fun dashboardAcceptsLiveReadingsAndNeverExposesRawReplies() {
         assertTrue(BatteryDisplay.read(emptyMap(), emptyMap()).isEmpty())
-        val values = BatteryDisplay.read(emptyMap(), mapOf("soh" to "NaN", "avg_c" to "0", "volts" to "391.8"))
-        assertEquals(mapOf("avg_c" to 0.0, "volts" to 391.8), values)
+        val values = BatteryDisplay.read(emptyMap(), mapOf(
+            "soh" to "NaN", "avg_c" to "0", "volts" to "391.8", "4801" to "1234",
+            "cell_hi" to "3.644", "cell_lo" to "3.641", "delta_mv" to "3", "bms_soc" to "101",
+        ))
+        assertEquals(mapOf("avg_c" to 0.0, "volts" to 391.8, "cell_hi" to 3.644,
+            "cell_lo" to 3.641, "delta_mv" to 3.0), values)
     }
 
-    @Test fun testPageShowsOnlySortedHexDids() {
-        val sample = mapOf("E303" to "FF01", "4801" to "79E0", "4802" to "DE3", "soh" to "99")
-        assertEquals("4801   79 E0\nE303   FF 01", BatteryDisplay.hex(sample))
+    @Test fun sourceSelectionKeepsTheOtherChargeVisibleAndLabelsFallbacks() {
+        val vehicle = mapOf(
+            VehiclePropertyIds.EV_BATTERY_LEVEL to PropertySample(22890f),
+            PropertyCatalog.EV_CURRENT_BATTERY_CAPACITY to PropertySample(65400f),
+        )
+        val values = BatteryDisplay.read(vehicle, mapOf("bms_soc" to "36.306"))
+        val aaos = BatteryDisplay.charge(values, "aaos")
+        assertFalse(aaos.useBms)
+        assertEquals(35.0, aaos.primary!!, 0.001)
+        assertEquals(36.306, aaos.secondary!!, 0.001)
+        val bms = BatteryDisplay.charge(values, "bms")
+        assertTrue(bms.useBms)
+        assertEquals(aaos.secondary, bms.primary)
+        assertEquals(aaos.primary, bms.secondary)
+        val fallback = BatteryDisplay.charge(values - "bms_soc", "bms")
+        assertFalse(fallback.useBms)
+        assertEquals(aaos.primary, fallback.primary)
+        assertNull(fallback.secondary)
+        assertNull(BatteryDisplay.charge(emptyMap(), "bms").primary)
+        assertEquals(0.0, BatteryDisplay.charge(mapOf("bms_soc" to 0.0), "bms").primary!!, 0.0)
     }
 }

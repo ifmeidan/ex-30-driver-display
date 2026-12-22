@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="telemetry_network">Vehicle and battery data</string>
+    <string name="telemetry_help">Choose a connection for the driver display and battery readings.</string>
+    <string name="option_wifi" translatable="false">Wi-Fi</string>
+    <string name="option_ble" translatable="false">Bluetooth LE</string>
+    <string name="option_both">Both</string>
+    <string name="source_heading">Data sources on the Pi display</string>
+    <string name="source_soc">Main charge gauge</string>
+    <string name="source_average">Average consumption</string>
+    <string name="option_aaos">Vehicle (AAOS)</string>
+    <string name="option_bms">Battery (BMS)</string>
+    <string name="source_help">The Pi calculates both averages. Changing sources keeps your current trip. BMS charge may differ from the percentage shown by the car.</string>
+    <string name="ble_manage">Bluetooth LE settings</string>
+    <string name="ble_save">Save</string>
+    <string name="ble_code_count" translatable="false">%1$d / 32</string>
+    <string name="ble_saved_off">Off · Pi code saved</string>
+    <string name="ble_explanation">Enter the 32-character code from the Pi. No pairing in car settings is needed. Phone, music and call settings stay unchanged.</string>
+    <string name="ble_code_hint">32 characters (0–9, A–F)</string>
+    <string name="ble_forget">Forget code</string>
+    <string name="display_navigation">Navigation · Wi-Fi</string>
+    <string name="display_wifi">Pi display · Wi-Fi</string>
+    <string name="display_ble">Pi display · Bluetooth LE</string>
+    <string name="ble_key_needed">Enter the Pi code in display settings</string>
+    <string name="ble_idle">Waiting for Pi</string>
+    <string name="ble_off">Off</string>
+    <string name="ble_permission">Nearby devices permission required</string>
+    <string name="ble_key">32 hexadecimal characters from Pi</string>
+    <string name="ble_saved">Leave blank to keep saved code</string>
+    <string name="ble_cannot_save">Could not save. Enter the Pi code again.</string>
+    <string name="ble_radio">Bluetooth off or unavailable</string>
+    <string name="ble_sleep">Paused · vehicle asleep</string>
+    <string name="ble_search">Looking for Pi</string>
+    <string name="ble_retry">Pi unavailable · retrying</string>
+    <string name="ble_handshake">Verifying Pi</string>
+    <string name="ble_ok">Connected · two-way data</string>
+    <string name="ble_mtu">BLE packet size too small</string>
+    <string name="ble_auth">Check Pi key and BLE version</string>
+</resources>

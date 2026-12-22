@@ -6,6 +6,13 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
+### Companion 1.0.15 (build 37) · internal candidate
+
+- Choose Wi-Fi, Bluetooth LE or both for vehicle readings and battery data. Maps sharing uses Wi-Fi independently.
+- Select AAOS or BMS separately for charge and average consumption. The matching Pi runner tracks both estimates in parallel. Validate BMS consumption on a measured drive before promoting this build.
+- Replaced the battery test pages with the parked battery dashboard. The Pi keeps its normal gauges. Wi-Fi diagnostics show the request outcome and offer a manual retry.
+- A fresh sighting of the same access point can trigger one more connection request following an early failure. The app waits for Android to return a network before starting route verification.
+
 ### Companion 1.0.13 (build 32) · prepared for closed testing
 
 - If the car has yet to join the configured Pi Wi-Fi 30 seconds after Companion starts or wakes, Companion asks Android to scan for nearby networks once. With **Auto-connect** enabled, Android can discover and rejoin the saved Pi network while car Wi-Fi settings are closed.

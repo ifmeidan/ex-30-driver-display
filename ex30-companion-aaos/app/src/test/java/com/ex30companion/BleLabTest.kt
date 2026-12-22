@@ -54,7 +54,7 @@ class BleLabTest {
         reader.accept("de\nf\n".toByteArray())
         assertEquals(listOf("abcde", "f"), lines)
         val fields = JSONObject("""{"avg_c":22,"volts":-5,"4907":"301010","vin":"sensitive","soh":"NaN","AAFF":"odd"}""")
-        assertEquals(mapOf("avg_c" to "22", "4907" to "301010"), BatteryFeed.parse(fields))
+        assertEquals(mapOf("avg_c" to "22"), BatteryFeed.parse(fields))
     }
 
     @Test fun noStaleReadingsOrMixingBetweenTransports() {

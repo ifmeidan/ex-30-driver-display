@@ -54,6 +54,8 @@ class BridgeClient(
     private val appVersion: String = BuildConfig.VERSION_NAME,
     private val parkedState: kotlinx.coroutines.flow.StateFlow<ParkedModeMonitor.State>? = null,
     private val navEnabledProvider: () -> Boolean = { false },
+    val wifiTelemetry: Boolean = true,
+    private val displayPrefsProvider: () -> Int = { 0 },
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -182,17 +184,16 @@ class BridgeClient(
 
     // --- Coalescer ----------------------------------------------------------
 
-    private suspend fun runCoalescer(vehicleFields: PendingVehicleFields, sendQueue: Channel<String>) {
+    private suspend fun runCoalescer(
+        vehicleFields: PendingVehicleFields, sendQueue: Channel<String>, helloPrefs: Int,
+    ) {
+        var sentPrefs = helloPrefs
         while (scope.isActive) {
             delay(TICK_MS)
-            vehicleFields.enqueueBatch(sendQueue) { fields ->
-                JSONObject().apply {
-                    put("type", "state")
-                    put("ts", System.currentTimeMillis())
-                    put("src", "aaos")
-                    put("fields", JSONObject(fields))
-                }.toString()
-            }
+            val prefs = displayPrefsProvider()
+            // A source selection must reach the Pi even when every VHAL field is unchanged.
+            vehicleFields.enqueueState(sendQueue, prefs.takeIf { it != sentPrefs })
+            sentPrefs = prefs
         }
     }
 
@@ -274,12 +275,14 @@ class BridgeClient(
                 // The route may have closed the socket before Android could duplicate its descriptor.
                 return "socket setup"
             }
-            writeHello(socket)
+            val helloPrefs = displayPrefsProvider()
+            writeLine(socket, bridgeHello(appVersion, wifiTelemetry, helloPrefs))
+            lastTelemetrySentMs = SystemClock.elapsedRealtime()
             connected = true
             WifiDebugLog.record(context, "Pi TCP connected and hello sent")
             withContext(Dispatchers.Main.immediate) { wifi.connected(route) }
             seedNavigation()
-            writeUntilDisconnected(socket)
+            writeUntilDisconnected(socket, helloPrefs)
         } catch (error: IOException) {
             if (!connected) return when {
                 socket.isConnected -> "socket setup or hello"
@@ -303,17 +306,19 @@ class BridgeClient(
         return null
     }
 
-    // Internal receivers may stream bounded battery summaries back on this same socket.
-    private suspend fun writeUntilDisconnected(socket: Socket) = coroutineScope {
+    // A telemetry socket can also receive bounded battery summaries from the Pi.
+    private suspend fun writeUntilDisconnected(socket: Socket, helloPrefs: Int) = coroutineScope {
         // A fresh queue and baseline for each socket prevent an earlier connection's
         // buffered capacities or charge estimates from preceding the current snapshot.
         val sendQueue = Channel<String>(capacity = QUEUE_CAPACITY)
-        val fields = PendingVehicleFields()
-        fields.stageLatest(resendAll = true)
         val telemetry = launch {
-            launch { VehicleStateRepository.state.collect { fields.stageLatest() } }
             launch { runHeartbeat(sendQueue) }
-            runCoalescer(fields, sendQueue)
+            if (wifiTelemetry) {
+                val fields = PendingVehicleFields()
+                fields.stageLatest(resendAll = true)
+                launch { VehicleStateRepository.state.collect { fields.stageLatest() } }
+                runCoalescer(fields, sendQueue, helloPrefs)
+            }
         }
         val reader = launch(Dispatchers.IO) {
             try {
@@ -325,7 +330,7 @@ class BridgeClient(
                 while (isActive) {
                     val size = input.read(buffer)
                     if (size < 0) break
-                    frames.accept(buffer, size)
+                    if (wifiTelemetry) frames.accept(buffer, size)
                 }
             } catch (_: IOException) {
                 // A reset or network loss ends this session just like an orderly EOF.
@@ -349,24 +354,6 @@ class BridgeClient(
             BatteryFeed.clearWifi()
             socket.close()
         }
-    }
-
-    private fun writeHello(socket: Socket) {
-        val subscribed = JSONArray().apply {
-            for ((id, sample) in VehicleStateRepository.wireSnapshot()) {
-                WireFieldMapper.map(id, sample.value)?.let { put(it.field) }
-            }
-        }
-        val hello = JSONObject().apply {
-            put("type", "hello")
-            put("ts", System.currentTimeMillis())
-            put("app_version", appVersion)
-            put("schema_version", 1)
-            put("fields_subscribed", subscribed)
-            put("battery_return", 1)
-        }
-        writeLine(socket, hello.toString())
-        lastTelemetrySentMs = SystemClock.elapsedRealtime()
     }
 
     private fun seedNavigation() {
@@ -432,7 +419,7 @@ class BridgeClient(
 
     private suspend fun finishSocket(socket: Socket, reason: String, screenOff: Boolean = false) =
         closeBridgeSocket(socket, writeLock) {
-            if (screenOff) {
+            if (screenOff && wifiTelemetry) {
                 // VHAL did not supply an ignition edge. Flush it before goodbye when possible.
                 val parked = JSONObject().apply {
                     put("type", "state")
@@ -493,4 +480,37 @@ internal fun receiverRetryDelayMs(consecutiveFailures: Int): Long = when (consec
     3 -> 10_000L
     4 -> 20_000L
     else -> 30_000L
+}
+
+/** Only a telemetry session may subscribe to fields, send preferences or request battery data. */
+internal fun bridgeHello(appVersion: String, wifiTelemetry: Boolean, displayPrefs: Int): String =
+    JSONObject().apply {
+        put("type", "hello")
+        put("ts", System.currentTimeMillis())
+        put("app_version", appVersion)
+        put("schema_version", 1)
+        val subscribed = JSONArray()
+        if (wifiTelemetry) {
+            for ((id, sample) in VehicleStateRepository.wireSnapshot()) {
+                WireFieldMapper.map(id, sample.value)?.let { subscribed.put(it.field) }
+            }
+            put("battery_return", 1)
+            put("display_prefs", displayPrefs)
+        } else {
+            put("nav_only", true)
+        }
+        put("fields_subscribed", subscribed)
+    }.toString()
+
+/** A non-null selection is a change, including an explicit return to the AAOS defaults (zero). */
+internal suspend fun PendingVehicleFields.enqueueState(queue: Channel<String>, changedPrefs: Int?) {
+    enqueueBatch(queue, force = changedPrefs != null) { fields ->
+        JSONObject().apply {
+            put("type", "state")
+            put("ts", System.currentTimeMillis())
+            put("src", "aaos")
+            put("fields", JSONObject(fields))
+            if (changedPrefs != null) put("display_prefs", changedPrefs)
+        }.toString()
+    }
 }

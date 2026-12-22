@@ -46,14 +46,16 @@ def left(item):
     return item.mapToScene(QPointF(0, 0)).x()
 
 
-def test_footer_keeps_gear_clear_and_aligns_readings_between_screens(dashboard):
+@pytest.mark.parametrize("bms", [False, True])
+def test_footer_keeps_gear_clear_and_aligns_readings_between_screens(dashboard, bms):
     view, root, data, _ = dashboard
     data.update(aaos_stale=False, gear="D", odometer=999999, range_m_aaos=987000,
                 speed=72, soc=75, battery_temp=35)
     view.model._tick()
     view.model._set("rangeTo10Km", 812.)
-    view.model._set("tripKm", 12345.)
-    view.model._set("tripEfficiency", 123.4)
+    view.model._set("tripKm", 999999.)
+    view.model._set("tripEfficiency", 999.9)
+    view.model._set("consumptionUsesBms", bms)
     QTest.qWait(320)
 
     def metric(name):
@@ -65,6 +67,7 @@ def test_footer_keeps_gear_clear_and_aligns_readings_between_screens(dashboard):
 
     empty, reserve, avg, dist, odo = [metric(n) for n in (
         "rangeEmpty", "rangeReserve", "averageConsumption", "distanceSinceCharge", "odometerReading")]
+    assert ("BMS" in avg.property("unit")) == bms
     assert left(empty) == 72 and left(reserve) == 288
     assert left(odo) + odo.width() == 1848
     assert left(reserve) > left(empty) + empty.width()

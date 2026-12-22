@@ -99,17 +99,48 @@ object BridgeSettings {
     }
 
     private const val BLE_ALIAS = "ex30_ble_v1"
+    private const val KEY_NETWORK = "telemetry_network"
+    private const val KEY_SOC_SOURCE = "soc_source"
+    private const val KEY_CONSUMPTION_SOURCE = "consumption_source"
 
-    fun storeBleKey(context: Context, key: ByteArray?, only: Boolean) {
+    fun network(context: Context): NetworkMode {
+        val settings = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return NetworkMode.saved(settings.getString(KEY_NETWORK, null),
+            settings.contains(BLE_ALIAS), settings.getBoolean("ble_only", false))
+    }
+
+    private fun source(context: Context, key: String): String =
+        if (context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null) == "bms") "bms"
+        else "aaos"
+
+    fun socSource(context: Context) = source(context, KEY_SOC_SOURCE)
+    fun consumptionSource(context: Context) = source(context, KEY_CONSUMPTION_SOURCE)
+
+    fun setDisplayOptions(context: Context, network: NetworkMode, socSource: String, consumptionSource: String) {
+        require(!network.usesBle || hasBleKey(context))
+        require(socSource == "aaos" || socSource == "bms")
+        require(consumptionSource == "aaos" || consumptionSource == "bms")
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_NETWORK, network.wireName)
+            .putString(KEY_SOC_SOURCE, socSource)
+            .putString(KEY_CONSUMPTION_SOURCE, consumptionSource)
+            .remove("ble_only")
+            .apply()
+    }
+
+    fun storeBleKey(context: Context, key: ByteArray?) {
         val encrypted = key?.let {
             require(it.size == 16)
             val cipher = Cipher.getInstance(CIPHER)
             cipher.init(Cipher.ENCRYPT_MODE, loadKey(BLE_ALIAS) ?: generateKey(BLE_ALIAS))
             Base64.encodeToString(cipher.iv + cipher.doFinal(it), Base64.NO_WRAP)
         }
+        // Do not accidentally enable BLE by storing a key before a mode has been selected.
+        val mode = if (encrypted == null) NetworkMode.WIFI else network(context)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(BLE_ALIAS, encrypted)
-            .putBoolean("ble_only", only && encrypted != null)
+            .putString(KEY_NETWORK, mode.wireName)
+            .remove("ble_only")
             .apply()
     }
 
@@ -126,9 +157,6 @@ object BridgeSettings {
 
     fun hasBleKey(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains(BLE_ALIAS)
-
-    fun bleOnly(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("ble_only", false)
 
     /**
      * Experimental opt-in toggle for Google Maps notification

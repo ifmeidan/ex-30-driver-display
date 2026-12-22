@@ -27,6 +27,8 @@ class BridgeService : Service() {
     private var carService: CarPropertyService? = null
     private var bridge: BridgeClient? = null
     private var ble: BleBridge? = null
+    @Volatile private var displayPrefs = 0
+    private var bleEnabled = false
     private var parkedMonitor: ParkedModeMonitor? = null
 
     override fun onCreate() {
@@ -36,7 +38,9 @@ class BridgeService : Service() {
         val monitor = ParkedModeMonitor(this, scope)
         parkedMonitor = monitor
         carService = CarPropertyService(this).also { it.start() }
-        ble = BleBridge(this, scope, monitor.state)
+        displayPrefs = readDisplayPrefs()
+        bleEnabled = BleSetup.enabled(this) && BleSetup.allowed(this)
+        ble = BleBridge(this, scope, monitor.state) { displayPrefs }
         // Parked flips also trim/restore the VHAL subscriptions themselves —
         // no 30 Hz power callbacks for a locked, empty car.
         // Car callbacks and permission refreshes also run on the main thread.
@@ -51,17 +55,33 @@ class BridgeService : Service() {
         }
     }
 
+    private fun readDisplayPrefs() = displayPreferenceBits(
+        BridgeSettings.socSource(this), BridgeSettings.consumptionSource(this),
+    )
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         carService?.refreshPermissions()
-        if (intent?.action == ACTION_BLE) ble?.refresh()
-        if (BleSetup.only(this)) {
+        displayPrefs = readDisplayPrefs()
+        val mode = BridgeSettings.network(this)
+        val useBle = BleSetup.enabled(this) && BleSetup.allowed(this)
+        if (intent?.action == ACTION_BLE || useBle != bleEnabled) ble?.refresh()
+        bleEnabled = useBle
+        if (!useBle) BatteryFeed.clearBle()
+
+        // A TCP session has exactly one role, negotiated in its hello. Never leave the
+        // old coalescer or the battery return path running on a navigation-only socket.
+        val useWifi = mode.needsWifi(BridgeSettings.navEnabled(this))
+        if (!useWifi || bridge?.wifiTelemetry != mode.wifiTelemetry) {
             bridge?.stop()
             bridge = null
             BatteryFeed.clearWifi()
-        } else {
+        }
+        if (useWifi) {
             if (bridge == null) bridge = BridgeClient(
                 this, parkedState = parkedMonitor?.state,
                 navEnabledProvider = { BridgeSettings.navEnabled(this) },
+                wifiTelemetry = mode.wifiTelemetry,
+                displayPrefsProvider = { displayPrefs },
             )
             bridge?.start(reconnect = intent?.action == ACTION_CONNECT)
         }

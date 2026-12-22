@@ -1,9 +1,14 @@
 # AAOS ↔ Pi Bridge Protocol
 
 **Navigation format**: complete Maps notification presentations in Companion 1.0.9. The vehicle telemetry `hello.schema_version` remains `1`.
-**Direction**: car → Pi only. Pi never sends to car.
-**Transport**: WiFi TCP, line-delimited JSON. BT SPP fallback (later phase) uses
-the same JSON framing over the serial stream.
+Companion 1.0.15 can use Wi-Fi TCP, [Bluetooth LE GATT](../../ex30-companion-runner/docs/battery_ble.md) or both. The Pi returns battery measurements when requested. Only TCP carries Maps notifications.
+
+### Telemetry and battery settings in build 37
+
+- On TCP, a telemetry `hello` with `battery_return: 1` opts into newline-delimited Pi responses of the form `{"type":"battery","v":1,"fields":{"bms_soc":36.31}}` about once per second. Only numeric values go to Companion. Missing readings expire.
+- For BLE telemetry with Maps enabled, the separate TCP connection sends `nav_only: true` in its hello, an empty subscription list and no battery request. Only Maps and connection maintenance use that socket. TCP heartbeats on it cannot refresh vehicle data.
+- `display_prefs` is a top-level integer in telemetry hello and when changed in state, even with an empty fields object. Bit 0 selects BMS charge and bit 1 selects BMS average consumption. Zero selects AAOS for both. On BLE this is optional array element 18 after the original 17 fields. The sender omits it for zero.
+- In Both mode the Pi takes fresh TCP telemetry first, and the AAOS battery dashboard uses a fresh BLE return first. Each endpoint can use the other active link when its preferred source is stale.
 
 ---
 
@@ -47,7 +52,7 @@ VIN/make/model are not included — the v1 cut does not include
 
 Emitted on every 33 ms tick that has at least one field changed since the last
 `state` frame. Coalesces multiple updates within the tick window: the latest
-value per field wins. If nothing changed in the tick, no `state` is sent.
+value per field wins. A display preference change also triggers a state frame. If nothing changed in the tick, no `state` is sent.
 
 ```json
 {

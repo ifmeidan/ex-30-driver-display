@@ -59,9 +59,11 @@ internal class WifiScanObservation(private val context: Context, private val mai
                     val entries = matching.map { PiAccessPoint(it.BSSID, it.capabilities, it.timestamp, it.level) }
                     ap = selectPiAccessPoint(entries, secured, nowMs, sinceMs)
                 }
-                val note = if (lookingForPi && seenUs != null && ap == null) {
-                    " · no fresh AP with usable address and matching security"
-                } else ""
+                val note = when {
+                    ap != null -> " · matched ${ap.rssi} dBm"
+                    lookingForPi && seenUs != null -> " · no fresh AP with usable address and matching security"
+                    else -> ""
+                }
                 describeScan(results.size, seenUs, nowMs) + note
             }
         } catch (_: SecurityException) {

@@ -88,7 +88,9 @@ Item {
         spacing: 42
         Metric {
             objectName: "averageConsumption"
-            iconKind: "efficiency"; unit: "kWh/100 km"
+            // The BMS label occupies the icon's width at long trip distances.
+            iconKind: vehicle.consumptionUsesBms && vehicle.tripEfficiency >= 0 ? "" : "efficiency"
+            unit: vehicle.consumptionUsesBms ? "kWh/100 km · BMS" : "kWh/100 km"
             reading: vehicle.tripEfficiency >= 0 ? vehicle.tripEfficiency.toFixed(1) : "—"
         }
         Metric {

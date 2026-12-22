@@ -66,7 +66,10 @@ Item {
 
     function decimal(v) { return v < 0 ? "—" : v.toFixed(1) }
 
-    Caption { text: "SINCE LAST CHARGE" }
+    Caption {
+        text: vehicle.consumptionPartial ? "SINCE BMS START"
+              : vehicle.consumptionUsesBms ? "SINCE LAST CHARGE · BMS" : "SINCE LAST CHARGE"
+    }
     Column {
         y: 34
         TripRow {

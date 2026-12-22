@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run and record the internal 35 Pi test from a separate checkout. Run as display user."""
+"""Run and record the Companion dashboard from a separate checkout. Run as display user."""
 import collections
 import datetime as dt
 import json
@@ -177,8 +177,8 @@ def show_key():
     print(KEY.read_text().strip())
 
 
-def config(old, nav, ble, screen):
-    args = ['--battery-lab', '--battery-screen', screen]
+def config(old, nav, ble):
+    args = ['--battery-lab']
     if nav:
         args.append('--aaos-nav')
     if ble:
@@ -205,12 +205,12 @@ def restore():
     print('RESTORED', old, 'active')
 
 
-def start(ble, screen):
+def start(ble):
     old, nav, python = paths()
     probe(python, ble)
     need(Path('/dev/rfcomm0').exists(), 'rfcomm0 missing. Check rfcomm-bind first.')
     need(prop('ActiveState') == 'active', 'Check service first. If testing, run restore.')
-    content = config(old, nav, ble, screen)
+    content = config(old, nav, ble)
     if runtime_file(DROP) and runtime_text() == content and prop('WorkingDirectory') == str(RUN):
         print('Test already active.')
         snap('boot')
@@ -250,14 +250,14 @@ def start(ble, screen):
         print('Startup failed. Restoring original service...')
         restore()
         raise
-    print('TEST ACTIVE', screen, 'BLE enabled' if ble else 'Wi-Fi only')
+    print('DASHBOARD ACTIVE', 'BLE enabled' if ble else 'Wi-Fi only')
     snap('boot')
 
 # Export only the field-test data, never the raw app, navigation or bridge logs.
 EVENTS = re.compile(
     r'TEST35_BLE challenges=\d+ writes_ok=\d+ reads=\d+ rejected=\d+ mtu=\d+'
     r'|BLE battery service (?:advertising|unavailable(?: \([A-Za-z0-9_.]{1,70}\))?)'
-    r'|BLE disabled|OBD2 polling started|ELM327 init failed|OBD connect attempt failed'
+    r'|Wi-Fi navigation only|BLE disabled|OBD2 polling started|ELM327 init failed|OBD connect attempt failed'
     r'|Modern display initialized|AAOS source marked stale|waking from standby|entering standby'
     r'|hello v=\d+\.\d+\.\d+(?:-internal\.\d+)? schema=\d+ fields=\d+'
     r'|disconnected: |connected: |goodbye reason=|listening on |Battery lab logging disabled'
@@ -319,6 +319,8 @@ def snap(phase):
         info.update(source=row.get('source'), missing=bad, parked=row.get('parked'))
         print('source=', info['source'], 'parked=', info['parked'], 'missing=', bad)
         print('AAOS', row.get('aaos', {}))
+        if row.get('display'):
+            print('DISPLAY', row['display'])
         print('OBD', {k: v for k, v in row.get('values', {}).items() if isinstance(v, (int, float))})
         samples = [x for x in data if now - 60000 <= x['mono_ms'] <= now and 'read' in x]
         print('Last 60s OK', dict(collections.Counter(x['read'] for x in samples if x.get('ok'))))
@@ -347,8 +349,8 @@ def pack():
 
 def main(args):
     os.umask(0o077)
-    actions = {'check': check, 'prep': prep, 'key': show_key, 'start': lambda: start(True, 'test'),
-               'wifi': lambda: start(False, 'test'), 'live': lambda: start(True, 'live'),
+    actions = {'check': check, 'prep': prep, 'key': show_key, 'start': lambda: start(True),
+               'wifi': lambda: start(False),
                'restore': restore, 'pack': pack}
     if len(args) == 2 and args[0] == 'snap':
         snap(args[1])
@@ -357,7 +359,7 @@ def main(args):
             select_drop()
         actions[args[0]]()
     else:
-        raise RuntimeError('pi35 {check|prep|start|key|wifi|live|snap LABEL|pack|restore}')
+        raise RuntimeError('pi35 {check|prep|start|key|wifi|snap LABEL|pack|restore}')
 
 
 if __name__ == '__main__':

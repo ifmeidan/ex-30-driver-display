@@ -98,14 +98,14 @@ def test_brake_gauge_partial_channels():
 
 
 def test_poller_lanes_only_active_pids():
-    """2026-07-16 cleanup: lanes hold only brake, power backup, batt temp,
+    """Lanes hold only brake, power, BMS SoC, battery temperature,
     odometer — all on the two 29-bit ECUs (BECM + ECU-E)."""
     shared = SharedVehicleData()
     poller = _poller(shared)
 
     lane_names = {p.name for pids in poller._ecu_groups.values() for p in pids}
     assert lane_names == {
-        "brake_pressure_multi", "hv_current", "hv_voltage",
+        "brake_pressure_multi", "hv_current", "hv_voltage", "hv_soc",
         "hv_batt_temp_avg", "odometer",
     }
     ecu_names = {e.name for e in poller._ecu_groups if e is not None}

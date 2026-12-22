@@ -25,10 +25,15 @@ internal class PendingVehicleFields {
         previous = current
     }
 
-    suspend fun enqueueBatch(queue: SendChannel<String>, encode: (Map<String, Any?>) -> String) {
+    suspend fun enqueueBatch(queue: SendChannel<String>, encode: (Map<String, Any?>) -> String) =
+        enqueueBatch(queue, force = false, encode)
+
+    suspend fun enqueueBatch(
+        queue: SendChannel<String>, force: Boolean, encode: (Map<String, Any?>) -> String,
+    ) {
         // drain() releases the monitor before waiting for the writer. New readings can still coalesce.
         val fields = drain()
-        if (fields.isNotEmpty()) queue.send(encode(fields))
+        if (force || fields.isNotEmpty()) queue.send(encode(fields))
     }
 
     @Synchronized

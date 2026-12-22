@@ -9,7 +9,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Local timeline for internal testing. Callers supply status text without network identifiers. */
+/** Local Wi-Fi diagnostics. Callers supply status text without network identifiers. */
 internal object WifiDebugLog {
     private const val HISTORY = "recent_events"
     private const val MAX_EVENTS = 160
@@ -55,6 +55,14 @@ internal object WifiDebugLog {
         }
         val dialog = AlertDialog.Builder(context)
             .setTitle(R.string.wifi_diagnostics_title)
+            .apply {
+                if (BridgeSettings.host(context) != null &&
+                    BridgeSettings.network(context).needsWifi(BridgeSettings.navEnabled(context))) {
+                    setNeutralButton(R.string.wifi_diagnostics_retry) { _, _ ->
+                        BridgeService.connect(context)
+                    }
+                }
+            }
             .setPositiveButton(android.R.string.ok, null)
             .create()
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->

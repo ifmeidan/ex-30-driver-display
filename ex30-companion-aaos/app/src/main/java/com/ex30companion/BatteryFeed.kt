@@ -42,8 +42,6 @@ object BatteryFeed {
     }
     fun ble(frame: String) = cache.replace("BLE", parse(JSONObject(frame)))
 
-    private val did = Regex("[0-9A-F]{4}")
-    private val hex = Regex("[0-9A-Fa-f]{2,24}")
     private val ranges = mapOf(
         "avg_c" to -50.0..150.0, "max_c" to -50.0..150.0, "sensor" to 0.0..254.0,
         "soh" to 0.0..110.0, "aux_v" to 5.0..20.0, "amps" to -1600.0..1600.0,
@@ -57,8 +55,6 @@ object BatteryFeed {
             val range = ranges[name]
             if (range != null && value is Number && value.toDouble() in range) {
                 put(name, value.toString())
-            } else if (did.matches(name) && value is String && hex.matches(value) && value.length % 2 == 0) {
-                put(name, value.uppercase())
             }
         }
     }

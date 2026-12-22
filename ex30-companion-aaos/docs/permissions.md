@@ -60,48 +60,54 @@ During setup the driver saves the named network in Android. The system can
 then auto-join it on subsequent drives. The awake bridge monitors Wi-Fi and
 checks the joined SSID and security type before using a named profile. Once
 Wi-Fi is available, it automatically retries the receiver connection as needed.
-Permission prompts and settings screens are confined to manual setup.
+Android may show a network selection dialog during reconnection.
 
 Android classifies the SSID as location-sensitive. A named profile requires
 device Location and precise location access, including background access for
 unattended operation. Companion uses this access to compare the connected network
 name with the configured Pi name and to request a Wi-Fi scan. If the named Pi
 network is still missing 30 seconds after the bridge starts or wakes, Companion
-uses the install-time `CHANGE_WIFI_STATE` permission to request one scan.
+uses the install-time `CHANGE_WIFI_STATE` permission to request a scan.
 Android handles the scan results and selects a saved network to join.
 Host-only setups use the Wi-Fi selected by the driver and need no location
 grant. If the radio is off, the driver can enable it in car settings.
 
-### Internal reconnect test (34 and 35)
+### Reconnection and local diagnostics (build 37)
 
-Internal 35 keeps both Wi-Fi flags from internal 34 enabled. It listens for fresh system scan
+Companion listens for fresh system scan
 results while a named Pi is missing. It matches the configured SSID and
 security mode locally and uses the matching access point address (BSSID)
-in memory. Diagnostic history contains event times, counts and connection
-status. Network names, addresses and passwords stay out of that history.
+in memory. Diagnostic history contains event times, counts, matched signal strength and connection status. Network names, addresses and passwords stay out of that history.
 
 The first scheduled scan is due 30 seconds after wake. Missing results
 trigger retries after 45, 90, 180 and then 300 seconds. A fresh match
 starts a 5-second auto-join window, even if AAOS found the AP first.
 If needed, the service then replaces the generic Wi-Fi request with a
-45-second request for that SSID and BSSID using the saved credentials.
+90-second request for that SSID and BSSID using the saved credentials.
 Android can ask for consent. A first request for an AP in this service
-session waits for Park and an active screen. After rejection or timeout,
-auto-join stays enabled and another exact request waits for the next wake
-or a manual setup action.
+session waits for Park and an active screen. Following an unavailable
+request, one more attempt is allowed when the same AP is observed again
+at least 30 seconds after failure, with a matching profile, in Park with
+an active screen. A second failure leaves auto-join running until a wake
+or manual retry. The app starts the 10-second route verification timer
+only after Android reports an available network for the exact request.
+
+Wi-Fi diagnostics record the release reason and elapsed time. Android
+may provide additional local-only failure details on API 34 and later.
+**Retry Wi-Fi** resets the retry budget without editing the saved profile.
 
 A successful request is held for the connection lifetime. Link loss
 restarts discovery after 10 seconds. Sleep, shutdown and profile changes
 release the outstanding callbacks. The same SSID, security, access and
 local receiver checks apply to auto-joined and requested networks.
 
-## Optional Bluetooth LE access on internal 35
+## Optional Bluetooth LE access
 
-While parked, entering the Pi code and tapping **Connect** requests
+While parked, setting up the Pi code and enabling Bluetooth LE requests
 `BLUETOOTH_SCAN` (neverForLocation) and `BLUETOOTH_CONNECT`. BLE hardware
 is optional. The connected-device foreground service scans for the Pi service
 UUID, sends a fixed list of vehicle readings and reads battery responses.
-The Pi code is encrypted with Android Keystore. **Turn off and forget** removes
+The Pi code is encrypted with Android Keystore. **Forget code** removes
 the saved code and releases the app's GATT client. The service uses no phone,
 audio or pairing APIs. The Wi-Fi permissions above still apply when using
 a named access point. [Pi setup](../../ex30-companion-runner/docs/battery_ble.md)

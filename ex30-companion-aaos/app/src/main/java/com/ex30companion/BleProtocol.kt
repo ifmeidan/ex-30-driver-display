@@ -54,16 +54,20 @@ internal class BleProtocol(key: ByteArray) {
             "charge_port_connected", "ambient_temp_aaos", "night_mode", "pack_capacity_wh",
             "current_pack_capacity_wh", "charge_time_remaining_s", "charge_percent_limit_pct",
             "charge_current_limit_a")
-        fun payload(): ByteArray {
+        fun payload(displayPrefs: Int = 0): ByteArray {
+            require(displayPrefs in 0..3)
             val mapped = VehicleStateRepository.wireSnapshot().mapNotNull { (id, sample) ->
                 WireFieldMapper.map(id, sample.value)?.let { it.field to it.value }
             }.toMap()
             return JSONArray().apply {
                 for (field in order) {
                     val v = mapped[field]
-                    put(if (v is Number && !v.toDouble().isFinite()) JSONObject.NULL else v ?: JSONObject.NULL)
+                    put(if (v is Number && v.toDouble() !in -2147483648.0..2147483648.0) JSONObject.NULL
+                        else v ?: JSONObject.NULL)
                 }
-            }.toString().toByteArray()
+                // Keep default-AAOS snapshots compatible with the original 17-slot receiver.
+                if (displayPrefs != 0) put(displayPrefs)
+            }.toString().toByteArray(Charsets.UTF_8)
         }
 
         fun decodeKey(s: String): ByteArray? {

@@ -66,21 +66,23 @@ private class Ex30Screen(carContext: CarContext) : Screen(carContext) {
     // These header methods also work with hosts below Car API 7.
     @Suppress("DEPRECATION")
     override fun onGetTemplate(): Template {
+        val bleOnly = BleSetup.only(carContext)
         val pane = Pane.Builder()
-            .addRow(
-                Row.Builder()
-                    .setTitle(carContext.getString(R.string.display_receiver_title))
-                    .addText(carContext.getString(receiverStatus()))
-                    .build()
-            )
             .apply {
-                if (BleSetup.enabled(carContext)) {
-                    addRow(Row.Builder().setTitle("Bluetooth LE").addText(BleSetup.status(carContext)).build())
+                if (!bleOnly || BridgeSettings.navEnabled(carContext)) {
+                    val title = if (bleOnly) R.string.display_navigation else R.string.display_wifi
+                    addRow(Row.Builder().setTitle(carContext.getString(title))
+                        .addText(carContext.getString(receiverStatus())).build())
+                }
+                if (BridgeSettings.network(carContext).usesBle) {
+                    val status = if (bridgeStartFailed) carContext.getString(R.string.display_bridge_unavailable)
+                        else BleSetup.status(carContext)
+                    addRow(Row.Builder().setTitle(carContext.getString(R.string.display_ble)).addText(status).build())
                 }
             }
             .addAction(
                 Action.Builder()
-                    .setTitle(carContext.getString(R.string.lab_battery))
+                    .setTitle(carContext.getString(R.string.battery_title))
                     .setOnClickListener(ParkedOnlyOnClickListener.create {
                         val context = carContext.applicationContext
                         context.startActivity(Intent(context, BatteryActivity::class.java)
@@ -107,7 +109,6 @@ private class Ex30Screen(carContext: CarContext) : Screen(carContext) {
     }
 
     private fun receiverStatus(): Int {
-        if (BleSetup.only(carContext)) return R.string.lab_ble_only
         if (BridgeSettings.host(carContext) == null) return R.string.display_not_configured
         if (bridgeStartFailed) return R.string.display_bridge_unavailable
         return when (BridgeWifi.status.value) {

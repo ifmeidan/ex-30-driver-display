@@ -124,3 +124,70 @@ def test_received_source_is_local_and_atomic_with_values(tmp_path, monkeypatch):
         ("tcp", ""), ("tcp", "D"), ("tcp", "D"), ("none", "D"), ("ble", "P"),
     ]
     assert all(not s.aaos_stale and s.aaos_last_msg_ts > 0 for s in writes)
+
+
+@pytest.mark.parametrize("mask,expected", [(0, ("aaos", "aaos")), (1, ("bms", "aaos")),
+                                           (2, ("aaos", "bms")), (3, ("bms", "bms"))])
+def test_independent_profile_settings_over_both_transports(tmp_path, mask, expected):
+    shared = SharedVehicleData()
+    rec = AaosBridgeReceiver(shared, log_dir=str(tmp_path))
+
+    def sources():
+        snap = shared.snapshot()
+        return snap.soc_source, snap.consumption_source
+
+    rec.receive_ble({"gear": "P", "display_prefs": mask})
+    assert sources() == expected
+    rec.receive_ble({"gear": "P"})  # v36 and default v37 omit this field.
+    assert sources() == ("aaos", "aaos")
+    with socket.socket() as tcp:
+        rec._activate_connection(tcp, "local")
+        rec._process_line(json.dumps({"type": "hello", "display_prefs": mask}).encode(), conn=tcp)
+        assert sources() == expected
+        rec.receive_ble({"gear": "D", "display_prefs": 3 - mask})
+        rec._process_line(b'{"type":"state","fields":{"soc_source":"bms","gear":"P"}}')
+        assert sources() == expected
+        for invalid in (-1, 4, 2.0, "1", False, ["bms"], None):
+            rec._process_line(json.dumps({"type": "state", "fields": {"gear": "P"},
+                                          "display_prefs": invalid}).encode())
+            assert sources() == expected
+        rec._process_line(b'{"type":"state","fields":{"gear":"P"},"display_prefs":3}')
+        assert sources() == ("bms", "bms")
+        rec._process_line(b'{"type":"hello"}')
+        assert sources() == ("aaos", "aaos")
+
+
+def test_nav_only_socket_cannot_capture_telemetry_or_return_battery(tmp_path):
+    shared = SharedVehicleData()
+    rec = AaosBridgeReceiver(shared, nav_enabled=True, log_dir=str(tmp_path),
+                             battery_snapshot=lambda: {"bms_soc": 36.2})
+    rec.receive_ble({"gear": "P", "soc_aaos": 22500, "display_prefs": 3})
+    before = shared.snapshot()
+    server, client = socket.socketpair()
+    rec._activate_connection(server, "local")
+    thread = threading.Thread(target=rec._handle, args=(server, "local"), daemon=True)
+    thread.start()
+    try:
+        client.settimeout(.3)
+        client.sendall(b'{"type":"hello","schema_version":1,"nav_only":true,"battery_return":1}\n'
+                       b'{"type":"state","fields":{"gear":"D"},"display_prefs":0}\n'
+                       b'{"type":"heartbeat"}\n'
+                       b'{"type":"nav","src":"aaos","active":true,"notification":{"text":"Turn"}}\n')
+        with pytest.raises(socket.timeout):
+            client.recv(1)
+        assert shared.navigation_display().as_dict() == {"text": "Turn"}
+        first = shared.snapshot()
+        assert (first.aaos_source, first.gear, first.soc_aaos) == ("ble", "P", 22500)
+        assert first.aaos_last_msg_ts == before.aaos_last_msg_ts
+        assert first.soc_source == first.consumption_source == "bms"
+        rec._last_ble = time.monotonic() - 4
+        rec.receive_ble({"gear": "N", "soc_aaos": 22000, "display_prefs": 1})
+        assert shared.get("gear") == "N"
+        assert shared.get("consumption_source") == "aaos"
+        assert shared.navigation_display() is not None
+    finally:
+        client.close()
+        thread.join(1)
+        rec.stop()
+    assert shared.navigation_display() is None
+    assert shared.get("soc_aaos") == 22000 and shared.get("aaos_source") == "ble"

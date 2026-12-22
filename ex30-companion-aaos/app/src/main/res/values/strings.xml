@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">EX30 Companion</string>
-    <string name="display_receiver_title">Pi driver display</string>
     <string name="set_up_display">Set up display</string>
     <string name="display_not_configured">No receiver configured</string>
     <string name="display_connected">Connected</string>
@@ -26,7 +25,7 @@
     <string name="wifi_setup">Wi-Fi settings</string>
     <string name="wifi_open_indicator" translatable="false">›</string>
     <string name="nav_toggle">Google Maps navigation</string>
-    <string name="nav_sharing_notice">Share Maps street names, ETA and images with your configured Pi. The Pi keeps them in memory.</string>
+    <string name="nav_sharing_notice">Share street names, ETA and images with your Pi over Wi-Fi only. The Pi keeps them in memory.</string>
     <string name="nav_access_missing">Allow Companion notification access in car settings to turn on navigation sharing.</string>
     <string name="wifi_setup_title">Wi-Fi settings</string>
     <string name="wifi_name_hint">Network name (SSID)</string>

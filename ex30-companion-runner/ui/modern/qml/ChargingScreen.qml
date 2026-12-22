@@ -29,7 +29,7 @@ Item {
 
     Text {
         x: 72; y: 128 - baselineOffset
-        text: "BATTERY"
+        text: vehicle.socUsesBms ? "BATTERY · BMS" : "BATTERY"
         font.family: Theme.displayFont
         font.pixelSize: 20
         font.letterSpacing: 2.1

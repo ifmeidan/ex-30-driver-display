@@ -6,7 +6,6 @@
     <color name="battery_text">#F2F7FA</color>
     <color name="battery_label">#AFC0CF</color>
     <color name="battery_accent">#6BE3C2</color>
-    <color name="battery_warning">#FFD486</color>
     <style name="Theme.Ex30Companion.Battery" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowBackground">@color/battery_background</item>
         <item name="android:colorAccent">@color/battery_accent</item>

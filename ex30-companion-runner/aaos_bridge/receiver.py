@@ -97,6 +97,14 @@ AAOS_COVERED_OBD_FIELDS = frozenset({
 })
 
 
+def _display_settings(mask: object) -> dict[str, str]:
+    """Only the two display choices can be changed. No arbitrary attributes."""
+    if type(mask) is not int or not 0 <= mask <= 3:
+        return {}
+    return {"soc_source": "bms" if mask & 1 else "aaos",
+            "consumption_source": "bms" if mask & 2 else "aaos"}
+
+
 def _nonnegative_number(value: object) -> float | None:
     if type(value) not in (int, float):
         return None
@@ -126,7 +134,8 @@ class AaosBridgeReceiver:
         self._shared = shared
         self._battery_snapshot = battery_snapshot
         self._last_ble: float | None = None
-        self._last_tcp = 0.0
+        self._last_tcp: float | None = None
+        self._nav_only = False
         self._host = host
         self._port = port
         self._log_dir = log_dir
@@ -211,11 +220,14 @@ class AaosBridgeReceiver:
         with self._conn_lock:
             prev = self._active
             self._active = conn
-            self._last_tcp = time.monotonic()
-            self._last_ble = None
-            self._last_power_ts = None
+            # Wait for hello before assigning the telemetry channel. A Maps-only
+            # TCP connection must never disturb an ongoing BLE session.
+            self._last_tcp = None
+            self._nav_only = False
             self._resume_battery.clear()
-            self._shared.update(**EMPTY_BATTERY_SESSION)
+            if self._last_ble is None:
+                self._last_power_ts = None
+                self._shared.update(**EMPTY_BATTERY_SESSION)
             self._clear_nav()
         if prev is not None:
             logger.info("dropping previous connection in favor of %s", addr)
@@ -250,6 +262,7 @@ class AaosBridgeReceiver:
                     except (ValueError, RecursionError):
                         continue
                     if (isinstance(hello, dict) and hello.get("type") == "hello"
+                            and not hello.get("nav_only", False)
                             and hello.get("battery_return") == 1 and hello.get("schema_version") == 1):
                         reply_started = True
                         threading.Thread(target=self._send_battery, args=(conn,),
@@ -264,6 +277,8 @@ class AaosBridgeReceiver:
             with self._conn_lock:
                 if self._active is conn:
                     self._active = None
+                    self._last_tcp = None
+                    self._nav_only = False
                     self._resume_battery.clear()
                     if self._last_ble is None:
                         self._shared.update(aaos_source="none", **EMPTY_BATTERY_SESSION)
@@ -274,7 +289,7 @@ class AaosBridgeReceiver:
         """The reader never waits on a slow display. Reply only on the negotiated socket."""
         while not self._stop.is_set():
             with self._conn_lock:
-                if self._active is not conn:
+                if self._active is not conn or self._nav_only:
                     return
             try:
                 frame = dict(type="battery", v=1, fields=self._battery_snapshot())
@@ -293,7 +308,8 @@ class AaosBridgeReceiver:
                 return
             # A half-open Wi-Fi socket can linger after losing the hotspot.
             # Let BLE take over without closing that socket or changing radios.
-            if self._active is not None and time.monotonic() - self._last_tcp <= self._stale_after_s:
+            if (self._active is not None and self._last_tcp is not None
+                    and time.monotonic() - self._last_tcp <= self._stale_after_s):
                 return
             clean = {k: v for k, v in fields.items() if k in WIRE_FIELDS}
             if not clean:
@@ -302,7 +318,6 @@ class AaosBridgeReceiver:
             if self._last_ble is None or now - self._last_ble > 3:
                 self._last_power_ts = None
                 self._resume_battery.clear()
-                self._clear_nav()
             self._last_ble = now
             # Missing values in a full snapshot must withdraw the prior samples,
             # especially Park and charge state when a VHAL permission is revoked.
@@ -312,7 +327,8 @@ class AaosBridgeReceiver:
                 clean.setdefault(key, None)
             current = self._canonical_aliases(clean)
             update = {"gear_selected": "", "ignition_state": "", "speed_aaos": 0.0,
-                      "parking_brake": False, **clean, **current}
+                      "parking_brake": False, **clean, **current,
+                      **_display_settings(fields.get("display_prefs", 0))}
             # SharedVehicleData marks present samples known. Only override missing ones.
             for field, flag in (("gear", "gear_known"), ("speed", "speed_known"),
                                 ("soc", "soc_known"), ("range_m_aaos", "range_known"),
@@ -355,6 +371,17 @@ class AaosBridgeReceiver:
         with self._conn_lock:
             if conn is not None and self._active is not conn:
                 return
+            if kind == "hello" and msg.get("nav_only") is True:
+                self._nav_only = True
+                self._last_tcp = None
+                self._clear_nav(conn)
+                logger.info("Wi-Fi navigation only")
+            if self._nav_only:
+                # Keep the socket limited to navigation until the next connection.
+                # No heartbeat, goodbye or stray state can refresh BLE telemetry.
+                if kind == "goodbye":
+                    self._clear_nav(conn)
+                return
             if self._last_ble is not None:
                 # A heartbeat cannot make old BLE observations fresh.
                 if kind not in ("hello", "state"):
@@ -381,6 +408,8 @@ class AaosBridgeReceiver:
                 update = dict(reset, aaos_source="none" if kind == "goodbye" else "tcp")
                 if kind == "hello":
                     update.update(UNKNOWN_LIVE_FIELDS)
+            if kind == "hello" or (kind == "state" and "display_prefs" in msg):
+                update.update(_display_settings(msg.get("display_prefs", 0)))
             self._shared.update(aaos_stale=False, aaos_last_msg_ts=time.time(), **update)
 
             if kind == "hello":
@@ -536,7 +565,7 @@ class AaosBridgeReceiver:
                     out["throttle_pct"] = 0.0
                     out["regen_pct"] = min(-power_kw / bar_max, 1.0)
                 now = time.monotonic()
-                if self._last_power_ts is not None:
+                if self._last_power_ts is not None and 0 <= now - self._last_power_ts <= 3:
                     dt_h = (now - self._last_power_ts) / 3600.0
                     if power_kw > 0:
                         self._consumed_kwh += power_kw * dt_h
@@ -578,7 +607,9 @@ class AaosBridgeReceiver:
                                 if (value := getattr(last_battery, attr)) is not None
                             }
                         self._shared.update(aaos_stale=True, aaos_source="none", **EMPTY_BATTERY_SESSION)
-                        self._clear_nav()
+                        self._last_power_ts = None
+                        if not self._nav_only:
+                            self._clear_nav()
                         logger.info("AAOS source marked stale")
                 if self._nav_last_ts > 0.0 and (time.monotonic() - self._nav_last_ts) > self._nav_stale_after_s:
                     self._clear_nav()

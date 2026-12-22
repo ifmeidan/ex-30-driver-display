@@ -35,11 +35,16 @@ import java.security.GeneralSecurityException
 import java.util.UUID
 
 /**
- * One low-duty client owned by the connectedDevice foreground service. No classic
+ * One filtered client owned by the connectedDevice foreground service. No classic
  * discovery, bond changes, audio profile access, adapter toggles or broad disconnects.
  */
 @SuppressLint("MissingPermission") // Checked before scanning and on each exchange. Revocation ends this client.
-internal class BleBridge(private val context: Context, scope: CoroutineScope, sleep: StateFlow<ParkedModeMonitor.State>) {
+internal class BleBridge(
+    private val context: Context,
+    scope: CoroutineScope,
+    sleep: StateFlow<ParkedModeMonitor.State>,
+    private val displayPrefs: () -> Int,
+) {
     private val revision = MutableStateFlow(0)
     fun refresh() { revision.value++ }
 
@@ -59,23 +64,28 @@ internal class BleBridge(private val context: Context, scope: CoroutineScope, sl
     private fun status(id: Int) { BleSetup.state.value = id }
 
     private suspend fun maintain() {
-        var pause = 5_000L
+        var failures = 0
+        var radioWaits = 0
         while (currentCoroutineContext().isActive) {
+            var noScanner = false
             try {
                 if (!BleSetup.allowed(context)) {
                     status(R.string.ble_permission)
                     return
                 }
-                val key = BridgeSettings.bleKey(context) ?: return
-                val protocol = BleProtocol(key)
                 val scanner = context.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner
                 if (scanner == null) {
+                    // AAOS may start this service before its Bluetooth stack has warmed up.
+                    noScanner = true
                     status(R.string.ble_radio)
                 } else {
+                    radioWaits = 0
+                    val key = BridgeSettings.bleKey(context) ?: return
+                    val protocol = BleProtocol(key)
                     status(R.string.ble_search)
-                    val device = scan(scanner, protocol.service)
+                    val device = scan(scanner, protocol.service, failures < 3)
                     status(R.string.ble_handshake)
-                    session(device, protocol) { pause = 5_000L }
+                    session(device, protocol) { failures = 0 }
                 }
             } catch (_: TimeoutCancellationException) {
                 status(R.string.ble_retry)
@@ -92,12 +102,11 @@ internal class BleBridge(private val context: Context, scope: CoroutineScope, sl
             } finally {
                 BatteryFeed.clearBle()
             }
-            delay(pause)
-            pause = (pause * 2).coerceAtMost(60_000L)
+            delay(if (noScanner) bleRadioDelayMs(++radioWaits) else bleRetryDelayMs(++failures))
         }
     }
 
-    private suspend fun scan(scanner: BluetoothLeScanner, uuid: UUID): BluetoothDevice {
+    private suspend fun scan(scanner: BluetoothLeScanner, uuid: UUID, initial: Boolean): BluetoothDevice {
         val result = Channel<BluetoothDevice>(1)
         val id = ParcelUuid(uuid)
         val callback = object : ScanCallback() {
@@ -109,9 +118,10 @@ internal class BleBridge(private val context: Context, scope: CoroutineScope, sl
             override fun onScanFailed(errorCode: Int) { result.close(IOException("Scan failed")) }
         }
         try {
+            val mode = if (initial) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER
             scanner.startScan(
                 listOf(ScanFilter.Builder().setServiceUuid(id).build()),
-                ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build(), callback
+                ScanSettings.Builder().setScanMode(mode).build(), callback
             )
             return withTimeout(12_000) { result.receive() }
         } finally {
@@ -190,7 +200,7 @@ internal class BleBridge(private val context: Context, scope: CoroutineScope, sl
                 withTimeout(5_000) {
                     check(gatt.readCharacteristic(challenge))
                     val token = events.expect(Op.CHALLENGE).bytes
-                    val packet = protocol.request(token, BleProtocol.payload())
+                    val packet = protocol.request(token, BleProtocol.payload(displayPrefs()))
                     check(write(gatt, data, packet))
                     events.expect(Op.WRITE)
                     check(gatt.readCharacteristic(data))
@@ -206,4 +216,18 @@ internal class BleBridge(private val context: Context, scope: CoroutineScope, sl
             runCatching { gatt.close() }
         }
     }
+}
+
+// Poll the scanner only while awake. A radio still starting is not a failed scan attempt.
+internal fun bleRadioDelayMs(misses: Int): Long = when (misses) {
+    1, 2 -> 2_000L
+    3, 4 -> 5_000L
+    else -> 15_000L
+}
+
+// Space even instant failures apart. Resume at low duty when the Pi is absent.
+internal fun bleRetryDelayMs(failures: Int): Long = when (failures) {
+    1, 2 -> 7_000L
+    3, 4 -> 12_000L
+    else -> 30_000L
 }

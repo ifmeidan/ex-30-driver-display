@@ -28,8 +28,8 @@ Cycle timing:
 
 Active lanes (2026-07-16 cleanup — everything else is PollGroup.NONE):
   ECU-E: brake_pressure_multi FD00-FD03 (FAST) → averaged into brake_pct
-  BECM:  hv_current + hv_voltage (MEDIUM) → power backup when AAOS is
-         stale; hv_batt_temp_avg 491B (SLOW); odometer DD01 (SLOW)
+  BECM:  hv_voltage, hv_current and hv_soc (MEDIUM) for the BMS trip
+         and power backup. hv_batt_temp_avg 491B and odometer DD01 (SLOW)
 Both lanes are 29-bit — header-only ECU switches, no ATSP6/7 flips.
 """
 
@@ -44,7 +44,7 @@ from config.settings import PollingIntervals
 from obd2.battery_lab import BatteryLab
 from obd2.protocol import ELMProtocol
 from obd2.pids import PIDRegistry, PIDDefinition, PollGroup, ECUContext
-from shared.vehicle_data import SharedVehicleData
+from shared.vehicle_data import BMS_MAX_GAP_S, BMS_MAX_SKEW_S, BmsEnergy, SharedVehicleData
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +104,9 @@ class Poller:
         self.latest: dict[str, float | None] = {}
 
         # Energy integration state
+        self._voltage_at: float | None = None
         self._last_power_time: float | None = None
+        self._last_power_kw = 0.0
         self._consumed_kwh: float = 0.0
         self._regen_kwh: float = 0.0
 
@@ -155,6 +157,7 @@ class Poller:
 
         self._running = True
         self._cycle = 0
+        self._voltage_at = None
         self._last_power_time = None
         self._consumed_kwh = 0.0
         self._regen_kwh = 0.0
@@ -175,6 +178,7 @@ class Poller:
         if self._thread:
             self._thread.join(timeout=5.0)
             self._thread = None
+        self.shared.update(hv_soc_at=None, bms_energy=None)
         if self.battery_lab is not None:
             self.battery_lab.clear()
         logger.info("Poller stopped (trip: %.3f kWh consumed, %.3f kWh regen)",
@@ -227,6 +231,7 @@ class Poller:
     def _query_one(self, pid_def: PIDDefinition) -> None:
         """Query a single PID, decode, write to shared data, and optionally log."""
         lab_raw = ""
+        value = None
         try:
             # Single query path for both modes: query_raw_logged returns the
             # raw string even on NO DATA/ERROR, which the link-health logic
@@ -267,8 +272,11 @@ class Poller:
                 if self.callback:
                     self.callback(pid_def.name, value, pid_def.unit)
 
-                # Derived: HV power (kW) = current × voltage
-                if pid_def.name in ("hv_current", "hv_voltage"):
+                # Both PIDs occupy the same lane. A new current consumes exactly
+                # one preceding voltage, never the previous cycle's current.
+                if pid_def.name == "hv_voltage":
+                    self._voltage_at = time.monotonic()
+                elif pid_def.name == "hv_current":
                     self._derive_power()
 
                 # Derived: brake gauge (multi-DID average or channel average)
@@ -278,6 +286,12 @@ class Poller:
         except Exception:
             logger.exception("Error querying PID %s", pid_def.name)
         finally:
+            if value is None:
+                if pid_def.name == "hv_soc":
+                    self.shared.update(hv_soc_at=None)
+                elif pid_def.name in ("hv_current", "hv_voltage"):
+                    self._voltage_at = self._last_power_time = None
+                    self.shared.update(bms_energy=None)
             if self.battery_lab is not None:
                 try:
                     self.battery_lab.observe(pid_def.command, lab_raw)
@@ -288,9 +302,7 @@ class Poller:
 
     # Entries beyond the active lanes are dormant but kept: soc_display and
     # speed are registered PIDs parked at PollGroup.NONE (re-enabling one is
-    # a one-line poll_group change); outside_temp and hv_soc have no
-    # registered PID at all today. The AAOS-priority logic is tested through
-    # these dormant names either way.
+    # a one-line poll_group change). Raw BMS SoC always has its own field.
     _PID_FIELD_MAP = {
         "outside_temp":     "ambient_temp",
         "odometer":         "odometer",
@@ -373,11 +385,13 @@ class Poller:
 
     def _derive_power(self) -> None:
         """Compute HV power, throttle/regen bars, and integrate energy."""
-        current = self.latest.get("hv_current")
-        voltage = self.latest.get("hv_voltage")
-        if current is None or voltage is None:
+        now = time.monotonic()
+        voltage_at, self._voltage_at = self._voltage_at, None
+        if voltage_at is None or not 0 <= now - voltage_at <= BMS_MAX_SKEW_S:
+            self._last_power_time = None
+            self.shared.update(bms_energy=None)
             return
-
+        current, voltage = self.latest["hv_current"], self.latest["hv_voltage"]
         power_kw = (current * voltage) / 1000.0
         self.latest["hv_power_kw"] = power_kw
 
@@ -389,16 +403,25 @@ class Poller:
             throttle_pct = 0.0
             regen_pct = min(abs(power_kw) / POWER_BAR_MAX_KW, 1.0)
 
-        # Energy integration (trapezoidal — simple dt × power)
-        now = time.monotonic()
-        if self._last_power_time is not None:
-            dt_hours = (now - self._last_power_time) / 3600.0
-            energy_kwh = abs(power_kw) * dt_hours
-            if power_kw > 0:
-                self._consumed_kwh += energy_kwh
-            else:
-                self._regen_kwh += energy_kwh
-        self._last_power_time = now
+        # Trapezoids between fresh pairs only. Compute both sides of a
+        # zero crossing separately so net consumption and recovered energy
+        # remain consistent. Plug charging is never counted as regeneration.
+        plugged = self.shared.get("is_charging")
+        if self._last_power_time is not None and not plugged:
+            dt = now - self._last_power_time
+            if 0 < dt <= BMS_MAX_GAP_S:
+                low, high = sorted((self._last_power_kw, power_kw))
+                if low < 0 < high:
+                    scale = dt / (7200 * (high - low))
+                    self._consumed_kwh += high * high * scale
+                    self._regen_kwh += low * low * scale
+                else:
+                    kwh = (low + high) * dt / 7200
+                    self._consumed_kwh += max(0.0, kwh)
+                    self._regen_kwh += max(0.0, -kwh)
+        self._last_power_time = None if plugged else now
+        self._last_power_kw = power_kw
+        self.shared.update(bms_energy=BmsEnergy(now, self._consumed_kwh, self._regen_kwh))
 
         # Write all derived values to shared data — unless AAOS is fresh, in
         # which case the receiver is the authoritative source for these

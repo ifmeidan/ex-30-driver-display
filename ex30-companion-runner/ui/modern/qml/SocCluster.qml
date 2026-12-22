@@ -9,7 +9,7 @@ Item {
     Behavior on shownSoc { NumberAnimation { duration: 400 } }
 
     Text {
-        text: "BATTERY"
+        text: vehicle.socUsesBms ? "BATTERY · BMS" : "BATTERY"
         color: Theme.subtext
         font.family: Theme.displayFont
         font.pixelSize: 19
@@ -20,10 +20,10 @@ Item {
         spacing: 5
         Text {
             id: value
-            text: vehicle.socAvailable ? Math.round(soc.shownSoc) : "—"
+            text: vehicle.socAvailable ? soc.shownSoc.toFixed(vehicle.socUsesBms ? 1 : 0) : "—"
             color: Theme.text
             font.family: Theme.displayFont
-            font.pixelSize: 122
+            font.pixelSize: vehicle.socUsesBms ? (soc.shownSoc >= 99.95 ? 93 : 112) : 122
             font.features: ({ "tnum": 1 })
         }
         Text {

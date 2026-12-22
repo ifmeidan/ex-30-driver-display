@@ -2,11 +2,11 @@
 
 ## Active poller lanes
 
-The display only needs what AAOS doesn't provide. Everything else is
+These PIDs supplement AAOS or provide a second estimate. Everything else is
 registered with PollGroup.NONE — kept for docs/scripts, never polled:
 
-  BECM  (ATSHD01635): hv_current + hv_voltage (MEDIUM, power backup when
-        AAOS is stale), hv_batt_temp_avg 491B (SLOW), odometer DD01 (SLOW)
+  BECM  (ATSHD01635): hv_voltage + hv_current + hv_soc (MEDIUM),
+        hv_batt_temp_avg 491B (SLOW), odometer DD01 (SLOW)
   ECU-E (ATSHD01701): brake_pressure_multi (FAST) — all 4 channels FD00-FD03
         in ONE multi-DID request, averaged for the gauge; sequential FD00-FD03
         PIDs are the automatic fallback if multi-DID is unsupported
@@ -23,7 +23,7 @@ Two separate CAN protocols:
     Gateway: 7E3 (request) -> 7EB (response)
 
   ATSP7 — ISO 15765-4, 29-bit CAN, 500kbps
-    BECM:    ATSHD01635 / ATCRA1EC6AE80 — HV voltage/current (4801/4802),
+    BECM:    ATSHD01635 / ATCRA1EC6AE80 — HV voltage/current (4803/4802), SoC (4801),
              SoH (496D), avg/max HV temp (491B/4945), odometer (DD01)
     VCFRONT: ATSHD01601 / ATCRA1EC02E80 — dash SoC (D901)
     ECU-E:   ATSHD01701 / ATCRA1EE02E80 — brake FD00-FD03, speed (F40D),
@@ -35,6 +35,7 @@ Two separate CAN protocols:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, Optional
@@ -43,7 +44,7 @@ from typing import Callable, Optional
 class PollGroup(Enum):
     """Which polling rate a PID uses."""
     FAST = "fast"       # every cycle — brake pressure (the latency-critical lane)
-    MEDIUM = "medium"   # every 4th cycle — HV current/voltage (power backup)
+    MEDIUM = "medium"   # every 4th cycle — HV voltage/current and BMS SoC
     SLOW = "slow"       # every 20th cycle — battery temp, odometer
     NONE = "none"       # registered for reference/scripts only — never polled.
                         # The display doesn't use these (AAOS covers speed/SoC/
@@ -158,7 +159,6 @@ def _extract_data(raw: str, did: str) -> str | None:
     The '0:', '1:', etc. are frame sequence indicators that must be stripped
     before interpreting the hex payload, otherwise byte indexing is wrong.
     """
-    import re
     # Strip multi-frame sequence indicators (e.g. "0:", "1:", "2:" at line starts)
     clean = re.sub(r'[0-9A-Fa-f]:', '', raw)
     clean = clean.replace(" ", "").replace("\n", "").replace("\r", "").upper()
@@ -188,7 +188,6 @@ def _decode_voltage(raw: str) -> float | None:
     """ELM327 direct 12V voltage via ATRV command.
     Response is typically '12.4V' but may include echo/prompt chars.
     """
-    import re
     match = re.search(r'(\d+\.\d+)\s*[Vv]?', raw)
     if match:
         try:
@@ -210,7 +209,6 @@ def _decode_brake_multi(raw: str) -> float | None:
     Returns None if the ECU didn't echo all four DIDs (e.g. multi-DID
     unsupported), which triggers the poller's sequential fallback.
     """
-    import re
     clean = re.sub(r'[0-9A-Fa-f]:', '', raw)
     clean = clean.replace(" ", "").replace("\n", "").replace("\r", "").upper()
     m = re.search(
@@ -227,17 +225,32 @@ def _decode_brake_multi(raw: str) -> float | None:
     return (sum(vals) / 4) / 100.0
 
 
+def _pack_word(raw: str, did: str) -> int | None:
+    """One ATH0 BECM response. Reject trailing data, truncation and wrong DIDs."""
+    message = "".join(raw.split()).upper()
+    if re.fullmatch(rf"62{did}[0-9A-F]{{4}}", message):
+        return int(message[-4:], 16)
+    return None
+
+
+def pack_soc(value: int | None) -> float | None:
+    return value / 500 if value is not None and 0 <= value <= 50000 else None
+
+
+def pack_voltage(value: int | None) -> float | None:
+    return value / 100 if value is not None and 20000 <= value <= 55000 else None
+
+
+def pack_current(value: int | None) -> float | None:
+    return (value - 16384) / 10 if value is not None and 6384 <= value <= 26384 else None
+
+
+def _decode_hv_soc(raw: str) -> float | None:
+    return pack_soc(_pack_word(raw, "4801"))
+
+
 def _decode_hv_voltage(raw: str) -> float | None:
-    """DID 4801 (BECM, 29-bit) — HV pack voltage in V.
-    Confirmed via BT snoop: 0xA73A (42810) / 100 = 428.10V.
-    """
-    data = _extract_data(raw, "4801")
-    if not data or len(data) < 4:
-        return None
-    try:
-        return int(data[:4], 16) / 100.0
-    except ValueError:
-        return None
+    return pack_voltage(_pack_word(raw, "4803"))
 
 
 def _decode_hv_soh(raw: str) -> float | None:
@@ -287,13 +300,7 @@ def _decode_hv_current(raw: str) -> float | None:
     Confirmed: +213A full throttle, −61A regen.
     Positive = discharge, negative = charge/regen.
     """
-    data = _extract_data(raw, "4802")
-    if not data or len(data) < 4:
-        return None
-    try:
-        return (int(data[:4], 16) - 16384) * 0.1
-    except ValueError:
-        return None
+    return pack_current(_pack_word(raw, "4802"))
 
 
 # ---------------------------------------------------------------------------
@@ -411,7 +418,7 @@ class PIDRegistry:
 
         self._register(PIDDefinition(
             name="hv_voltage",
-            command="224801",
+            command="224803",
             unit="V",
             poll_group=PollGroup.MEDIUM,
             decoder=_decode_hv_voltage,
@@ -419,7 +426,7 @@ class PIDRegistry:
             description="HV pack voltage (BECM, 29-bit)",
             proprietary=True,
             status=ResearchStatus.CONFIRMED,
-            notes="0xA73A=42810 ÷ 100 = 428.10V.",
+            notes="0x9824 ÷ 100 = 389.48 V on an EX30.",
         ))
 
         self._register(PIDDefinition(
@@ -460,9 +467,20 @@ class PIDRegistry:
             status=ResearchStatus.CONFIRMED,
             notes="DID 4802. +213A full throttle, −61A regen. "
                   "Positive=discharge, negative=charge/regen. "
-                  "MEDIUM since 2026-07-16: power is a backup for stale AAOS "
-                  "only — keeping it off the fast lane removes two ECU "
-                  "switches per cycle so the brake gauge stays low-latency.",
+                  "Read immediately after voltage to compute net energy.",
+        ))
+
+        self._register(PIDDefinition(
+            name="hv_soc",
+            command="224801",
+            unit="%",
+            poll_group=PollGroup.MEDIUM,
+            decoder=_decode_hv_soc,
+            ecu=BECM,
+            description="BMS charge estimate (BECM, 29-bit)",
+            proprietary=True,
+            status=ResearchStatus.CANDIDATE,
+            notes="0x478A ÷ 500 = 36.628%. Distinct from the dashboard percentage.",
         ))
 
         self._register(PIDDefinition(

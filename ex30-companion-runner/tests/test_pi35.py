@@ -29,11 +29,11 @@ def tool(tmp_path, monkeypatch):
 
 def test_config_respects_original_and_restores_only_own_file(tool):
     assert tool.base() == (tool.old, True)
-    cfg = tool.config(tool.old, True, True, 'test')
+    cfg = tool.config(tool.old, True, True)
     assert '--aaos-nav' in cfg and '--ble-key ' in cfg
     assert 'EX30_TEST35=1' in cfg and 'ExecStart=\nExecStart=/usr/bin/cage -- ' in cfg
     assert 'User=' not in cfg and 'rfcomm' not in cfg
-    assert '--ble-key' not in tool.config(tool.old, False, False, 'test')
+    assert '--ble-key' not in tool.config(tool.old, False, False)
     tool.DROP.write_text(cfg)
     assert tool.base() == (tool.old, True)
     tool.DROP.write_text('[Service]\n')
@@ -47,7 +47,7 @@ def test_navigation_dropin_with_relative_launcher(tool):
         "ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }"
     )
     assert tool.base() == (tool.old, True)
-    assert tool.config(*tool.base(), True, "test").count("--aaos-nav") == 1
+    assert tool.config(*tool.base(), True).count("--aaos-nav") == 1
     drop = runpy.run_path(str(Path(__file__).resolve().parents[2] / "pi35"))["DROP"]
     assert drop.name > "zz-navigation.conf" > "90-nav-debug.conf"
 
@@ -95,12 +95,13 @@ def test_temporary_service_lifecycle(tool, monkeypatch, fails):
                       time=types.SimpleNamespace(sleep=lambda _: None), snap=lambda _: None)
     if fails:
         with pytest.raises(RuntimeError, match='Missing display'):
-            tool.start(True, 'test')
+            tool.start(True)
     else:
-        tool.start(True, 'test')
+        tool.start(True)
         assert tool.DROP.exists()
-        tool.start(True, 'live')
-        assert '--battery-screen live' in tool.DROP.read_text()
+        tool.start(False)
+        assert '--battery-screen' not in tool.DROP.read_text()
+        assert '--ble-key' not in tool.DROP.read_text()
         tool.restore()
     assert not tool.DROP.exists()
     assert tool.props['WorkingDirectory'] == str(tool.old)
@@ -182,7 +183,7 @@ def test_private_runtime_directory(tool, monkeypatch, legacy):
     monkeypatch.setattr(Path, 'read_text', read)
     tool.select_drop()
     assert tool.base() == (tool.old, True)
-    data[selected] = tool.config(tool.old, True, True, 'test')
+    data[selected] = tool.config(tool.old, True, True)
     tool.select_drop()
     assert tool.scope['DROP'] == selected
     assert tool.base() == (tool.old, True)

@@ -1,4 +1,4 @@
-# Pi BLE setup for the internal battery test
+# Pi Bluetooth LE and battery dashboard
 
 The Pi advertises one private-service UUID as a Bluetooth Low Energy peripheral. The head unit is the GATT client. The existing OBD reader remains the only process talking to the adapter. BLE never changes radio power, requests pairing, manages phone devices or registers an audio or hands-free profile. The Pi and head unit still share physical radios with other connections. Test coexistence on the parked car before relying on this build.
 
@@ -16,16 +16,18 @@ Enter the 32 hex digits in Companion's Bluetooth settings while parked. Keep the
 Add these arguments to the existing runner invocation, keeping existing arguments such as `--aaos-nav`. Use the absolute key path belonging to the display user in a systemd service. Do not run a second copy against the same OBD adapter.
 
 ```sh
---battery-lab --ble-key /home/YOUR_USER/.config/ex30/companion.key
+--ble-key /home/YOUR_USER/.config/ex30/companion.key
 ```
 
-The standard service uses `cage -- /path/to/scripts/launch.sh`. The script forwards these arguments to Python. With the new arguments active, `journalctl -u driver-display -f` should show `BLE battery service advertising`. If BlueZ is unavailable the peripheral retries without resetting the adapter. Disable the BLE option in Companion and remove `--ble-key /path/to/key` on the Pi to return to Wi-Fi only. Removing `--battery-lab` also disables extra research reads.
+The standard service uses `cage -- /path/to/scripts/launch.sh`. The script forwards these arguments to Python. With the new arguments active, `journalctl -u driver-display -f` should show `BLE battery service advertising`. If BlueZ is unavailable the peripheral retries without resetting the adapter. Select **Wi-Fi** in Companion and remove `--ble-key /path/to/key` on the Pi to stop advertising. The battery dashboard also works over Wi-Fi without a key. The optional `--battery-lab` flag enables a rotating local diagnostic file. Neither device needs a test page.
+
+In **Both**, fresh TCP telemetry takes priority on the Pi and a fresh BLE snapshot takes priority on the head unit. **Bluetooth LE** keeps a separate, navigation-only Wi-Fi connection when Maps sharing is enabled. The charge and average consumption controls are independent. [Source calculations](pid_map.md)
 
 ## Check the link while parked
 
-1. Let the phone auto-connect normally. Start audio, then enable the Companion test. Confirm that the phone stays connected, playback continues and a normal test call still routes through the car.
+1. Let the phone auto-connect normally. Start audio, then select **Both** in Companion. Confirm that the phone stays connected, playback continues and a normal test call still routes through the car.
 2. Check the BLE status and live battery screen. Extra reads require fresh vehicle data, P, zero speed and an awake car or a connected charge port. Confirm the Pi receives the vehicle fields and Companion receives battery readings. Repeat after the display sleeps and wakes.
-3. On any interruption, disable Companion BLE and retain Wi-Fi. No device unpairing or adapter restart is needed by this feature.
+3. On any interruption, select **Wi-Fi** in Companion and retain Wi-Fi. No device unpairing or adapter restart is needed by this feature.
 
 ## Wire format
 

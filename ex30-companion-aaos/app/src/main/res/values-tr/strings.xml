@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">EX30 Companion</string>
-    <string name="display_receiver_title">Pi sürücü ekranı</string>
     <string name="set_up_display">Ekranı ayarla</string>
     <string name="display_not_configured">Alıcı ayarlanmadı</string>
     <string name="display_connected">Bağlı</string>
@@ -25,7 +24,7 @@
     <string name="pi_host_hint">Pi adresi (ör. 192.168.4.1)</string>
     <string name="wifi_setup">Wi-Fi ayarları</string>
     <string name="nav_toggle">Google Haritalar navigasyonu</string>
-    <string name="nav_sharing_notice">Haritalar’daki yol adlarını, tahmini varış saatini ve görselleri ayarladığınız Pi ile paylaşın. Pi bu bilgileri yalnızca bellekte tutar.</string>
+    <string name="nav_sharing_notice">Haritalar’daki yol adlarını, tahmini varış saatini ve görselleri yalnızca Wi-Fi üzerinden Pi ile paylaşın. Pi bu bilgileri bellekte tutar.</string>
     <string name="nav_access_missing">Navigasyonu paylaşmak için araç ayarlarından Companion’a bildirim erişimi verin.</string>
     <string name="wifi_setup_title">Wi-Fi ayarları</string>
     <string name="wifi_name_hint">Ağ adı (SSID)</string>

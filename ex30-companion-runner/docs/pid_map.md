@@ -4,7 +4,7 @@
 **Protocol**: ISO 15765-4 (CAN), 29-bit headers, 500 kbps (`ATSP7`), plus a small 11-bit gateway lane (`ATSP6`)
 **Adapter**: vLinker MC+ (ELM327-compatible) over Bluetooth RFCOMM
 
-Everything in this document was confirmed on a real car.
+Field observations refer to individual EX30s. The BMS charge and energy estimates still need validation over a full drive and charge.
 
 ---
 
@@ -63,7 +63,7 @@ ATFCSD300000      ← Flow-control data: 30 00 00
 ATFCSM1           ← Flow-control mode: custom
 ```
 
-Connection test: `224801` (HV voltage) then `22491B` (avg pack temp) —
+Connection test: `224801` (BMS charge) then `22491B` (avg pack temp) —
 if both answer, the ECU link is live.
 
 ---
@@ -83,23 +83,25 @@ Per-ECU flow control follows the same pattern as BECM:
 
 ---
 
-## Confirmed DIDs
+## Observed DIDs
 
 ### BECM — `ATSHD01635` / `ATCRA1EC6AE80`
 
 | DID | Signal | Decode | Confirmation |
 |-----|--------|--------|--------------|
-| `4801` | HV pack voltage | u16 ÷ 100 = V | 407–410 V at 85 % SoC; tracks load |
+| `4801` | BMS charge estimate | u16 ÷ 500 = % | `47 8A` → 36.628% when the dashboard read 36% |
+| `4803` | HV pack voltage | u16 ÷ 100 = V | `98 24` → 389.48 V at the same charge level |
 | `4802` | **HV pack current** | (u16 − 16384) × 0.1 = A | Matches DC-DC draw at rest; peak +213 A full throttle, −61 A regen |
 | `491B` | HV pack avg temperature | u16 ÷ 100 − 50 = °C | Cross-checked in two seasons (15.95 °C cold, 31.45 °C warm) |
 | `4945` | HV pack max temperature | byte0 = hottest sensor index; u16@1 ÷ 100 − 50 = °C | Consistent with `491B`, sensor index plausible |
-| `496D` | HV battery SoH | u32 × 0.01 = % | Matches dash 100 % |
+| `496D` | HV battery SoH | u32 × 0.01 = % | 100% observed, accuracy unverified |
 | `DD01` | Odometer | 3-byte BE = km | Matches dash exactly |
 
-**Derived: HV power.** `power_W = (raw_4802 − 16384) × 0.1 × (raw_4801 / 100)`.
-Positive = drive, negative = regen. Validated live: ~370 W at rest
-(DC-DC), ~86.8 kW peak, ~−25 kW lift-off regen. This drives the
-display's power/regen gauge when the AAOS value is stale.
+**HV power** is computed as `(raw_4802 − 16384) × 0.1 × (raw_4803 / 100)` W.
+For example, 3.5 A × 389.48 V gives 1.36 kW. Positive values indicate
+discharge. The former voltage formula used `4801`, which fell to an
+implausible 183.14 V at the charge level above. The instantaneous power
+gauge uses AAOS when available and the corrected OBD fallback otherwise.
 
 ### ECU-E — `ATSHD01701` / `ATCRA1EE02E80`
 
@@ -141,19 +143,45 @@ re-issue `ATSH7E3`, or the gateway queries go out with a stale header.
 
 ## What production actually polls
 
-The AAOS companion app covers speed, SoC, range, ambient temperature,
-gear, and charging state with better latency than the dongle, so the
-production poller only queries what AAOS can't provide:
+The main lanes run on one serial connection. AAOS supplies speed, gear,
+range, ambient temperature and the charging state over the selected link.
 
 | ECU | DID | Signal | Rate | Decode |
 |-----|-----|--------|------|--------|
 | ECU-E `D01701` | `FD00 FD01 FD02 FD03` (one multi-DID request) | Brake pressure ×4 → gauge average | FAST | u16 ÷ 100 = bar |
-| BECM `D01635` | `4802` | HV current (power backup when AAOS stale) | MEDIUM | (raw − 16384) × 0.1 A |
-| BECM `D01635` | `4801` | HV voltage (power backup when AAOS stale) | MEDIUM | u16 ÷ 100 = V |
+| BECM `D01635` | `4803` | HV voltage | MEDIUM | u16 ÷ 100 = V |
+| BECM `D01635` | `4802` | HV current | MEDIUM | (raw − 16384) × 0.1 A |
+| BECM `D01635` | `4801` | BMS charge estimate | MEDIUM | u16 ÷ 500 = % |
 | BECM `D01635` | `491B` | HV battery avg temperature | SLOW | u16 ÷ 100 − 50 = °C |
 | BECM `D01635` | `DD01` | Odometer | SLOW | 3-byte BE km |
 
-Everything else stays registered in `obd2/pids.py` as `PollGroup.NONE` —
-available to the research scripts, zero dongle traffic in daily use.
-Most poll cycles are ECU-E-only (BECM joins every 4th/20th cycle), and
-the ECU-switch AT sequence runs without inter-command sleeps.
+Only in confirmed Park at zero speed with a fresh AAOS feed and recent
+current sample, the same poller rotates `4945`, `496D`, `ATRV`, `4907`,
+`4908` and `4804` for the battery dashboard. It requests at most one extra
+value per cycle and waits at least 0.5 seconds between extras.
+
+### Independent charge and consumption choices
+
+The AAOS percentage uses the current usable capacity when available. Its
+trip baseline stays on the nominal basis to preserve existing trips. Choosing
+BMS charge changes the gauge only. If the BMS charge sample expires or OBD
+disconnects, the display can fall back to a live AAOS reading.
+
+The Pi maintains both consumption estimates simultaneously. AAOS uses
+the change in remaining energy since charging. BMS integrates voltage ×
+current with trapezoids, accounts for regeneration and skips intervals
+when plugged in. Voltage and current must arrive within 1.25 s of each
+other. Intervals across a missing pair or a gap longer than 6 s are
+excluded. For both sources, the estimate in kWh/100 km uses net kWh
+divided by the measured odometer distance, multiplied by 100. It needs at
+least 1 km. A BMS preference falls back to AAOS when power data expires.
+
+Each charge resets both baselines. If tracking starts partway through an
+existing trip or the odometer advances during a gap, the BMS calculation
+uses only the distance since tracking resumed. The parked panel labels
+that shorter interval. The persisted BMS totals survive a Pi restart at
+the same odometer. Changing the selected source does not reset tracking.
+
+When terminal diagnostics are enabled, the `display` object in
+`logs/battery_lab.jsonl` records requested and effective sources, displayed
+charge, `aaos_kwh_per_100km`, `bms_kwh_per_100km`, `bms_km` and `partial`.

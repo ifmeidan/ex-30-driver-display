@@ -5,4 +5,5 @@
     <string name="wifi_diagnostics_empty">No Wi-Fi events recorded yet.</string>
     <string name="wifi_targeted_help">Enable Auto-connect in car settings. With a saved name, Companion uses precise location even when closed to scan for the Pi and reconnect to that access point. Android may ask for approval in Park. Leave the name empty to use the Wi-Fi selected in car settings.</string>
     <string name="wifi_targeted_location">Companion uses precise location even when closed to scan for the saved Pi network, request a connection to its access point and verify the connected Wi-Fi. In Permissions → Location, choose “%1$s” and enable precise location.</string>
+    <string name="wifi_diagnostics_retry">Retry Wi-Fi</string>
 </resources>

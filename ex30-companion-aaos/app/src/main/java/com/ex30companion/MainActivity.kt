@@ -20,7 +20,14 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import com.ex30companion.databinding.ActivityMainBinding
 import com.ex30companion.databinding.DialogBridgeWifiBinding
 import java.security.GeneralSecurityException
@@ -90,10 +97,13 @@ class MainActivity : AppCompatActivity() {
         pendingWifiSetup = savedInstanceState?.getString("pendingWifiSetup")?.let(WifiSetup::valueOf) ?: WifiSetup.CONNECT
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-
-        binding.openBattery.setOnClickListener { startActivity(Intent(this, BatteryActivity::class.java)) }
+        binding.root.keepClearOfSystemBars()
+        binding.back.setOnClickListener { finish() }
+        binding.openBattery.setOnClickListener {
+            startActivity(Intent(this, BatteryActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        }
         binding.wifiSetup.setOnClickListener { editWifi() }
+        bindDisplayOptions()
         if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) {
             val button = layoutInflater.inflate(R.layout.wifi_diagnostics_button, binding.setupItems, false)
             binding.setupItems.addView(button)
@@ -129,9 +139,66 @@ class MainActivity : AppCompatActivity() {
         savedInstanceState?.getBundle("wifiEditor")?.let(::editWifi)
     }
 
-    override fun onSupportNavigateUp(): Boolean {
-        finish()
-        return true
+    private fun bindDisplayOptions() {
+        // Only user clicks write preferences. Rendering persisted values after a
+        // permission prompt or activity recreation never makes a connection choice.
+        binding.networkWifi.setOnClickListener { chooseNetwork(NetworkMode.WIFI) }
+        binding.networkBle.setOnClickListener { chooseNetwork(NetworkMode.BLE) }
+        binding.networkBoth.setOnClickListener { chooseNetwork(NetworkMode.BOTH) }
+        binding.bleSetup.setOnClickListener { BleSetup.show(this, BridgeSettings.network(this)) }
+        binding.socAaos.setOnClickListener { selectSources() }
+        binding.socBms.setOnClickListener { selectSources() }
+        binding.avgAaos.setOnClickListener { selectSources() }
+        binding.avgBms.setOnClickListener { selectSources() }
+        supportFragmentManager.setFragmentResultListener(BleSetup.CHANGED, this) { _, _ -> renderOptions() }
+        renderOptions()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                BleSetup.state.collect { renderBleStatus() }
+            }
+        }
+    }
+
+    private fun chooseNetwork(network: NetworkMode) {
+        if (network.usesBle && (!BridgeSettings.hasBleKey(this) || !BleSetup.allowed(this))) {
+            // Do not switch off the existing transport until setup succeeds.
+            renderOptions()
+            BleSetup.show(this, network)
+            return
+        }
+        BridgeSettings.setDisplayOptions(this, network, BridgeSettings.socSource(this),
+            BridgeSettings.consumptionSource(this))
+        BridgeService.start(this)
+        renderOptions()
+    }
+
+    private fun selectSources() {
+        val mode = BridgeSettings.network(this)
+        if (mode.usesBle && !BridgeSettings.hasBleKey(this)) {
+            renderOptions()
+            BleSetup.show(this, mode)
+            return
+        }
+        val soc = if (binding.socBms.isChecked) "bms" else "aaos"
+        val consumption = if (binding.avgBms.isChecked) "bms" else "aaos"
+        BridgeSettings.setDisplayOptions(this, mode, soc, consumption)
+        BridgeService.start(this)
+    }
+
+    private fun renderOptions() {
+        binding.network.check(when (BridgeSettings.network(this)) {
+            NetworkMode.BLE -> R.id.networkBle
+            NetworkMode.BOTH -> R.id.networkBoth
+            NetworkMode.WIFI -> R.id.networkWifi
+        })
+        binding.socSource.check(if (BridgeSettings.socSource(this) == "bms") R.id.socBms else R.id.socAaos)
+        binding.avgSource.check(if (BridgeSettings.consumptionSource(this) == "bms") R.id.avgBms else R.id.avgAaos)
+        renderBleStatus()
+    }
+
+    private fun renderBleStatus() {
+        binding.bleSetup.isVisible = BridgeSettings.hasBleKey(this)
+        binding.bleStatus.text = if (BleSetup.enabled(this)) BleSetup.status(this) else getString(R.string.ble_saved_off)
     }
 
     override fun onDestroy() {
@@ -171,10 +238,9 @@ class MainActivity : AppCompatActivity() {
             .setView(fields.root)
             .setPositiveButton(R.string.wifi_save, null)
             .apply { if (savedSsid != null) setNeutralButton(R.string.wifi_add_to_car, null) }
-            .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
+            .setNegativeButton(android.R.string.cancel, null)
             .create()
         wifiEditor = WifiEditor(dialog, fields)
-        dialog.setOnCancelListener { finish() }
         dialog.setOnDismissListener {
             fields.passphrase.text.clear()
             if (wifiEditor?.dialog === dialog) wifiEditor = null
@@ -386,6 +452,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         NavNotificationListenerService.ensureRebind(this)
+        renderOptions()
         renderNavStatus()
     }
 
@@ -406,6 +473,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun setNavEnabled(enabled: Boolean) {
         BridgeSettings.setNavEnabled(this, enabled)
+        // In BLE mode this opens or closes the separate Wi-Fi navigation session.
+        BridgeService.start(this)
         if (enabled) {
             NavNotificationListenerService.ensureRebind(this)
             NavStateRepository.revalidate()
@@ -430,5 +499,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         Toast.makeText(this, R.string.nav_access_missing, Toast.LENGTH_LONG).show()
+    }
+}
+
+
+internal fun View.keepClearOfSystemBars() {
+    ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+        val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+        view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+        insets
     }
 }

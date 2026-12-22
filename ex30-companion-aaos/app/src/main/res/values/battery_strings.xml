@@ -1,21 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="battery_secondary" translatable="false">%1$s · %2$s</string>
+    <string name="battery_settings">Settings</string>
+    <string name="battery_energy">State of charge · %1$s</string>
+    <string name="battery_pack">Battery readings</string>
+    <string name="battery_cells">Cells and temperature</string>
+    <string name="battery_polarity">− Charging     + Discharging</string>
+    <string name="battery_soh">Estimated health (SoH)</string>
+    <string name="battery_links">BLE · %1$s　/　%2$s</string>
     <string name="battery_title">Battery</string>
     <string name="battery_back">Back</string>
-    <string name="battery_bluetooth">Bluetooth</string>
-    <string name="battery_demo">Try demo</string>
-    <string name="battery_demo_end">Exit demo</string>
-    <string name="battery_demo_notice">DEMO · Sample values only</string>
-    <string name="battery_live">Live</string>
-    <string name="battery_test">Test</string>
-    <string name="battery_energy">State of charge · AAOS</string>
-    <string name="battery_pack">Battery readings · OBD</string>
-    <string name="battery_candidates">Test readings · OBD</string>
     <string name="battery_aaos_soc">AAOS charge</string>
-    <string name="battery_aaos_kw">AAOS power</string>
-    <string name="battery_unverified">OBD formulas still need verification on this EX30.\n− Charging     + Discharging</string>
-    <string name="battery_raw">Raw responses · DID</string>
-    <string name="battery_no_raw">Waiting for raw responses…</string>
     <string name="battery_offline">Waiting for OBD data</string>
     <string name="battery_received">OBD via %1$s · %2$d s ago</string>
     <string name="battery_parked">Shift to P to view battery data.</string>
@@ -24,11 +19,10 @@
     <string name="battery_nominal">Nominal capacity</string>
     <string name="battery_target">Charge target</string>
     <string name="battery_limit">AC current limit</string>
-    <string name="battery_power">Pack power</string>
+    <string name="battery_power">AAOS power</string>
     <string name="battery_avg">Mean temp.</string>
     <string name="battery_max">Peak temp.</string>
     <string name="battery_sensor">Sensor ID</string>
-    <string name="battery_soh">Health (SoH)</string>
     <string name="battery_aux">12 V supply</string>
     <string name="battery_amps">Pack current</string>
     <string name="battery_volts">Pack voltage</string>
@@ -41,6 +35,4 @@
     <string name="battery_delta">Cell spread</string>
     <string name="battery_coolant">Coolant</string>
     <string name="battery_grant">Allow access to battery data</string>
-    <string name="battery_sample">Sample</string>
-    <string name="battery_links">BLE · %1$s　/　%2$s</string>
 </resources>

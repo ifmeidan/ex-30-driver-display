@@ -5,4 +5,5 @@
     <string name="wifi_diagnostics_empty">Henüz Wi-Fi olayı kaydedilmedi.</string>
     <string name="wifi_targeted_help">Araç ayarlarında otomatik bağlantıyı açın. Ağ adını kaydederseniz Companion, Pi ağını aramak ve aynı erişim noktasına yeniden bağlanmak için uygulama kapalıyken de tam konum erişimini kullanır. Android, araç P konumundayken onay isteyebilir. Araç ayarlarında seçilen Wi-Fi ağını kullanmak için ağ adını boş bırakın.</string>
     <string name="wifi_targeted_location">Companion, kayıtlı Pi ağını aramak, erişim noktasına bağlantı istemek ve bağlı Wi-Fi ağını doğrulamak için uygulama kapalıyken de tam konum erişimini kullanır. İzinler → Konum bölümünde “%1$s” seçeneğini belirleyin ve tam konumu açın.</string>
+    <string name="wifi_diagnostics_retry">Wi-Fi’yi tekrar dene</string>
 </resources>

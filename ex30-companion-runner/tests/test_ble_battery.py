@@ -232,3 +232,15 @@ def test_interval_counts_are_numeric_and_reset_even_while_idle(caplog):
         "TEST35_BLE challenges=0 writes_ok=0 reads=0 rejected=0 mtu=0",
         "TEST35_BLE challenges=1 writes_ok=0 reads=0 rejected=0 mtu=0",
     ]
+
+
+@pytest.mark.parametrize("mask", [0, 1, 2, 3])
+def test_preferences_are_an_optional_last_ble_field(mask):
+    payload = json.dumps([0] + [None] * 16 + [mask]).encode()
+    assert wire._decode_fields(payload) == {"speed_aaos": 0, "display_prefs": mask}
+
+
+@pytest.mark.parametrize("mask", [-1, 4, False, 1.0, "bms", {}])
+def test_reject_bad_display_preferences(mask):
+    with pytest.raises(ValueError):
+        wire._decode_fields(json.dumps([None] * 17 + [mask]).encode())

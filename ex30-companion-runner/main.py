@@ -50,19 +50,18 @@ def main() -> int:
                         help="Disable parking standby (poll forever)")
     parser.add_argument("--aaos-nav", action="store_true",
                         help="Receive Google Maps notification display content (opt-in)")
-    parser.add_argument("--battery-lab", action="store_true",
-                        help="Enable parked OBD tests, battery log and Companion replies")
-    parser.add_argument("--battery-screen", choices=("live", "test"),
-                        help="Open the optional Pi battery page in Park (requires --battery-lab)")
+    parser.add_argument("--battery-lab", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--ble-key", metavar="PATH",
                         help="Private Pi BLE key file for the optional GATT server")
     args = parser.parse_args()
-    if (args.ble_key or args.battery_screen) and not args.battery_lab:
-        parser.error("--ble-key and --battery-screen require --battery-lab")
-    lab = None
-    if args.battery_lab:
-        from obd2.battery_lab import BatteryLab
-        lab = BatteryLab(None) if args.no_drive_log else BatteryLab()
+    from obd2.battery_lab import BatteryLab
+    # Enable dashboard replies for negotiating companions. Only the terminal
+    # field helper opts in to the extra local per-sample diagnostics.
+    lab = BatteryLab() if args.battery_lab and not args.no_drive_log else BatteryLab(None)
+
+    def dashboard():
+        return {key: value for key, value in lab.snapshot().items()
+                if type(value) in (float, int)}
 
     settings = Settings()
     display_config = DisplayConfig()
@@ -80,8 +79,7 @@ def main() -> int:
     from ui.modern.app import ModernDisplayApp
     from ui.modern.backend import ConnectionStatus
     conn_status = ConnectionStatus()
-    window = ModernDisplayApp(display_config, shared_data, conn_status,
-                              battery_lab=lab, battery_screen=args.battery_screen)
+    window = ModernDisplayApp(display_config, shared_data, conn_status)
 
     connection = OBD2Connection(settings.bluetooth)
     protocol = ELMProtocol(connection)
@@ -110,7 +108,7 @@ def main() -> int:
         shared_data,
         pack_capacity_wh=settings.pack_capacity_wh,
         nav_enabled=settings.aaos_nav_enabled,
-        battery_snapshot=lab.snapshot if lab else None,
+        battery_snapshot=dashboard,
     )
     aaos_bridge.start()
     logger.info("AAOS bridge receiver started on :7878")
@@ -119,7 +117,7 @@ def main() -> int:
     if args.ble_key:
         try:
             from aaos_bridge.ble_server import BleServer
-            ble = BleServer(args.ble_key, aaos_bridge.receive_ble, lab.snapshot)
+            ble = BleServer(args.ble_key, aaos_bridge.receive_ble, dashboard)
             ble.start()
         except (ImportError, ValueError, OSError) as exc:
             logger.error("BLE disabled (%s). Check the optional packages and key permissions.",

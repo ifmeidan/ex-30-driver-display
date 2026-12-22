@@ -32,6 +32,7 @@ FIELDS = (
     "charge_port_connected", "ambient_temp_aaos", "night_mode", "pack_capacity_wh",
     "current_pack_capacity_wh", "charge_time_remaining_s", "charge_percent_limit_pct",
     "charge_current_limit_a",
+    "display_prefs",  # optional, 1 = BMS charge and 2 = BMS trip average
 )
 GEARS = {"P", "R", "N", "D", "UNKNOWN"}
 IGNITIONS = {"LOCK", "OFF", "ACC", "ON", "START", "UNKNOWN"}
@@ -58,6 +59,8 @@ def read_key(path: Path) -> bytes:
 
 
 def _valid_field(name: str, value) -> bool:
+    if name == "display_prefs":
+        return type(value) is int and 0 <= value <= 3
     if name in ("gear", "gear_selected"):
         return type(value) is str and value in GEARS
     if name == "ignition_state":
