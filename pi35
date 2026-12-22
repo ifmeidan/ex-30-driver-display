@@ -21,7 +21,12 @@ HOME = Path.home()
 KEY = HOME / '.config/ex30/companion.key'
 PKGS = ROOT / '.test35/packages'
 UNIT = 'driver-display.service'
-DROP = Path('/run/systemd/system/driver-display.service.d/99-ex30-test35.conf')
+# systemd sorts the merged /etc and /run drop-ins by filename. Apply the
+# temporary command after zz-navigation.conf, leaving both nav files intact.
+DROP = Path('/run/systemd/system/driver-display.service.d/zzz-ex30-test35.conf')
+LEGACY_DROP = DROP.with_name('99-ex30-test35.conf')
+if LEGACY_DROP.exists() and not DROP.exists():
+    DROP = LEGACY_DROP  # A test started by the previous helper must still be restorable.
 MARKER = '# EX30 internal 35 '
 LAB = LOG / 'battery_lab.jsonl'
 APP = LOG / 'app.log'
@@ -60,7 +65,10 @@ def base():
     launch = old / 'scripts/launch.sh'
     match = re.search(r'argv\[\]=([^;]+)', prop('ExecStart'))
     parts = match[1].split() if match else []
-    need(parts[:3] == ['/usr/bin/cage', '--', str(launch)], 'Custom ExecStart. Check the service before testing.')
+    # Cage runs with the unit's WorkingDirectory, including for ./scripts/launch.sh.
+    need(len(parts) >= 3 and parts[:2] == ['/usr/bin/cage', '--']
+         and parts[2] in (str(launch), './scripts/launch.sh', 'scripts/launch.sh'),
+         'Custom ExecStart. Check the service before testing.')
     flags = parts[3:]
     launcher = launch.read_text()
     if '--aaos-nav' in launcher:
@@ -186,6 +194,9 @@ def start(ble, screen):
         draft = DROP.with_suffix('.draft')
         need(not draft.is_symlink(), 'Unexpected staging link.')
         run('sudo', 'tee', draft, input=content, stdout=sp.DEVNULL)
+        # The display user needs the original directory marker for restore.
+        # Only the key file path, never the key itself, is in the unit.
+        run('sudo', 'chmod', '0644', draft)
         run('sudo', 'mv', draft, DROP)
         run('sudo', 'systemctl', 'daemon-reload')
         need(prop('WorkingDirectory') == str(RUN) and str(RUN / 'main.py') in prop('ExecStart'),

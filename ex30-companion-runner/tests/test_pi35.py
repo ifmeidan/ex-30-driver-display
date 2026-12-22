@@ -41,6 +41,24 @@ def test_config_respects_original_and_restores_only_own_file(tool):
         tool.restore()
 
 
+def test_navigation_dropin_with_relative_launcher(tool):
+    tool.props["ExecStart"] = (
+        "{ path=/usr/bin/cage ; argv[]=/usr/bin/cage -- ./scripts/launch.sh --aaos-nav ; "
+        "ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }"
+    )
+    assert tool.base() == (tool.old, True)
+    assert tool.config(*tool.base(), True, "test").count("--aaos-nav") == 1
+    drop = runpy.run_path(str(Path(__file__).resolve().parents[2] / "pi35"))["DROP"]
+    assert drop.name > "zz-navigation.conf" > "90-nav-debug.conf"
+
+
+@pytest.mark.parametrize("command", ["../scripts/launch.sh", "./other/launch.sh", "./scripts/custom.sh"])
+def test_unrelated_relative_launcher_not_replaced(tool, command):
+    tool.props["ExecStart"] = tool.props["ExecStart"].replace(str(tool.old / "scripts/launch.sh"), command)
+    with pytest.raises(RuntimeError, match="Custom ExecStart"):
+        tool.base()
+
+
 def test_nonstandard_launch_not_replaced(tool):
     tool.props['ExecStart'] = tool.props['ExecStart'].replace('--aaos-nav', '--no-drive-log')
     with pytest.raises(RuntimeError, match='Custom flags'):
@@ -53,6 +71,8 @@ def test_temporary_service_lifecycle(tool, monkeypatch, fails):
         assert args[0] == 'sudo'
         if args[1] == 'tee':
             args[2].write_text(kw['input'])
+        elif args[1] == 'chmod':
+            assert args[2:] == ('0644', tool.DROP.with_suffix('.draft'))
         elif args[1] == 'mv':
             args[2].rename(args[3])
         elif args[1] == 'unlink':
