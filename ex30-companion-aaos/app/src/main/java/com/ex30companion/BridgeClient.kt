@@ -123,6 +123,7 @@ class BridgeClient(
             if (st.parked == wasParked) return@collect
             wasParked = st.parked
             if (st.parked) {
+                tcpLostAt = null
                 // Give the coalescer time to put the ACC/OFF state frame on
                 // the wire before we hang up — the Pi reacts to that frame.
                 delay(PARK_FLUSH_MS)
@@ -237,6 +238,8 @@ class BridgeClient(
         }
     }
 
+    @Volatile private var tcpLostAt: Long? = null
+
     /** Returns a safe failure category, or null when a session completed its hello. */
     private suspend fun connectAndWrite(route: BridgeWifi.Route): String? {
         // Resolve on the selected link and validate the actual address passed to
@@ -279,7 +282,9 @@ class BridgeClient(
             writeLine(socket, bridgeHello(appVersion, wifiTelemetry, helloPrefs))
             lastTelemetrySentMs = SystemClock.elapsedRealtime()
             connected = true
-            WifiDebugLog.record(context, "Pi TCP connected and hello sent")
+            WifiDebugLog.tcpConnected(context)
+            tcpLostAt?.let { WifiDebugLog.record(context, "Pi TCP restored · ${lastTelemetrySentMs - it} ms since loss") }
+            tcpLostAt = null
             withContext(Dispatchers.Main.immediate) { wifi.connected(route) }
             seedNavigation()
             writeUntilDisconnected(socket, helloPrefs)
@@ -296,6 +301,7 @@ class BridgeClient(
                 releaseSocket(socket)
             } finally {
                 if (connected) withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    if (scope.isActive && parkedState?.value?.parked != true) tcpLostAt = SystemClock.elapsedRealtime()
                     if (wifi.route.value !== route || parkedState?.value?.parked == true || !scope.isActive) {
                         WifiDebugLog.record(context, "Pi TCP session closed with the bridge or Wi-Fi route")
                     }
@@ -476,10 +482,8 @@ internal suspend fun maintainReceiverConnection(
 internal fun receiverRetryDelayMs(consecutiveFailures: Int): Long = when (consecutiveFailures) {
     0 -> 1_000L // A previously established session just ended.
     1 -> 2_000L
-    2 -> 5_000L
-    3 -> 10_000L
-    4 -> 20_000L
-    else -> 30_000L
+    2 -> 3_000L
+    else -> 5_000L
 }
 
 /** Only a telemetry session may subscribe to fields, send preferences or request battery data. */

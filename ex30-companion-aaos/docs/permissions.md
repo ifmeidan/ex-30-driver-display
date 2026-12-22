@@ -72,34 +72,39 @@ Android handles the scan results and selects a saved network to join.
 Host-only setups use the Wi-Fi selected by the driver and need no location
 grant. If the radio is off, the driver can enable it in car settings.
 
-### Reconnection and local diagnostics (build 37)
+### Reconnection and local diagnostics (build 38)
 
-Companion listens for fresh system scan
-results while a named Pi is missing. It matches the configured SSID and
-security mode locally and uses the matching access point address (BSSID)
-in memory. Diagnostic history contains event times, counts, matched signal strength and connection status. Network names, addresses and passwords stay out of that history.
+The foreground service holds a generic Wi-Fi request without an internet
+requirement. A named profile also gets one targeted local request when
+the service wakes or the route drops. The first check gives the observer
+250 ms to report an existing route. It can use the saved SSID and security
+settings before the first scan. A fresh match adds its access point address
+to the request. A verified AP can be reused in memory. An unfamiliar target
+waits for Park and an active screen. The app defers new picker requests
+while the system Wi-Fi setup flow is active.
 
-The first scheduled scan is due 30 seconds after wake. Missing results
-trigger retries after 45, 90, 180 and then 300 seconds. A fresh match
-starts a 5-second auto-join window, even if AAOS found the AP first.
-If needed, the service then replaces the generic Wi-Fi request with a
-90-second request for that SSID and BSSID using the saved credentials.
-Android can ask for consent. A first request for an AP in this service
-session waits for Park and an active screen. Following an unavailable
-request, one more attempt is allowed when the same AP is observed again
-at least 30 seconds after failure, with a matching profile, in Park with
-an active screen. A second failure leaves auto-join running until a wake
-or manual retry. The app starts the 10-second route verification timer
-only after Android reports an available network for the exact request.
+The first scheduled scan is due at 30 seconds, then every 45 seconds while
+disconnected. Android can throttle or reject a scan. The app listens for
+system scans as well. A scan never replaces a pending selection or an
+active request. After an unavailable request, retries wait 10, 20 and then
+45 seconds. A new AP match can bring the next attempt forward after a
+10-second minimum wait. Android may ask again for consent. Each request
+has 90 seconds for selection and association. After the requested network
+becomes available, allow 10 seconds to verify its route. A matching route
+can carry TCP traffic even if Android never validates internet access.
+An unrelated or failed request does not revoke a working route.
 
-Wi-Fi diagnostics record the release reason and elapsed time. Android
-may provide additional local-only failure details on API 34 and later.
-**Retry Wi-Fi** resets the retry budget without editing the saved profile.
+Wi-Fi and BLE diagnostics retain the latest 240 events locally. Events
+separate the Companion profile write and read-back, vehicle save result,
+Android association, internet validation and local TCP hello. An empty
+save result leaves persistence unconfirmed. On Android 14 and above a
+local-only failure callback can give an additional reason. Neither network
+names, addresses, credentials nor vehicle measurements enter this timeline.
 
-A successful request is held for the connection lifetime. Link loss
-restarts discovery after 10 seconds. Sleep, shutdown and profile changes
-release the outstanding callbacks. The same SSID, security, access and
-local receiver checks apply to auto-joined and requested networks.
+The two times at the top refer to the first TCP hello and the first
+authenticated BLE exchange after the same service startup or wake.
+They measure elapsed time on the head unit. A physical unlock or boot
+can precede this point. Repeated service starts keep the same timing base.
 
 ## Optional Bluetooth LE access
 
@@ -107,6 +112,12 @@ While parked, setting up the Pi code and enabling Bluetooth LE requests
 `BLUETOOTH_SCAN` (neverForLocation) and `BLUETOOTH_CONNECT`. BLE hardware
 is optional. The connected-device foreground service scans for the Pi service
 UUID, sends a fixed list of vehicle readings and reads battery responses.
+The first two scan attempts use balanced mode unless power saver is on.
+Later attempts use low power. Each scan lasts up to 8 seconds and failed
+attempts wait 1, 2, 3 and then 5 seconds. When the scanner itself is
+unavailable the waits are 1, 2, 5 and then 10 seconds. Permit at most
+five scan starts per 31 seconds, including cancelled scans, and respect an
+explicit platform throttle with at least a 31-second cooldown.
 The Pi code is encrypted with Android Keystore. **Forget code** removes
 the saved code and releases the app's GATT client. The service uses no phone,
 audio or pairing APIs. The Wi-Fi permissions above still apply when using

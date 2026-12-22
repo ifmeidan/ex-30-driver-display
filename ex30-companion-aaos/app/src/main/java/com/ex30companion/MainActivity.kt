@@ -27,7 +27,9 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.ex30companion.databinding.ActivityMainBinding
 import com.ex30companion.databinding.DialogBridgeWifiBinding
 import java.security.GeneralSecurityException
@@ -39,13 +41,15 @@ class MainActivity : AppCompatActivity() {
     private val listenerAccessObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = renderNavStatus()
     }
-    private enum class WifiSetup { CONNECT, ADD_IF_NEEDED, ADD }
+    private enum class WifiSetup { CONNECT, ADD }
     private var pendingWifiSetup = WifiSetup.CONNECT
+    private var wifiSetupLease = 0L
     private class WifiEditor(val dialog: AlertDialog, val fields: DialogBridgeWifiBinding)
     private var wifiEditor: WifiEditor? = null
     private var wifiDiagnostics: AlertDialog? = null
 
     private val wifiSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        wifiEvent("Returned from car Wi-Fi settings")
         continueWifiSetup(returnedFromWifiSettings = true)
     }
     private val preciseLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -58,18 +62,27 @@ class MainActivity : AppCompatActivity() {
         afterWifiAccess(BridgeWifi.locationEnabled(this))
     }
     private val saveNetwork = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        // Some AAOS settings screens add the network but omit the result list or return CANCELED.
-        // The service observes the actual link independently of the form result.
-        val saved = result.data?.getIntegerArrayListExtra(Settings.EXTRA_WIFI_NETWORK_RESULT_LIST)?.singleOrNull()
-        if (result.resultCode == RESULT_OK) {
-            if (saved == Settings.ADD_WIFI_RESULT_ADD_OR_UPDATE_FAILED) {
-                Toast.makeText(this, R.string.wifi_system_save_failed, Toast.LENGTH_LONG).show()
-            } else if (!alreadyOnNetwork(BridgeSettings.ssid(this))) {
+        val outcome = try {
+            WifiSaveResult.from(result.resultCode,
+                result.data?.getIntegerArrayListExtra(Settings.EXTRA_WIFI_NETWORK_RESULT_LIST))
+        } catch (_: RuntimeException) {
+            // Malformed OEM extras must not crash setup or be recorded as success.
+            WifiSaveResult.UNEXPECTED
+        }
+        val joined = alreadyOnNetwork(BridgeSettings.ssid(this))
+        wifiEvent("Car Wi-Fi save · ${outcome.diagnostic} · joined=$joined")
+        when (outcome) {
+            WifiSaveResult.SAVED, WifiSaveResult.ALREADY_EXISTS -> if (!joined) {
                 joinInCarSettings()
                 return@registerForActivityResult
             }
+            WifiSaveResult.FAILED -> Toast.makeText(this, R.string.wifi_system_save_failed, Toast.LENGTH_LONG).show()
+            WifiSaveResult.MISSING, WifiSaveResult.UNEXPECTED -> if (!joined) {
+                Toast.makeText(this, R.string.wifi_join_manually, Toast.LENGTH_LONG).show()
+            }
+            WifiSaveResult.CANCELED -> Unit
         }
-        finish()
+        finishWifiSetup()
     }
 
     private val notificationAccess = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -80,6 +93,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("pendingWifiSetup", pendingWifiSetup.name)
+        outState.putLong("wifiSetupLease", wifiSetupLease)
         if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) {
             outState.putBoolean("wifiDiagnostics", wifiDiagnostics?.isShowing == true)
         }
@@ -95,6 +109,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingWifiSetup = savedInstanceState?.getString("pendingWifiSetup")?.let(WifiSetup::valueOf) ?: WifiSetup.CONNECT
+        wifiSetupLease = savedInstanceState?.getLong("wifiSetupLease") ?: 0L
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.root.keepClearOfSystemBars()
@@ -113,6 +128,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
         renderWifiProfile()
+        if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) lifecycleScope.launch(Dispatchers.IO) {
+            wifiEvent("Companion profile loaded · ${BridgeSettings.localWifiStatus(applicationContext)}")
+        }
         renderNavStatus()
         binding.navToggle.setOnCheckedChangeListener { _, checked ->
             if (renderingNavStatus) return@setOnCheckedChangeListener
@@ -202,10 +220,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (!isChangingConfigurations) endWifiSetup()
         wifiDiagnostics?.dismiss()
         wifiEditor?.dialog?.dismiss()
         super.onDestroy()
     }
+
+    private fun wifiEvent(message: String) = WifiDebugLog.record(this, message)
 
     private fun editWifi(draft: Bundle? = null) {
         val fields = DialogBridgeWifiBinding.inflate(layoutInflater)
@@ -237,24 +258,31 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.wifi_setup_title)
             .setView(fields.root)
             .setPositiveButton(R.string.wifi_save, null)
-            .apply { if (savedSsid != null) setNeutralButton(R.string.wifi_add_to_car, null) }
+            .setNeutralButton(R.string.wifi_add_to_car, null)
             .setNegativeButton(android.R.string.cancel, null)
             .create()
         wifiEditor = WifiEditor(dialog, fields)
+        wifiSetupLease = BridgeSettings.beginWifiSetup()
+        val editorLease = wifiSetupLease
         dialog.setOnDismissListener {
+            if (wifiSetupLease == editorLease && !isChangingConfigurations) endWifiSetup()
             fields.passphrase.text.clear()
             if (wifiEditor?.dialog === dialog) wifiEditor = null
         }
         dialog.show()
+        val save = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        val add = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
         fun applyProfile(forceAdd: Boolean) {
             val host = fields.hostInput.text.toString().trim()
             val ssid = fields.ssid.text.toString()
-            if (!forceAdd && host.isEmpty() && ssid.isNotEmpty() && savedHost == null) {
+            if (host.isEmpty() && ssid.isNotEmpty()) {
+                wifiEvent("Companion save blocked · named profile missing host")
                 fields.hostInput.error = getString(R.string.wifi_missing_host)
                 fields.hostInput.requestFocus()
                 return
             }
             if (!Charsets.UTF_8.newEncoder().canEncode(ssid) || ssid.toByteArray(Charsets.UTF_8).size > 32) {
+                wifiEvent("Companion save blocked · invalid network name")
                 fields.ssid.error = getString(R.string.wifi_name_invalid)
                 return
             }
@@ -266,46 +294,81 @@ class MainActivity : AppCompatActivity() {
             if (passphrase != null && !keepPassword &&
                 (passphrase.length !in 8..63 || passphrase.any { it.code !in 32..126 })
             ) {
+                wifiEvent("Companion save blocked · invalid Wi-Fi credential")
                 fields.passphrase.error = getString(R.string.wifi_password_invalid)
                 return
             }
-            try {
-                if (keepPassword) BridgeSettings.setHost(this, host)
-                else BridgeSettings.setConnection(this, host, ssid, passphrase)
-            } catch (_: Exception) {
-                fields.passphrase.error = getString(R.string.wifi_save_failed)
-                return
-            }
-            dialog.dismiss()
-            renderWifiProfile()
             val setup = when {
                 ssid.isEmpty() -> WifiSetup.CONNECT
                 forceAdd -> WifiSetup.ADD
-                ssid != savedSsid -> WifiSetup.ADD_IF_NEEDED
+                ssid != savedSsid -> WifiSetup.ADD // A temporary connection is not proof of a saved profile.
                 keepPassword || (!requiresPassword && !savedPassword) -> WifiSetup.CONNECT
                 else -> WifiSetup.ADD // Replace the saved security settings or password.
             }
-            connectBridge(setup)
+            save.isEnabled = false
+            add.isEnabled = false
+            wifiEvent("Companion save · $setup · reuse credential=$keepPassword")
+            lifecycleScope.launch {
+                val failure = withContext(Dispatchers.IO) {
+                    try {
+                        BridgeSettings.saveWifi(applicationContext, host, ssid, passphrase, keepPassword)
+                        wifiEvent("Companion profile committed · ${BridgeSettings.localWifiStatus(applicationContext)}")
+                        null
+                    } catch (_: GeneralSecurityException) {
+                        wifiEvent("Companion save failed · credential unavailable")
+                        if (keepPassword) R.string.wifi_credential_error else R.string.wifi_save_failed
+                    } catch (_: Exception) {
+                        wifiEvent("Companion save failed · write or read-back")
+                        R.string.wifi_save_failed
+                    }
+                }
+                if (!dialog.isShowing || isFinishing) return@launch
+                if (failure != null) {
+                    save.isEnabled = true
+                    add.isEnabled = fields.ssid.text.isNotEmpty()
+                    if (requiresPassword) fields.passphrase.error = getString(failure)
+                    else Toast.makeText(this@MainActivity, failure, Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                dialog.dismiss()
+                renderWifiProfile()
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) connectBridge(setup)
+                else wifiEvent("Companion profile saved · setup no longer visible")
+            }
         }
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { applyProfile(forceAdd = false) }
-        if (savedSsid != null) {
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { applyProfile(forceAdd = true) }
-        }
+        save.setOnClickListener { applyProfile(forceAdd = false) }
+        add.isEnabled = fields.ssid.text.isNotEmpty()
+        fields.ssid.doAfterTextChanged { add.isEnabled = save.isEnabled && !it.isNullOrEmpty() }
+        add.setOnClickListener { applyProfile(forceAdd = true) }
+    }
+
+    private fun endWifiSetup() {
+        BridgeSettings.endWifiSetup(wifiSetupLease)
+        wifiSetupLease = 0L
+    }
+
+    private fun finishWifiSetup() {
+        endWifiSetup()
+        if (BridgeSettings.host(this) != null) BridgeService.connect(this)
+        finish()
     }
 
     private fun connectBridge(setup: WifiSetup) {
         pendingWifiSetup = setup
+        wifiSetupLease = BridgeSettings.beginWifiSetup()
         BridgeService.connect(this)
         if (setup == WifiSetup.CONNECT && BridgeSettings.host(this) == null) {
-            finish()
+            wifiEvent("Car Wi-Fi save skipped · no Pi host")
+            finishWifiSetup()
             return
         }
         continueWifiSetup()
     }
 
     private fun afterWifiAccess(granted: Boolean) {
+        wifiEvent("Wi-Fi setup permission or location returned · ready=$granted")
         if (!granted) {
-            finish()
+            finishWifiSetup()
             return
         }
         if (BridgeWifi.canReadSsid(this) && BridgeWifi.locationEnabled(this)) BridgeService.connect(this)
@@ -315,20 +378,28 @@ class MainActivity : AppCompatActivity() {
     private fun continueWifiSetup(returnedFromWifiSettings: Boolean = false) {
         val ssid = BridgeSettings.ssid(this)
         if (ssid != null && (!BridgeWifi.canReadSsid(this) || !BridgeWifi.locationEnabled(this))) {
+            wifiEvent("Wi-Fi setup waiting · permission=${BridgeWifi.canReadSsid(this)} · location=${BridgeWifi.locationEnabled(this)}")
             checkWifiAccess()
             return
         }
         if (!wifiEnabled()) {
-            if (returnedFromWifiSettings) finish() else openWifiSettings()
+            wifiEvent("Wi-Fi setup · radio still off")
+            if (returnedFromWifiSettings) finishWifiSetup() else openWifiSettings()
             return
         }
         val setup = pendingWifiSetup
         pendingWifiSetup = WifiSetup.CONNECT
         when {
             ssid != null && setup == WifiSetup.ADD -> saveNetworkInAndroid()
-            alreadyOnNetwork(ssid) -> finish()
-            ssid != null && setup == WifiSetup.ADD_IF_NEEDED -> saveNetworkInAndroid()
-            returnedFromWifiSettings -> finish()
+            alreadyOnNetwork(ssid) -> {
+                wifiEvent(if (returnedFromWifiSettings) "Returned from car settings · connection verified"
+                    else "Car Wi-Fi save skipped · already joined · persistence unconfirmed")
+                finishWifiSetup()
+            }
+            returnedFromWifiSettings -> {
+                wifiEvent("Returned from car settings · connection unconfirmed")
+                finishWifiSetup()
+            }
             else -> openWifiSettings()
         }
     }
@@ -350,8 +421,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveNetworkInAndroid() {
         val profile = try {
-            BridgeSettings.wifi(this) ?: return
+            BridgeSettings.wifi(this) ?: run {
+                endWifiSetup()
+                wifiEvent("Car Wi-Fi save skipped · no local named profile")
+                return
+            }
         } catch (_: GeneralSecurityException) {
+            endWifiSetup()
+            wifiEvent("Car Wi-Fi save blocked · credential unreadable")
             Toast.makeText(this, R.string.wifi_credential_error, Toast.LENGTH_LONG).show()
             return
         }
@@ -361,12 +438,21 @@ class MainActivity : AppCompatActivity() {
             val intent = Intent(Settings.ACTION_WIFI_ADD_NETWORKS).putParcelableArrayListExtra(
                 Settings.EXTRA_WIFI_NETWORK_LIST, arrayListOf(builder.build())
             )
+            wifiEvent("Car Wi-Fi save requested · ACTION_WIFI_ADD_NETWORKS")
             saveNetwork.launch(intent)
         } catch (_: ActivityNotFoundException) {
+            wifiEvent("Car Wi-Fi save unavailable · settings app missing")
             joinInCarSettings()
         } catch (_: SecurityException) {
+            wifiEvent("Car Wi-Fi save unavailable · denied by system")
             joinInCarSettings()
         } catch (_: IllegalArgumentException) {
+            endWifiSetup()
+            wifiEvent("Car Wi-Fi save blocked · invalid network configuration")
+            Toast.makeText(this, R.string.wifi_system_save_failed, Toast.LENGTH_LONG).show()
+        } catch (_: IllegalStateException) {
+            endWifiSetup()
+            wifiEvent("Car Wi-Fi save blocked · system rejected launch")
             Toast.makeText(this, R.string.wifi_system_save_failed, Toast.LENGTH_LONG).show()
         }
     }
@@ -382,6 +468,7 @@ class MainActivity : AppCompatActivity() {
         if (!hasPreciseLocation() && (!settings.getBoolean("asked_precise_location", false) ||
                 shouldShowRequestPermissionRationale(fine))) {
             settings.edit { putBoolean("asked_precise_location", true) }
+            wifiEvent("Requesting precise location for Wi-Fi")
             preciseLocation.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, fine))
         } else if (!BridgeWifi.canReadSsid(this)) {
             val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
@@ -391,8 +478,8 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setMessage(message)
                 .setPositiveButton(R.string.wifi_app_settings) { _, _ -> openPermissionSettings(details) }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
-                .setOnCancelListener { finish() }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> finishWifiSetup() }
+                .setOnCancelListener { finishWifiSetup() }
                 .show()
         } else if (!BridgeWifi.locationEnabled(this)) {
             openPermissionSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
@@ -404,11 +491,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun openPermissionSettings(intent: Intent) {
         try {
-            if (intent.action == Settings.ACTION_LOCATION_SOURCE_SETTINGS) locationSettings.launch(intent)
-            else appPermissions.launch(intent)
+            if (intent.action == Settings.ACTION_LOCATION_SOURCE_SETTINGS) {
+                wifiEvent("Opening location settings")
+                locationSettings.launch(intent)
+            } else {
+                wifiEvent("Opening app permissions")
+                appPermissions.launch(intent)
+            }
         } catch (_: ActivityNotFoundException) {
+            endWifiSetup()
+            wifiEvent("Car permission settings unavailable")
             Toast.makeText(this, R.string.wifi_check_location_settings, Toast.LENGTH_LONG).show()
         } catch (_: SecurityException) {
+            endWifiSetup()
+            wifiEvent("Car permission settings unavailable")
             Toast.makeText(this, R.string.wifi_check_location_settings, Toast.LENGTH_LONG).show()
         }
     }
@@ -419,6 +515,12 @@ class MainActivity : AppCompatActivity() {
     private fun openWifiSettings() {
         for (action in listOf(Settings.Panel.ACTION_WIFI, Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_SETTINGS)) {
             try {
+                val screen = when (action) {
+                    Settings.Panel.ACTION_WIFI -> "Wi-Fi panel"
+                    Settings.ACTION_WIFI_SETTINGS -> "Wi-Fi settings"
+                    else -> "general settings"
+                }
+                wifiEvent("Opening car $screen")
                 wifiSettings.launch(Intent(action))
                 return
             } catch (_: ActivityNotFoundException) {
@@ -428,6 +530,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         pendingWifiSetup = WifiSetup.CONNECT
+        endWifiSetup()
+        wifiEvent("Car Wi-Fi settings unavailable")
         Toast.makeText(this, R.string.wifi_settings_missing, Toast.LENGTH_LONG).show()
     }
 

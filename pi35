@@ -275,6 +275,83 @@ def events():
                 yield stamp[0] + ' ' + event[0].strip()
 
 
+def reconnect():
+    """Retrospective evidence only. Never touch radio, service or raw payloads."""
+    rows = []
+    for line in events():
+        try:
+            stamp = dt.datetime.fromisoformat(line[:23].replace(',', '.'))
+        except ValueError:
+            continue
+        event = line[24:]
+        # A corrected Pi clock or a new process invalidates prior timing.
+        if event == 'Modern display initialized' or (rows and stamp < rows[-1][0]):
+            rows.clear()
+        rows.append((stamp, event))
+    if not rows:
+        print('No filtered events in app.log. Run after starting the Pi display.')
+        return
+
+    def when(stamp, since=None):
+        if stamp is None:
+            return 'not seen'
+        label = stamp.isoformat(sep=' ', timespec='milliseconds')
+        if stamp.date() == rows[0][0].date():
+            label = label[11:]
+        if since is not None:
+            label += f' (+{(stamp - since).total_seconds():.1f}s)'
+        return label
+
+    def hello(since=None):
+        for stamp, mode in tcp:
+            if since is None or stamp >= since:
+                return f'{when(stamp, since)} {mode}'
+        return 'not seen'
+
+    tcp, good = [], []
+    stale = closed = report = gap = missing = None
+    for stamp, event in rows:
+        if event == 'AAOS source marked stale':
+            stale = stamp
+        elif event == 'disconnected:':
+            closed = stamp
+        elif event.startswith('hello v=') or event == 'Wi-Fi navigation only':
+            tcp.append((stamp, 'telemetry' if event.startswith('hello v=') else 'nav-only'))
+        elif event.startswith('TEST35_BLE'):
+            if report and (stamp - report).total_seconds() > 8:
+                missing = (report, stamp)
+            report = stamp
+            # Both counters must be positive in the same reporting window.
+            if re.search(r'writes_ok=[1-9][0-9]* reads=[1-9]', event):
+                if gap and gap[2] is None:
+                    gap = (*gap[:2], stamp)
+                good.append(stamp)
+            elif good and (not gap or gap[2] is not None):
+                gap = (good[-1], stamp, None)
+
+    print('Pi app.log', rows[0][0].date(), when(rows[0][0]), 'to', when(rows[-1][0]))
+    print('TCP first hello:', hello())
+    if tcp:
+        print('TCP latest hello:', when(tcp[-1][0]), tcp[-1][1])
+    if closed:
+        # An old socket can close during replacement. This is not downtime.
+        print('TCP last socket close:', when(closed), 'next hello:', hello(closed))
+    print('BLE first OK:', when(good[0] if good else None),
+          'last OK:', when(good[-1] if good else None), 'last report:', when(report))
+    if gap:
+        before, loss, recovery = gap
+        print('BLE latest gap: prior OK:', when(before), 'first incomplete:', when(loss),
+              'next OK:', when(recovery, loss))
+    if missing:
+        print('BLE reporting gap:', when(missing[0]), 'to', when(missing[1]), '(unknown link state)')
+    print('AAOS last stale:', when(stale))
+    if stale:
+        print('First TCP hello after stale:', hello(stale))
+        print('First BLE OK after stale:', when(next((t for t in good if t >= stale), None), stale))
+    print('Pi clock only. Stale is a timeout, not reboot time. Socket close may be an old connection.')
+    print('BLE OK = writes + reads in one ~5s window. Logs cannot confirm UI delivery or current state.')
+
+
 def lab_rows():
     for path in (LAB.with_suffix('.jsonl.1'), LAB):
         if path.is_file() and not path.is_symlink():
@@ -351,15 +428,15 @@ def main(args):
     os.umask(0o077)
     actions = {'check': check, 'prep': prep, 'key': show_key, 'start': lambda: start(True),
                'wifi': lambda: start(False),
-               'restore': restore, 'pack': pack}
+               'restore': restore, 'pack': pack, 'reconnect': reconnect}
     if len(args) == 2 and args[0] == 'snap':
         snap(args[1])
     elif len(args) == 1 and args[0] in actions:
-        if args[0] != 'pack':
+        if args[0] not in ('pack', 'reconnect'):
             select_drop()
         actions[args[0]]()
     else:
-        raise RuntimeError('pi35 {check|prep|start|key|wifi|snap LABEL|pack|restore}')
+        raise RuntimeError('pi35 {check|prep|start|key|wifi|snap LABEL|reconnect|pack|restore}')
 
 
 if __name__ == '__main__':

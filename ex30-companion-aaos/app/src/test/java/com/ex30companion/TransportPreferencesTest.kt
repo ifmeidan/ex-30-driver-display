@@ -109,8 +109,7 @@ class TransportPreferencesTest {
     }
 
     @Test fun radioColdStartDoesNotConsumeScanRetries() {
-        assertEquals(2000L, bleRadioDelayMs(1))
-        assertTrue(bleRadioDelayMs(42) <= 15_000L)
-        assertTrue((1..10).all { bleRetryDelayMs(it) in 7000L..30_000L })
+        assertEquals(listOf(1000L, 2000L, 5000L, 10000L, 10000L), (1..5).map(::bleRadioDelayMs))
+        assertEquals(listOf(1000L, 2000L, 3000L, 5000L, 5000L), (1..5).map(::bleRetryDelayMs))
     }
 }

@@ -1,9 +1,11 @@
 package com.ex30companion
 
 import android.content.Context
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.annotation.WorkerThread
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -18,8 +20,20 @@ object BridgeSettings {
     private const val KEY_SSID = "pi_ssid"
     private const val KEY_PASSPHRASE = "pi_wpa2_encrypted"
     // A new password for the same SSID must invalidate an outstanding Android request.
-    var profileRevision = 0L
+    @Volatile var profileRevision = 0L
         private set
+    // Keep the system save/permission UI separate from automatic Pi consent.
+    // The lease lives only in this process and self-expires if an OEM never returns.
+    @Volatile private var setupUntil = 0L
+    internal fun beginWifiSetup(): Long {
+        setupUntil = SystemClock.elapsedRealtime() + 120_000L
+        return setupUntil
+    }
+    internal fun endWifiSetup(lease: Long) {
+        if (lease == setupUntil) setupUntil = 0L
+    }
+    internal fun isWifiSetupActive() = SystemClock.elapsedRealtime() < setupUntil
+
     // The older token-only opt-in did not authorize sharing Maps text or artwork.
     private const val KEY_NAV_ENABLED = "maps_presentation_enabled"
     private const val KEY_ALIAS = "ex30_bridge_wifi"
@@ -34,13 +48,6 @@ object BridgeSettings {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_HOST, null)
             ?.takeIf { it.isNotBlank() }
-
-    fun setHost(context: Context, host: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_HOST, host.trim())
-            .apply()
-    }
 
     fun ssid(context: Context): String? =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SSID, null)
@@ -67,20 +74,72 @@ object BridgeSettings {
         }
     }
 
-    fun setConnection(context: Context, host: String, ssid: String, passphrase: String?) {
-        val encrypted = passphrase?.let {
+    /**
+     * Local profile persistence and Android's saved networks are separate. Commit
+     * on a worker so the UI can distinguish a failed write from a later failure
+     * in the system network picker. Never downgrade a missing saved key to open.
+     */
+    @WorkerThread
+    @Synchronized
+    fun saveWifi(context: Context, host: String, ssid: String, passphrase: String?, keepPassword: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val previous = prefs.all
+        val expectedPassword = if (keepPassword) {
+            val saved = wifi(context)
+            if (saved == null || saved.ssid != ssid || saved.passphrase == null) {
+                throw GeneralSecurityException("Saved Wi-Fi credentials unavailable")
+            }
+            saved.passphrase
+        } else passphrase
+        val encrypted = if (keepPassword) previous[KEY_PASSPHRASE] as String else passphrase?.let {
             val cipher = Cipher.getInstance(CIPHER)
             cipher.init(Cipher.ENCRYPT_MODE, loadKey() ?: generateKey())
             cipher.updateAAD(ssid.toByteArray(Charsets.UTF_8))
             val data = cipher.doFinal(it.toByteArray(Charsets.UTF_8))
             Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + "." + Base64.encodeToString(data, Base64.NO_WRAP)
         }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_HOST, host.trim())
-            .putString(KEY_SSID, ssid.ifEmpty { null })
-            .putString(KEY_PASSPHRASE, encrypted)
-            .apply()
-        profileRevision++
+        val name = ssid.ifEmpty { null }
+        val address = host.trim().ifEmpty { null }
+        try {
+            val written = prefs.edit()
+                .putString(KEY_HOST, address)
+                .putString(KEY_SSID, name)
+                .putString(KEY_PASSPHRASE, encrypted)
+                .commit()
+            check(written)
+            val readBack = wifi(context)
+            check(this.host(context) == address && readBack?.ssid == name &&
+                readBack?.passphrase == expectedPassword)
+        } catch (failure: Exception) {
+            // Even an unsuccessful commit may have updated the in-memory map.
+            // Restore only these three keys, preserving transport and BLE changes.
+            val editor = prefs.edit()
+            for (key in listOf(KEY_HOST, KEY_SSID, KEY_PASSPHRASE)) {
+                editor.putString(key, previous[key] as? String)
+            }
+            editor.apply()
+            throw failure
+        }
+        if (previous[KEY_SSID] != name || previous[KEY_PASSPHRASE] != encrypted) profileRevision++
+    }
+
+    @WorkerThread
+    internal fun localWifiStatus(context: Context): String = try {
+        val host = if (host(context) == null) "host missing" else "host set"
+        val profile = try {
+            val wifi = wifi(context)
+            when {
+                wifi == null -> "no network name"
+                wifi.passphrase == null -> "open network"
+                else -> "protected · credential readable"
+            }
+        } catch (_: GeneralSecurityException) {
+            "protected · credential unreadable"
+        }
+        "$host · $profile"
+    } catch (_: RuntimeException) {
+        // Credential-protected preferences may be unavailable during AAOS startup.
+        "profile unavailable"
     }
 
     private fun loadKey(alias: String = KEY_ALIAS): SecretKey? =

@@ -34,7 +34,11 @@ class BridgeService : Service() {
     override fun onCreate() {
         super.onCreate()
         startForeground(NOTIFICATION_ID, buildNotification())
-        WifiDebugLog.record(this, "Bridge service started · build ${BuildConfig.VERSION_CODE}")
+        WifiDebugLog.wake(this)
+        WifiDebugLog.record(this, "Bridge service started · build ${BuildConfig.VERSION_CODE} · Android uptime ${android.os.SystemClock.elapsedRealtime() / 1000} s")
+        if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) scope.launch(Dispatchers.IO) {
+            WifiDebugLog.record(this@BridgeService, "Startup profile · ${BridgeSettings.localWifiStatus(this@BridgeService)}")
+        }
         val monitor = ParkedModeMonitor(this, scope)
         parkedMonitor = monitor
         carService = CarPropertyService(this).also { it.start() }
@@ -47,6 +51,7 @@ class BridgeService : Service() {
         scope.launch(Dispatchers.Main.immediate) {
             monitor.state.collect { st ->
                 if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) {
+                    if (st.parked) WifiDebugLog.sleep(this@BridgeService) else WifiDebugLog.wake(this@BridgeService)
                     val mode = if (st.parked) "asleep" else "awake"
                     WifiDebugLog.record(this@BridgeService, "Power monitor · $mode (${st.reason})")
                 }
@@ -95,6 +100,7 @@ class BridgeService : Service() {
 
     override fun onDestroy() {
         WifiDebugLog.record(this, "Bridge service stopping")
+        WifiDebugLog.sleep(this)
         parkedMonitor?.release()
         parkedMonitor = null
         scope.cancel()

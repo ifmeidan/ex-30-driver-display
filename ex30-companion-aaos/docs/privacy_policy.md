@@ -1,6 +1,6 @@
 # Privacy Policy — EX30 Companion
 
-**Last updated**: 9 December 2026
+**Last updated**: 23 December 2026
 
 EX30 Companion ("the app") is a free, open-source companion app for the
 Raspberry Pi EX30 driver display project. This policy describes what data the
@@ -47,8 +47,9 @@ Drivers upgrading from the token-only version must turn the switch on again to s
 
 ## What the app does with that data
 
-The app forwards the subscribed property values, in real time, **only to a
-local network address that the user types into the app's settings screen.**
+The app forwards the subscribed property values and display source settings
+over Wi-Fi, Bluetooth LE or both, as selected by the driver. The Pi can
+return battery measurements for the parked dashboard.
 The intended target is the user's own Raspberry Pi running the open-source
 [ex-30-driver-display](https://github.com/ifmeidan/ex-30-driver-display)
 software.
@@ -57,10 +58,12 @@ software.
 - The app refuses to send to internet addresses: before every connection
   attempt it checks that the configured destination resolves to a
   private-range (local network) address, and does nothing otherwise.
-- The transport is plain TCP on port 7878 (line-delimited JSON).
+- Wi-Fi uses plain TCP on port 7878 (line-delimited JSON). Optional Maps
+  sharing uses this link. Bluetooth LE uses the configured Pi code to
+  authenticate and encrypt local exchanges.
 - No data is sent to any server operated by the app developer or any third
   party. The source code contains no analytics SDK, no ad SDK, no crash
-  reporter, and no telemetry of any kind.
+  reporter or remote usage tracking.
 - Vehicle telemetry and Maps guidance are processed in memory.
 
 The paired Raspberry Pi can record local vehicle telemetry over time. Its drive CSV includes the car's reported nominal and current usable battery capacities and their difference. Unavailable readings are left empty.
@@ -72,9 +75,7 @@ The paired Raspberry Pi can record local vehicle telemetry over time. Its drive 
   any vehicle write call appears in the source. See
   [`app/build.gradle.kts`](https://github.com/ifmeidan/ex-30-driver-display/blob/main/ex30-companion-aaos/app/build.gradle.kts).
 - It does not send commands to any vehicle subsystem.
-- The Companion screen contains Wi-Fi settings and the Nav sharing switch.
-- It does not communicate with any internet service. The only network calls
-  are TCP connections to the user-supplied local address.
+- It does not communicate with any internet service. Its data links are local to the configured receiver.
 
 ## Permissions
 
@@ -91,10 +92,11 @@ purpose stated:
 | `android.car.permission.CAR_INFO` | Read nominal battery capacity for capacity history and fallback SoC. |
 | `android.permission.INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` | Check whether WiFi is enabled and open the bridge socket on WiFi to the user's local receiver. |
 | `android.permission.CHANGE_NETWORK_STATE` | Keep a Wi-Fi network available for the bridge. |
-| `android.permission.CHANGE_WIFI_STATE` | Request one Wi-Fi scan if the car has yet to join the configured Pi network 30 seconds after the bridge starts or wakes. Android handles the list of nearby networks and selects the network to join. |
+| `android.permission.CHANGE_WIFI_STATE` | Ask Android to connect to the configured Pi network. If missing, request scans starting at 30 seconds and then every 45 seconds while awake. Compare the network name and security locally and use matching access point addresses in memory. |
 | `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `ACCESS_BACKGROUND_LOCATION` *(optional, named Wi-Fi profiles)* | Android requires precise location access for the scan request and the connected network name. Companion compares that name with the configured Pi network, including while the activity is closed. It does not request geographic coordinates. |
 | `android.permission.FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `POST_NOTIFICATIONS` | Keep the bridge running while the app is in the background; show an ongoing notification so the user can see and stop it. |
 | `android.permission.RECEIVE_BOOT_COMPLETED` | Restart the bridge automatically when the head unit boots, so the display works without opening the app each trip. |
+| `BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT` *(optional)* | Find the configured Pi service and exchange vehicle and battery data. The app does not manage phone pairing or audio profiles. |
 | Notification Access *(optional, user-granted in Settings)* | Lets Companion receive notifications from Android and read eligible Maps guidance while sharing is enabled. The service requires Android's `BIND_NOTIFICATION_LISTENER_SERVICE` binding permission. |
 
 ## Data retention and deletion
@@ -108,8 +110,15 @@ and saving removes the app's copy. Clearing app storage or uninstalling the
 app removes its local settings. To remove the system's saved network, choose
 **Forget** in the head unit's Wi-Fi settings.
 
+The app stores the selected transport and display sources locally. The
+optional Pi code is encrypted using Android Keystore and can be removed
+using **Forget code**. Local connection diagnostics keep up to 240 recent
+events including timing, signal strength, setup results and failure status.
+The diagnostic history excludes network names, addresses, codes, passwords,
+vehicle measurements and navigation content. Clearing app storage deletes it.
+
 The app keeps vehicle telemetry and navigation cues in memory for forwarding
-to the user-supplied local address. The app does not record navigation history. Clearing app storage or uninstalling also removes local field history saved by older versions.
+to the user-configured receiver. The app does not record navigation history. Clearing app storage or uninstalling also removes local field history saved by older versions.
 
 ## Children
 

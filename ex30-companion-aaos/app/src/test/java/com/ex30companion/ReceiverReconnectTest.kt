@@ -17,13 +17,13 @@ import java.net.ServerSocket
 import java.net.Socket
 
 class ReceiverReconnectTest {
-    @Test fun receiverRetryDelayResetsAfterAConnectionAndCapsAtThirtySeconds() {
+    @Test fun receiverRetryDelayResetsAfterAConnectionAndCapsAtFiveSeconds() {
         assertEquals(1_000L, receiverRetryDelayMs(0))
         assertEquals(
-            listOf(2_000L, 5_000L, 10_000L, 20_000L, 30_000L, 30_000L),
+            listOf(2_000L, 3_000L, 5_000L, 5_000L, 5_000L, 5_000L),
             (1..6).map(::receiverRetryDelayMs),
         )
-        assertEquals(30_000L, receiverRetryDelayMs(100))
+        assertEquals(5_000L, receiverRetryDelayMs(100))
     }
 
     @Test(timeout = 5000) fun lateListenerAndPeerDisconnectRecoverOnTheSameAddress() = runBlocking {

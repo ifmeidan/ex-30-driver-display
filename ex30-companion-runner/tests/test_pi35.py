@@ -213,3 +213,80 @@ def test_no_drop_in_probe_at_load_or_snap(monkeypatch, tmp_path):
                                     MARKS=tmp_path / 'marks', APP=tmp_path / 'app', LAB=tmp_path / 'lab')
     mod['snap']('wifi')
     assert json.loads((tmp_path / 'marks').read_text())['test_active']
+
+
+def ble_report(writes, reads):
+    return f'TEST35_BLE challenges=6 writes_ok={writes} reads={reads} rejected=0 mtu=517'
+
+
+def test_reconnect_retrospective_is_passive_and_private(tool, capsys):
+    def unexpected(*args):
+        pytest.fail('must not probe any services or hardware')
+
+    tool.scope.update(select_drop=unexpected, run=unexpected, out=unexpected, prop=unexpected)
+    tool.APP.write_text(
+        '2026-12-22 23:36:43,377 [bridge] INFO: hello v=1.0.14 schema=1 fields=17\n'
+        f'2026-12-22 23:37:55,000 [ble] INFO: {ble_report(5, 5)}\n'
+        f'2026-12-22 23:38:00,000 [ble] INFO: {ble_report(1, 0)}\n'
+        f'2026-12-22 23:38:05,000 [ble] INFO: {ble_report(0, 2)}\n'
+        '2026-12-22 23:38:07,110 [bridge] INFO: AAOS source marked stale\n'
+        '2026-12-22 23:38:44,591 [bridge] INFO: connected: SECRET\n'
+        '2026-12-22 23:38:44,592 [bridge] INFO: disconnected: SECRET\n'
+        '2026-12-22 23:38:44,598 [bridge] INFO: hello v=1.0.14-internal.1 schema=1 fields=17\n'
+        f'2026-12-22 23:41:58,810 [ble] INFO: {ble_report(0, 0)}\n'
+        f'2026-12-22 23:42:03,813 [ble] INFO: {ble_report(3, 3)}\n'
+        f'2026-12-22 23:42:08,813 [ble] INFO: {ble_report(4, 4)}\n'
+        '2026-12-22 23:43:00,000 [bridge] INFO: Wi-Fi navigation only\n')
+    tool.main(['reconnect'])
+    result = capsys.readouterr().out
+    assert 'SECRET' not in result and not tool.MARKS.exists()
+    assert 'TCP latest hello: 23:43:00.000 nav-only' in result
+    assert 'TCP last socket close: 23:38:44.592 next hello: 23:38:44.598' in result
+    assert 'First TCP hello after stale: 23:38:44.598 (+37.5s) telemetry' in result
+    assert 'First BLE OK after stale: 23:42:03.813 (+236.7s)' in result
+    assert 'BLE first OK: 23:37:55.000 last OK: 23:42:08.813' in result
+    assert 'first incomplete: 23:38:00.000 next OK: 23:42:03.813 (+243.8s)' in result
+    assert 'unknown link state' in result
+
+
+def test_reconnect_latest_loss_still_open(tool, capsys):
+    tool.APP.write_text(
+        '2026-12-22 23:59:45,000 AAOS source marked stale\n'
+        '2026-12-22 23:59:46,000 Wi-Fi navigation only\n'
+        f'2026-12-22 23:59:50,000 {ble_report(1, 1)}\n'
+        f'2026-12-22 23:59:55,000 {ble_report(0, 1)}\n'
+        '2026-12-22 23:59:59,000 AAOS source marked stale\n'
+        '2026-12-23 00:00:00,000 connected: peer\n'
+        f'2026-12-23 00:00:00,000 {ble_report(1, 0)}\n')
+    tool.reconnect()
+    result = capsys.readouterr().out
+    assert 'First TCP hello after stale: not seen' in result
+    assert 'First BLE OK after stale: not seen' in result
+    assert 'first incomplete: 23:59:55.000 next OK: not seen' in result
+    assert 'BLE reporting gap' not in result
+    with tool.APP.open('a') as stream:
+        print('2026-12-23 00:00:03,000 Wi-Fi navigation only', file=stream)
+        print('2026-12-23 00:00:05,000', ble_report(12, 12), file=stream)
+    tool.reconnect()
+    result = capsys.readouterr().out
+    assert 'First TCP hello after stale: 2026-12-23 00:00:03.000 (+4.0s) nav-only' in result
+    assert 'First BLE OK after stale: 2026-12-23 00:00:05.000 (+6.0s)' in result
+
+
+@pytest.mark.parametrize('boundary', ['12:12:00,000 Modern display initialized',
+                                      '11:11:00,000 BLE battery service advertising'])
+def test_reconnect_does_not_cross_restart_or_clock_reset(tool, capsys, boundary):
+    tool.reconnect()
+    assert 'No filtered events' in capsys.readouterr().out
+    tool.APP.write_text(
+        '2026-12-22 12:00:00,000 Wi-Fi navigation only\n'
+        f'2026-12-22 12:00:01,000 {ble_report(2, 2)}\n'
+        '2026-12-22 12:00:02,000 AAOS source marked stale\n'
+        f'2026-12-22 {boundary}\n'
+        '2026-99-99 12:30:00,000 AAOS source marked stale\n'
+        f'2026-12-22 12:32:00,000 {ble_report(0, 0)}\n')
+    tool.reconnect()
+    result = capsys.readouterr().out
+    assert 'TCP first hello: not seen' in result
+    assert 'BLE first OK: not seen' in result
+    assert 'AAOS last stale: not seen' in result

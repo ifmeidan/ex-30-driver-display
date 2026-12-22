@@ -12,9 +12,11 @@ class BootReceiver : BroadcastReceiver() {
         // for BOOT_COMPLETED so the service can read the profile before starting any link.
         val unlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
         if (!shouldStartBridgeAtBoot(intent.action, unlocked)) return
+        WifiDebugLog.record(context, "AAOS boot event · Android uptime ${android.os.SystemClock.elapsedRealtime() / 1000} s")
         try {
             BridgeService.start(context)
-        } catch (_: RuntimeException) {
+        } catch (error: RuntimeException) {
+            WifiDebugLog.record(context, "Boot service start failed · ${error.javaClass.simpleName}")
             // A head unit can disallow foreground starts during boot. The host also starts it.
         }
     }

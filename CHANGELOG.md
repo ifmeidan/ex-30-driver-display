@@ -6,6 +6,12 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
+### Companion 1.0.16 (build 38) · internal candidate
+
+- Request the saved Pi network on startup and link loss. While disconnected, schedule an app scan at 30 seconds and every 45 seconds after that, subject to Android throttling. Keep the current request alive during scans.
+- Report local profile persistence, Android save results and internet validation separately. The connection diagnostics show first TCP hello and authenticated BLE data times relative to the same wake.
+- Shorten BLE retries, limit scan starts across service restarts and keep the phone’s Bluetooth profiles untouched. On the Pi, `pi35 reconnect` summarizes both links from filtered events.
+
 ### Companion 1.0.15 (build 37) · internal candidate
 
 - Choose Wi-Fi, Bluetooth LE or both for vehicle readings and battery data. Maps sharing uses Wi-Fi independently.

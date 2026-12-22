@@ -1,145 +1,167 @@
 package com.ex30companion
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
-import org.junit.Assert.assertTrue
+import org.junit.Assert.*
 import org.junit.Test
+import java.util.PriorityQueue
 
 class PiReconnectTest {
-    private val pi = PiAccessPoint("ba:27:eb:12:34:56", "[ESS]", 1_000L, -40)
-    private var pending: Runnable? = null
-    private var delayMs = 0L
-    private var scans = 0
-    private var accepted = true
-    private val requests = mutableListOf<PiAccessPoint>()
+    private data class Task(val at: Long, val job: Runnable)
+    private val pending = PriorityQueue<Task>(compareBy { it.at })
+    private var now = 0L
+    private val scans = mutableListOf<Long>()
+    private val attempts = mutableListOf<Pair<Long, PiAccessPoint?>>()
+    private var result = PiReconnect.Result.SUBMITTED
     private val loop = PiReconnect(
-        schedule = { task, delay ->
-            assertNull("Overlapping timers", pending)
-            pending = task
-            delayMs = delay
-        },
-        remove = { task -> assertSame(pending, task); pending = null },
-        scan = { scans++ },
-        request = { requests.add(it); accepted },
+        schedule = { task, delay -> pending.add(Task(now + delay, task)) },
+        remove = { task -> pending.removeIf { it.job === task } },
+        scan = { scans.add(now) },
+        request = { attempts.add(now to it); result },
         log = {},
+        nowMs = { now },
     )
 
-    private fun fire(expectedMs: Long) {
-        val task = checkNotNull(pending)
-        assertEquals(expectedMs, delayMs)
-        pending = null
-        task.run()
-    }
-
-    @Test fun repeatedStartKeepsOneTimerAndUnansweredScansBackOff() {
-        loop.start(30_000L)
-        val initial = pending
-        loop.start(0L)
-        assertSame(initial, pending)
-        for (wait in listOf(30_000L, 45_000L, 90_000L, 180_000L, 300_000L, 300_000L)) fire(wait)
-        initial!!.run()
-        assertEquals(6, scans)
-        assertTrue(requests.isEmpty())
-    }
-
-    @Test fun delayedResultThenAutoJoinCancelsRetryAndGraceUntilLinkLoss() {
-        loop.start(30_000L)
-        fire(30_000L)
-        val retry = pending!!
-        loop.found(pi)
-        val grace = pending!!
-        assertEquals(5_000L, delayMs)
-        loop.associationChanged(true)
-        loop.found(pi)
-        loop.start(0L)
-        assertNull(pending)
-        loop.associationChanged(false)
-        retry.run()
-        grace.run()
-        assertTrue(requests.isEmpty())
-        assertEquals(1, scans)
-        fire(10_000L)
-        fire(45_000L)
-    }
-
-    @Test fun passiveMatchDoesNotExtendGraceOrDuplicateAnOutstandingRequest() {
-        loop.start(30_000L)
-        val initial = pending!!
-        loop.found(pi)
-        val grace = pending
-        loop.found(pi)
-        assertSame(grace, pending)
-        initial.run()
-        assertEquals(0, scans)
-        fire(5_000L)
-        loop.found(pi)
-        loop.start(0L)
-        assertFalse(loop.lookingForPi)
-        assertNull(pending)
-        assertEquals(listOf(pi), requests)
-        loop.requestEnded(lost = false)
-        loop.requestEnded(lost = false)
-        fire(45_000L)
-    }
-
-    @Test fun requestSubmissionFailureReturnsToDiscovery() {
-        accepted = false
-        loop.start(30_000L)
-        loop.found(pi)
-        fire(5_000L)
-        assertTrue(loop.lookingForPi)
-        fire(45_000L)
-        assertEquals(1, scans)
-    }
-
-    @Test fun exactLinkLossRestartsOnceInEitherCallbackOrder() {
-        loop.start(30_000L)
-        for (observerFirst in listOf(true, false)) {
-            loop.found(pi)
-            fire(5_000L)
-            loop.associationChanged(true)
-            if (observerFirst) loop.associationChanged(false) else loop.requestEnded(lost = true)
-            assertNull(pending)
-            if (observerFirst) loop.requestEnded(lost = true) else loop.associationChanged(false)
-            fire(10_000L)
+    private fun to(at: Long) {
+        while (pending.isNotEmpty() && pending.first().at <= at) {
+            val task = pending.remove()
+            now = task.at
+            task.job.run()
         }
-        assertEquals(2, scans)
-        assertEquals(2, requests.size)
+        now = at
     }
 
-    @Test fun returnToParkReplacesSlowScanAndNeverInterruptsPendingConsent() {
-        loop.start(30_000L)
-        fire(30_000L)
-        val stale = pending!!
-        loop.resumeDiscovery()
-        stale.run()
-        fire(2_000L)
-        loop.found(pi)
-        loop.resumeDiscovery()
-        fire(5_000L)
-        loop.resumeDiscovery()
-        assertNull(pending)
-        assertEquals(2, scans)
-        loop.requestEnded(lost = false)
-        fire(45_000L)
-    }
+    private fun ap() = PiAccessPoint("ba:27:eb:12:34:56", "[ESS]", now * 1_000, -54)
 
-    @Test fun stopInvalidatesPendingWorkAndLateCallbacks() {
-        loop.start(30_000L)
-        loop.found(pi)
-        val grace = pending!!
-        loop.stop()
-        grace.run()
-        loop.start(0L)
-        loop.found(pi)
+    @Test fun savedRequestStartsImmediatelyAndPendingSelectionSurvivesPeriodicScans() {
+        loop.start()
+        loop.start(0)
+        to(250)
+        assertEquals(listOf(250L to null), attempts)
+        to(30_000)
+        loop.found(ap())
+        to(195_000)
+        assertEquals(listOf(30_000L,75_000L,120_000L,165_000L), scans)
+        assertEquals(1, attempts.size)
         loop.associationChanged(true)
+        assertTrue(pending.isEmpty())
+        to(445_000)
+        assertEquals(4, scans.size)
+    }
+
+    @Test fun initialAutoJoinCancelsPendingRequestAndBothTimers() {
+        loop.start()
+        to(100)
+        loop.associationChanged(true)
+        to(75_000)
+        assertTrue(attempts.isEmpty())
+        assertTrue(scans.isEmpty())
         loop.associationChanged(false)
-        loop.requestEnded(lost = true)
-        assertFalse(loop.lookingForPi)
-        assertNull(pending)
-        assertTrue(requests.isEmpty())
-        assertEquals(0, scans)
+        to(150_000)
+        assertEquals(listOf(75_250L), attempts.map { it.first })
+        assertEquals(listOf(105_000L, 150_000L), scans)
+    }
+
+    @Test fun firstFailureAndRepeatedFailuresNeverPauseUntilNextWake() {
+        result = PiReconnect.Result.FAILED
+        loop.start()
+        to(200_000)
+        assertEquals(listOf(250L,10_250L,30_250L,75_250L,120_250L,165_250L), attempts.map { it.first })
+        assertEquals(listOf(30_000L,75_000L,120_000L,165_000L), scans)
+    }
+
+    @Test fun freshScanCanAccelerateRetryWithoutAvoidingCooldown() {
+        loop.start()
+        to(2_000)
+        loop.requestEnded(lost = false)
+        to(4_000)
+        val seen = ap()
+        loop.found(seen)
+        to(11_999)
+        assertEquals(1,attempts.size)
+        to(12_000)
+        assertSame(seen,attempts.last().second)
+        loop.requestEnded(lost = false)
+        to(30_100)
+        loop.found(ap())
+        to(30_101)
+        assertEquals(30_100L, attempts.last().first)
+        to(75_000)
+        assertEquals(listOf(30_000L,75_000L), scans)
+    }
+
+    @Test fun newMatchAfterSeveralMissesDoesNotWaitForAnotherScheduledScan() {
+        result = PiReconnect.Result.FAILED
+        loop.start()
+        to(194_999)
+        result = PiReconnect.Result.SUBMITTED
+        val seen = ap()
+        loop.found(seen)
+        to(195_000)
+        assertSame(seen, attempts.last().second)
+        assertEquals(194_999L, attempts.last().first)
+        to(240_000)
+        assertEquals(7, attempts.size)
+    }
+
+    @Test fun staleScanAddressExpiresWhileRequestIsPending() {
+        loop.start()
+        to(1_500)
+        loop.found(ap())
+        to(45_000)
+        loop.requestEnded(lost = false)
+        to(55_000)
+        assertNull(attempts.last().second)
+    }
+
+    @Test fun leavingParkDefersPickerButKeepsScanCadence() {
+        result = PiReconnect.Result.DEFERRED
+        loop.start()
+        to(31_000)
+        loop.found(ap())
+        to(50_000)
+        assertEquals(1, attempts.size)
+        result = PiReconnect.Result.SUBMITTED
+        loop.resumeDiscovery()
+        to(50_001)
+        assertEquals(2, attempts.size)
+        loop.requestEnded(lost = false, waitForPark = true)
+        to(120_000)
+        assertEquals(2, attempts.size)
+        assertEquals(listOf(30_000L,75_000L,120_000L), scans)
+        loop.resumeDiscovery()
+        to(120_001)
+        assertEquals(3, attempts.size)
+    }
+
+    @Test fun disconnectRestartsTheSameScheduleInEitherCallbackOrder() {
+        loop.start()
+        to(1_000)
+        for (observerFirst in listOf(true, false)) {
+            loop.associationChanged(true)
+            val lost = now
+            if (observerFirst) loop.associationChanged(false) else loop.requestEnded(true)
+            if (observerFirst) loop.requestEnded(true) else loop.associationChanged(false)
+            to(lost + 300)
+            assertEquals(lost + 250L, attempts.last().first)
+            to(lost + 75_000L)
+            assertEquals(listOf(lost + 30_000L, lost + 75_000L), scans.takeLast(2))
+        }
+        assertEquals(3, attempts.size)
+        assertEquals(4, scans.size)
+    }
+
+    @Test fun sleepingOrChangingProfileInvalidatesLateCallbacks() {
+        loop.start()
+        val queued = pending.toList()
+        loop.stop()
+        queued.forEach { it.job.run() }
+        loop.start()
+        loop.resumeDiscovery()
+        loop.requestEnded(false)
+        loop.associationChanged(false)
+        loop.found(ap())
+        to(200_000)
+        assertTrue(scans.isEmpty())
+        assertTrue(attempts.isEmpty())
+        assertTrue(pending.isEmpty())
     }
 }

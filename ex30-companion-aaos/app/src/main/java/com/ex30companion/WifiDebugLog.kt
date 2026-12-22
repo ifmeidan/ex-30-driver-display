@@ -12,9 +12,9 @@ import java.util.Locale
 /** Local Wi-Fi diagnostics. Callers supply status text without network identifiers. */
 internal object WifiDebugLog {
     private const val HISTORY = "recent_events"
-    private const val MAX_EVENTS = 160
+    private const val MAX_EVENTS = 240
     private val timestamp = DateTimeFormatter.ofPattern("dd.MM HH:mm:ss.SSS", Locale.ROOT)
-    private var awakeSince: Long? = null
+    private val times = WakeMeasurements()
 
     private fun preferences(context: Context): SharedPreferences =
         context.applicationContext.createDeviceProtectedStorageContext()
@@ -22,16 +22,37 @@ internal object WifiDebugLog {
 
     @Synchronized
     fun wake(context: Context) {
-        if (!BuildConfig.WIFI_SCAN_DIAGNOSTICS) return
-        awakeSince = SystemClock.elapsedRealtime()
-        record(context, "Bridge awake · scan check at +30 s")
+        if (BuildConfig.WIFI_SCAN_DIAGNOSTICS && times.wake(SystemClock.elapsedRealtime())) {
+            record(context, "Bridge awake · measuring first Wi-Fi TCP and BLE data")
+        }
     }
 
     @Synchronized
     fun sleep(context: Context) {
+        if (BuildConfig.WIFI_SCAN_DIAGNOSTICS && times.awake) {
+            record(context, "Bridge inactive · connection timers stopped")
+            times.sleep()
+        }
+    }
+
+    @Synchronized
+    fun bleConnected(context: Context) {
         if (!BuildConfig.WIFI_SCAN_DIAGNOSTICS) return
-        record(context, "Bridge asleep · pending timers cleared")
-        awakeSince = null
+        times.ble(SystemClock.elapsedRealtime())?.let { record(context, "BLE first data after wake · $it ms") }
+    }
+
+    @Synchronized
+    fun tcpConnected(context: Context) {
+        if (!BuildConfig.WIFI_SCAN_DIAGNOSTICS) return
+        val first = times.tcp(SystemClock.elapsedRealtime())
+        val suffix = first?.let { " · first after wake $it ms" }.orEmpty()
+        record(context, "Pi TCP connected and hello sent$suffix")
+    }
+
+    @Synchronized
+    private fun summary(context: Context): String {
+        fun display(ms: Long?) = ms?.let { "$it ms" } ?: "—"
+        return context.getString(R.string.diagnostics_times, display(times.tcpMs), display(times.bleMs))
     }
 
     @Synchronized
@@ -39,7 +60,7 @@ internal object WifiDebugLog {
         if (!BuildConfig.WIFI_SCAN_DIAGNOSTICS) return
         val prefs = preferences(context)
         val previous = prefs.getString(HISTORY, "").orEmpty()
-        val offset = awakeSince?.let { "  +${(SystemClock.elapsedRealtime() - it) / 1_000}s" }.orEmpty()
+        val offset = times.elapsed(SystemClock.elapsedRealtime())?.let { "  +${it / 1_000}s" }.orEmpty()
         val entry = "${LocalDateTime.now().format(timestamp)}$offset  $message"
         val recent = previous.lineSequence().filter { it.isNotEmpty() }.take(MAX_EVENTS - 1)
         prefs.edit { putString(HISTORY, (sequenceOf(entry) + recent).joinToString("\n")) }
@@ -51,7 +72,7 @@ internal object WifiDebugLog {
             val history = prefs.getString(HISTORY, "").orEmpty()
             if (history.isEmpty()) return context.getString(R.string.wifi_diagnostics_empty)
             return context.getString(R.string.wifi_diagnostics_order, BuildConfig.VERSION_CODE) +
-                "\n\n" + history.replace("\n", "\n\n")
+                "\n" + summary(context) + "\n\n" + history.replace("\n", "\n\n")
         }
         val dialog = AlertDialog.Builder(context)
             .setTitle(R.string.wifi_diagnostics_title)
@@ -74,4 +95,28 @@ internal object WifiDebugLog {
         dialog.show()
         return dialog
     }
+}
+
+/** The common start is service startup or an actual sleep-to-awake transition.
+ * Changing transport preferences or opening Settings must not reset either time. */
+internal class WakeMeasurements {
+    private var start: Long? = null
+    val awake get() = start != null
+    var tcpMs: Long? = null
+        private set
+    var bleMs: Long? = null
+        private set
+
+    fun wake(now: Long): Boolean {
+        if (awake) return false
+        start = now
+        tcpMs = null
+        bleMs = null
+        return true
+    }
+
+    fun sleep() { start = null }
+    fun elapsed(now: Long) = start?.let { now - it }
+    fun tcp(now: Long): Long? = if (tcpMs != null) null else elapsed(now)?.also { tcpMs = it }
+    fun ble(now: Long): Long? = if (bleMs != null) null else elapsed(now)?.also { bleMs = it }
 }
