@@ -1,4 +1,6 @@
-# EX30 · Build 35 araç testi
+# EX30 · 1.0.14 (36) araç testi
+
+AAOS sürümü 1.0.14, derleme 36. Pi tarafındaki pi35 komutları ve ex30-35 klasörü aynı kaldı.
 
 **Telefon erişim noktası · Termius · AAOS**
 
@@ -59,9 +61,9 @@ git clone --depth 1 --single-branch --branch feat/aaos-battery-lab-ble https://g
 
 Telefonun normal şekilde araca otomatik bağlanmasını bekle. Bluetooth üzerinden bir müzik parçası çal. Mümkünse kısa, normal bir telefon görüşmesi yapıp sesi araçtan duyduğunu kontrol et. **Not 03** — Telefon modeli, işletim sistemi, araç yazılım sürümü, müzik ve görüşme sonucu. Telefon numarası, rehber veya bildirim fotoğrafı gerekmiyor.
 
-AAOS’ta **EX30 Companion → Ekranı ayarla → Wi-Fi tanılama** aç. Üstte **Derleme 35** görünmeli. Araç başlatıcısı İngilizceyse **Set up display** ve **Battery** adlarını görebilirsin. 34 görünüyorsa güncelleme henüz cihaza ulaşmamış. Companion’ın önceki Pi adresi, Wi-Fi ağ adı ve varsa Haritalar ayarını kendin için not et. Profil değişince eski parolayı yeniden girmen gerekebilir.
+AAOS’ta **EX30 Companion → Ekranı ayarla → Wi-Fi tanılama** aç. Üstte **Derleme 36** görünmeli. Araç başlatıcısı İngilizceyse **Set up display** ve **Battery** adlarını görebilirsin. 34 veya 35 görünüyorsa güncelleme henüz cihaza ulaşmamış. Companion’ın önceki Pi adresi, Wi-Fi ağ adı ve varsa Haritalar ayarını kendin için not et. Profil değişince eski parolayı yeniden girmen gerekebilir.
 
-**Foto 03** — Derleme 35 yazısı ve en yeni Wi-Fi olayları. BLE daha önce kaydedilmişse ilk Wi-Fi denemesinden önce yalnızca Companion’daki **Kapat ve unut** seçeneğini kullan.
+**Foto 03** — Derleme 36 yazısı ve en yeni Wi-Fi olayları. BLE daha önce kaydedilmişse ilk Wi-Fi denemesinden önce yalnızca Companion’daki **Kapat ve unut** seçeneğini kullan.
 
 ## 04 · Geçici gösterge servisini başlat
 
@@ -188,7 +190,7 @@ sleep 45
 - `Bridge asleep` ardından `Bridge awake` gerçek uyku ve uyanış döngüsünü destekler. `Service already running · wake timer unchanged` tek başına yeni uyanış sayılmaz.
 - Uyanışta kayıtlı ağ yoksa ilk planlı tarama **+30 saniye** civarında. `startScan accepted` Android’in talebi kabul ettiğini gösterir. Sistem ağı daha önce bulabilir.
 - `Pi AP matched` sonrası otomatik katılım için **5 saniye** beklenir. `Exact Pi request submitted` hedefli bağlantı girişimi, `verified route held` ağ doğrulamasıdır. Hedefli istek **45 saniye** içinde sonuçlanmayabilir. Ret, hata ve zaman aşımı aynı satıra düşebilir.
-- `Pi TCP connected and hello sent` uygulama bağlantısıdır. Pi’deki `hello v=1.0.14-internal.1` ve dolu Wi-Fi dönüşüyle karşılaştır. Otomatik katılım hızlıysa hedefli istek satırlarının çıkmaması normaldir. Sonucu “otomatik katılım başarılı, hedefli yol denenmedi” yaz.
+- `Pi TCP connected and hello sent` uygulama bağlantısıdır. Pi’deki `hello v=1.0.14` ve dolu Wi-Fi dönüşüyle karşılaştır. Otomatik katılım hızlıysa hedefli istek satırlarının çıkmaması normaldir. Sonucu “otomatik katılım başarılı, hedefli yol denenmedi” yaz.
 
 **İkinci tur, gerekirse** — Sadece araç tarafında test ağı için otomatik katılımı kısa süre kapatabiliyorsan bunu yap. Telefonun erişim noktasına dokunma. P’de araç Wi-Fi’sini kapatıp yeniden aç. Ağ kaybı sonrası keşif yaklaşık 10 saniyede başlayabilir. Android ağ isteği gösterirse onayla. Yaklaşık 90 saniye sonra tanılama ekranını çek ve aşağıdaki komutu çalıştır. Otomatik katılımı eski haline getir. Bu bir bağlantı kaybı testidir, uyku turundan ayrı değerlendir.
 
@@ -247,7 +249,7 @@ Kesinti olduysa saat, süre, o anda açık ekran ve düzelme şekli =
 
 ## 13 · Sorun olursa
 
-**Günlükler yeterli mi?** İlk ayrım için evet. Pi, bağlantı kaynağını ve ek sorgu koşullarını gösterir. Beş saniyelik `writes_ok` doğrulanmış BLE yazmalarını, `reads` yanıt okuma başlangıçlarını sayar. Bir okumanın AAOS tarafından çözüldüğünü ekran fotoğrafıyla doğrula. `mtu=0` o aralıkta boyutun raporlanmadığı anlamına gelebilir. Build 35’te ayrı BLE olay geçmişi yok. Telefonun otomatik bağlanması, müzik veya çağrıdaki kesinti Pi’den kesin olarak gözlenemez. Bu yüzden olay saati ve deneyim notun önemli.
+**Günlükler yeterli mi?** İlk ayrım için evet. Pi, bağlantı kaynağını ve ek sorgu koşullarını gösterir. Beş saniyelik `writes_ok` doğrulanmış BLE yazmalarını, `reads` yanıt okuma başlangıçlarını sayar. Bir okumanın AAOS tarafından çözüldüğünü ekran fotoğrafıyla doğrula. `mtu=0` o aralıkta boyutun raporlanmadığı anlamına gelebilir. Build 36’da ayrı BLE olay geçmişi yok. Telefonun otomatik bağlanması, müzik veya çağrıdaki kesinti Pi’den kesin olarak gözlenemez. Bu yüzden olay saati ve deneyim notun önemli.
 
 - **Wi-Fi bağlı, veri yok** — 01’den güncel IPv4’ü kontrol et. Telefon bazı istemcilerin birbirine ulaşmasını engelliyor olabilir. Termius’un Pi’ye erişmesi AAOS’un da erişebildiğini kanıtlamaz. Ad ve konum izinleriyle sorun varsa ağ adını geçici boş bırakıp yalnızca Pi IP’siyle sistemin seçtiği Wi-Fi üzerinden dene. Hedefli testi yapmak için sonra ağ adını geri gir. TCP yine olmuyorsa kayıt al ve 08’deki BLE moduyla devam et.
 - **BLE bağlanmıyor** — Yakındaki cihazlar iznini ve `BLE battery service advertising` satırını kontrol et. Yanlış kod başka servis kimliği üretebildiğinden sürekli “Pi aranıyor” görülebilir. Pi kodunu özel ekranda yeniden karşılaştır. `challenges=0` ise Pi’ye GATT isteği ulaşmamış olabilir. `rejected>0` veya paket boyutu uyarısını not et. Pi ile araç arasında en az 247 bayt MTU beklenir. Telefonun eşleştirmesini değiştirme.
