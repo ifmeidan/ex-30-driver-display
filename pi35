@@ -8,6 +8,7 @@ from pathlib import Path
 import pwd
 import re
 import shutil
+import stat
 import subprocess as sp
 import sys
 import tempfile
@@ -25,8 +26,6 @@ UNIT = 'driver-display.service'
 # temporary command after zz-navigation.conf, leaving both nav files intact.
 DROP = Path('/run/systemd/system/driver-display.service.d/zzz-ex30-test35.conf')
 LEGACY_DROP = DROP.with_name('99-ex30-test35.conf')
-if LEGACY_DROP.exists() and not DROP.exists():
-    DROP = LEGACY_DROP  # A test started by the previous helper must still be restorable.
 MARKER = '# EX30 internal 35 '
 LAB = LOG / 'battery_lab.jsonl'
 APP = LOG / 'app.log'
@@ -51,9 +50,40 @@ def prop(name):
     return out('systemctl', 'show', '--no-pager', UNIT, '-p', name, '--value')
 
 
+def runtime_file(path):
+    # sudo can inherit the private umask, leaving an existing /run directory
+    # accessible only to root. Never treat EACCES as proof of absence.
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        names = out('sudo', 'ls', '-1A', '--', path.parent).splitlines()
+        if path.name not in names:
+            return False
+        mode = int(out('sudo', 'stat', '--format=%f', '--', path), 16)
+    need(stat.S_ISREG(mode), 'Unexpected runtime entry. Refusing to follow a link.')
+    return True
+
+
+def runtime_text():
+    try:
+        return DROP.read_text()
+    except PermissionError:
+        return run('sudo', 'cat', '--', DROP, stdout=sp.PIPE).stdout
+
+
+def select_drop():
+    global DROP
+    # Only commands managing the service need to inspect these files.
+    if runtime_file(LEGACY_DROP):
+        need(not runtime_file(DROP), 'Two test overrides found. Check the service.')
+        DROP = LEGACY_DROP
+
+
 def base():
-    if DROP.exists():
-        lines = DROP.read_text().splitlines()
+    if runtime_file(DROP):
+        lines = runtime_text().splitlines()
         need(lines and lines[0].startswith(MARKER), 'Unknown drop-in. Do not overwrite.')
         parts = lines[0].removeprefix(MARKER).split()
         need(len(parts) == 3, 'Damaged runtime file. Check the service.')
@@ -106,7 +136,7 @@ def check():
         print(service, sp.run(['systemctl', 'is-active', service], text=True, stdout=sp.PIPE).stdout.strip())
     print('rfcomm0', Path('/dev/rfcomm0').exists(), 'free_MB', shutil.disk_usage(ROOT).free // 2**20)
     old, nav, python = paths()
-    print('original', old, 'nav flag', nav, 'temporary override', DROP.exists())
+    print('original', old, 'nav flag', nav, 'temporary override', runtime_file(DROP))
     run(python, '-c', 'import sys, PySide6, serial; print("Python",sys.version.split()[0],"Qt",PySide6.__version__)')
     print('CHECK OK · layout and imports only')
 
@@ -126,7 +156,7 @@ def probe(python, ble):
 def prep():
     old, nav, python = paths()
     probe(python, False)
-    need(not DROP.exists(), 'Restore before changing test dependencies.')
+    need(not runtime_file(DROP), 'Restore before changing test dependencies.')
     if not PKGS.exists():
         PKGS.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=PKGS.parent) as temp:
@@ -161,7 +191,7 @@ def config(old, nav, ble, screen):
 
 
 def restore():
-    if not DROP.exists():
+    if not runtime_file(DROP):
         print('No test override.', prop('ActiveState'), prop('WorkingDirectory'))
         return
     old, _ = base()
@@ -181,18 +211,18 @@ def start(ble, screen):
     need(Path('/dev/rfcomm0').exists(), 'rfcomm0 missing. Check rfcomm-bind first.')
     need(prop('ActiveState') == 'active', 'Check service first. If testing, run restore.')
     content = config(old, nav, ble, screen)
-    if DROP.exists() and DROP.read_text() == content and prop('WorkingDirectory') == str(RUN):
+    if runtime_file(DROP) and runtime_text() == content and prop('WorkingDirectory') == str(RUN):
         print('Test already active.')
         snap('boot')
         return
     LOG.mkdir(exist_ok=True)
     offset = APP.stat().st_size if APP.exists() else 0
     run('sudo', '-v')
-    run('sudo', 'mkdir', '-p', DROP.parent)
-    need(not DROP.is_symlink(), 'Unexpected drop-in link.')
+    run('sudo', 'mkdir', '-p', '-m', '0755', DROP.parent)
+    draft = DROP.with_suffix('.draft')
+    runtime_file(DROP)
+    runtime_file(draft)
     try:
-        draft = DROP.with_suffix('.draft')
-        need(not draft.is_symlink(), 'Unexpected staging link.')
         run('sudo', 'tee', draft, input=content, stdout=sp.DEVNULL)
         # The display user needs the original directory marker for restore.
         # Only the key file path, never the key itself, is in the unit.
@@ -262,7 +292,8 @@ def snap(phase):
     need(phase in PHASES, 'Labels: ' + ' '.join(PHASES))
     LOG.mkdir(exist_ok=True)
     current = prop('ActiveState')
-    active = current == 'active' and prop('WorkingDirectory') == str(RUN) and DROP.exists()
+    active = (current == 'active' and prop('WorkingDirectory') == str(RUN)
+              and str(RUN / 'main.py') in prop('ExecStart'))
     now = round(time.monotonic() * 1000)
     sockets = out('ss', '-Htn', 'state', 'established', '( sport = :7878 )') if shutil.which('ss') else None
     info = dict(phase=phase, unix_ms=round(time.time() * 1000), mono_ms=now,
@@ -320,6 +351,8 @@ def main(args):
     if len(args) == 2 and args[0] == 'snap':
         snap(args[1])
     elif len(args) == 1 and args[0] in actions:
+        if args[0] != 'pack':
+            select_drop()
         actions[args[0]]()
     else:
         raise RuntimeError('pi35 {check|prep|start|key|wifi|live|snap LABEL|pack|restore}')

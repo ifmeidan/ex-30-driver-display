@@ -125,3 +125,72 @@ def test_archive_excludes_credentials_and_raw_app_logs(tool, capsys):
         assert json.loads(z.read('marks.jsonl'))['phase'] == 'bg'
         assert len(z.read('battery_lab.jsonl').splitlines()) == 2
     assert 'SECRET' not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_private_runtime_directory(tool, monkeypatch, legacy):
+    # A previous invocation may have already created a root-only drop-in directory.
+    previous = tool.DROP.with_name('99-ex30-test35.conf')
+    selected = previous if legacy else tool.DROP
+    data = {}
+    real_stat, real_read = Path.lstat, Path.read_text
+
+    def lstat(path):
+        if path in (tool.DROP, previous):
+            raise PermissionError(path)
+        return real_stat(path)
+
+    def read(path, *args, **kw):
+        if path in (tool.DROP, previous):
+            raise PermissionError(path)
+        return real_read(path, *args, **kw)
+
+    def run(*args, **kw):
+        assert args[0] == 'sudo'
+        if args[1] == 'ls':
+            return types.SimpleNamespace(stdout='\n'.join(path.name for path in data))
+        if args[1] == 'stat':
+            assert args[-1] in data
+            return types.SimpleNamespace(stdout='81a4\n')
+        if args[1] == 'cat':
+            return types.SimpleNamespace(stdout=data[args[-1]])
+        if args[1] == 'unlink':
+            del data[args[-1]]
+            return
+        assert args[1] in ('-v', 'systemctl')
+
+    tool.scope.update(run=run, LEGACY_DROP=previous, time=types.SimpleNamespace(sleep=lambda _: None))
+    monkeypatch.setattr(Path, 'lstat', lstat)
+    monkeypatch.setattr(Path, 'read_text', read)
+    tool.select_drop()
+    assert tool.base() == (tool.old, True)
+    data[selected] = tool.config(tool.old, True, True, 'test')
+    tool.select_drop()
+    assert tool.scope['DROP'] == selected
+    assert tool.base() == (tool.old, True)
+    tool.restore()
+    assert not data
+
+
+def test_runtime_symlink_is_not_a_test_override(tool):
+    tool.DROP.symlink_to(tool.old / 'scripts/launch.sh')
+    with pytest.raises(RuntimeError, match='link'):
+        tool.restore()
+
+
+def test_no_drop_in_probe_at_load_or_snap(monkeypatch, tmp_path):
+    original = Path.stat
+
+    def stat(path, *args, **kw):
+        if str(path).startswith('/run/systemd/'):
+            raise PermissionError(path)
+        return original(path, *args, **kw)
+
+    monkeypatch.setattr(Path, 'stat', stat)
+    mod = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'pi35'))
+    props = dict(ActiveState='active', WorkingDirectory=str(mod['RUN']),
+                 ExecStart=str(mod['RUN'] / 'main.py'), NRestarts='0')
+    mod['snap'].__globals__.update(prop=props.get, out=lambda *_: '', LOG=tmp_path,
+                                    MARKS=tmp_path / 'marks', APP=tmp_path / 'app', LAB=tmp_path / 'lab')
+    mod['snap']('wifi')
+    assert json.loads((tmp_path / 'marks').read_text())['test_active']
