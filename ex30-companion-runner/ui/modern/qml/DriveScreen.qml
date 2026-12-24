@@ -7,7 +7,6 @@ Item {
     required property real footerTop
     property bool criticalHeat: false
     readonly property real gaugeOffset: 300
-    readonly property bool parked: vehicle.gearAvailable && vehicle.gear === "P"
 
     SocCluster {
         x: Theme.sideInset
@@ -65,14 +64,15 @@ Item {
         y: 77
         width: 445
         height: 286
-        visible: !screen.criticalHeat && !screen.parked
+        visible: !screen.criticalHeat && vehicle.gearAvailable
+                 && (vehicle.gear === "D" || vehicle.gear === "R" || vehicle.gear === "N")
     }
 
     TripPanel {
         anchors.right: parent.right
         anchors.rightMargin: Theme.sideInset
         y: (screen.clockBottom + screen.footerTop - height) / 2
-        visible: !screen.criticalHeat && screen.parked
+        visible: !screen.criticalHeat && vehicle.parkedTripReady
     }
 
     Column {

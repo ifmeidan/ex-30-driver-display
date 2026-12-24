@@ -1,5 +1,55 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Preserve the existing MainActivity theme on API 32-34. -->
-    <style name="Theme.Ex30Companion.Main" parent="Theme.AppCompat.DayNight" />
+    <style name="Theme.Ex30Companion.Main" parent="Theme.Ex30Companion.Battery" />
+
+    <style name="DisplayChoices">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:saveEnabled">false</item>
+    </style>
+    <style name="DisplayChoice" parent="Widget.AppCompat.CompoundButton.RadioButton">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:minHeight">58dp</item>
+        <item name="android:button">@null</item>
+        <item name="android:paddingHorizontal">6dp</item>
+        <item name="android:paddingVertical">10dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/choice_label</item>
+        <item name="android:background">@drawable/choice_background</item>
+        <item name="android:foreground">?attr/selectableItemBackground</item>
+        <item name="android:saveEnabled">false</item>
+    </style>
+    <style name="SettingsRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:minHeight">72dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingVertical">10dp</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+        <item name="android:background">?attr/selectableItemBackground</item>
+    </style>
+    <style name="SettingsRowTitle" parent="BatteryHeading">
+        <item name="android:layout_marginBottom">3dp</item>
+        <item name="android:textSize">18sp</item>
+    </style>
+    <style name="SettingsRowArrow" parent="BatteryLabel">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_marginStart">12dp</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:text">@string/wifi_open_indicator</item>
+        <item name="android:textSize">28sp</item>
+    </style>
+    <style name="SettingsDivider">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:background">@color/battery_divider</item>
+    </style>
 </resources>

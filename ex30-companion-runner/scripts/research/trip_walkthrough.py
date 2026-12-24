@@ -12,7 +12,6 @@ from __future__ import annotations
 import os
 import tempfile
 
-from config.settings import DEFAULT_PACK_WH
 from ui.trip import TripTracker, TripMetrics
 
 
@@ -46,7 +45,7 @@ def main() -> None:
         "is_charging": False,
         "range_m_aaos": 450_000.0,
         "aaos_stale": False,
-        "pack_capacity_wh": DEFAULT_PACK_WH,
+        "pack_capacity_wh": 64_000.,  # synthetic vehicle
     }
 
     # (label, frame-overrides) — written so each line tells a story.

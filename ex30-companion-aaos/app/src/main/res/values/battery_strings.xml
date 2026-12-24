@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battery_pack">Battery readings</string>
+    <string name="battery_cells">Cells and temperature</string>
+    <string name="battery_polarity">− Charging     + Discharging</string>
+    <string name="battery_soh">Estimated health (SoH)</string>
+    <string name="battery_title">Battery</string>
+    <string name="battery_back">Back</string>
+    <string name="battery_offline">Waiting for OBD data</string>
+    <string name="battery_received">OBD via %1$s · %2$d s ago</string>
+    <string name="battery_parked">Shift to P to view battery data.</string>
+    <string name="battery_remain">Remaining</string>
+    <string name="battery_usable">Usable capacity</string>
+    <string name="battery_nominal">Nominal capacity</string>
+    <string name="battery_target">Charge target</string>
+    <string name="battery_limit">AC current limit</string>
+    <string name="battery_power">AAOS power</string>
+    <string name="battery_avg">Mean temp.</string>
+    <string name="battery_max">Peak temp.</string>
+    <string name="battery_sensor">Sensor ID</string>
+    <string name="battery_aux">12 V supply</string>
+    <string name="battery_amps">Pack current</string>
+    <string name="battery_volts">Pack voltage</string>
+    <string name="battery_kw">OBD power</string>
+    <string name="battery_high">Highest cell</string>
+    <string name="battery_low">Lowest cell</string>
+    <string name="battery_hid">High cell ID</string>
+    <string name="battery_lid">Low cell ID</string>
+    <string name="battery_delta">Cell spread</string>
+    <string name="battery_coolant">Coolant</string>
+</resources>

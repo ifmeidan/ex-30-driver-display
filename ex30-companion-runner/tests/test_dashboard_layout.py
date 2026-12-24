@@ -46,14 +46,32 @@ def left(item):
     return item.mapToScene(QPointF(0, 0)).x()
 
 
-def test_footer_keeps_gear_clear_and_aligns_readings_between_screens(dashboard):
+@pytest.mark.parametrize("charging,hot", [(False, False), (True, False), (False, True)])
+def test_legacy_bms_preference_cannot_change_main_percentage(dashboard, charging, hot):
+    view, root, data, _ = dashboard
+    data.update(aaos_stale=False, gear="P", soc=83.6, hv_soc=80.2, soc_source="bms",
+                is_charging=charging, charge_port_connected=charging, battery_temp=70 if hot else 22)
+    view.model._tick()
+    QTest.qWait(450)
+    shown = [x.property("text") for x in visual_children(root) if x.isVisible()]
+    assert "BATTERY" in shown and "84" in shown
+    assert not any(value in shown for value in ("BATTERY · BMS", "80.2", "83.6", "66 kWh", "69 kWh"))
+    data.update(soc_known=False, hv_soc=80.1)
+    view.model._tick()
+    assert not view.model.socAvailable
+    assert data.snapshot().display_metrics["soc_active"] == "none"
+
+
+@pytest.mark.parametrize("bms", [False, True])
+def test_footer_keeps_gear_clear_and_aligns_readings_between_screens(dashboard, bms):
     view, root, data, _ = dashboard
     data.update(aaos_stale=False, gear="D", odometer=999999, range_m_aaos=987000,
                 speed=72, soc=75, battery_temp=35)
     view.model._tick()
     view.model._set("rangeTo10Km", 812.)
-    view.model._set("tripKm", 12345.)
-    view.model._set("tripEfficiency", 123.4)
+    view.model._set("tripKm", 999999.)
+    view.model._set("tripEfficiency", 999.9)
+    view.model._set("consumptionUsesBms", bms)
     QTest.qWait(320)
 
     def metric(name):
@@ -65,6 +83,7 @@ def test_footer_keeps_gear_clear_and_aligns_readings_between_screens(dashboard):
 
     empty, reserve, avg, dist, odo = [metric(n) for n in (
         "rangeEmpty", "rangeReserve", "averageConsumption", "distanceSinceCharge", "odometerReading")]
+    assert ("BMS" in avg.property("unit")) == bms
     assert left(empty) == 72 and left(reserve) == 288
     assert left(odo) + odo.width() == 1848
     assert left(reserve) > left(empty) + empty.width()
@@ -124,18 +143,190 @@ def test_temperature_levels_and_unknown_or_zero_readings(dashboard):
     assert not dash.property("heatElevated") and not view.model.batteryTempAvailable
 
 
-def test_only_a_confirmed_park_reading_replaces_the_navigation_panel(dashboard):
+def test_unknown_gear_does_not_switch_park_to_navigation(dashboard):
     view, root, data, _ = dashboard
     panel = root.findChild(QObject, "navigationPanel")
+    parked = root.findChild(QObject, "parkedTripPanel")
+    gears = next(c for c in visual_children(root) if c.property("activeIdx") is not None)
     data.update(aaos_stale=False, gear="P")
     view.model._tick()
-    assert not panel.isVisible()
+    assert not panel.isVisible() and parked.isVisible()
+    assert gears.property("activeIdx") == 0
     data.update(gear_known=False)
     view.model._tick()
-    assert view.model.gear == "P" and panel.isVisible()
-    data.update(gear="P")
+    assert view.model.gear == "P" and not panel.isVisible() and not parked.isVisible()
+    assert gears.property("activeIdx") == -1
+    data.update(gear="UNKNOWN")
     view.model._tick()
-    assert not panel.isVisible()
+    assert not panel.isVisible() and not parked.isVisible()
+    for gear in ("D", "N", "R"):
+        data.update(gear=gear)
+        view.model._tick()
+        assert panel.isVisible() and not parked.isVisible()
+    data.update(aaos_stale=True)
+    view.model._tick()
+    assert not panel.isVisible() and not parked.isVisible()
+    assert gears.property("activeIdx") == -1
+
+
+def test_repeated_ble_wifi_handoffs_keep_park_panel_speed_and_range(dashboard, tmp_path):
+    import json
+    import socket
+    from aaos_bridge.receiver import AaosBridgeReceiver
+
+    view, root, data, _ = dashboard
+    bridge = AaosBridgeReceiver(data, log_dir=str(tmp_path))
+    panel = root.findChild(QObject, "navigationPanel")
+    parked = root.findChild(QObject, "parkedTripPanel")
+    sample = {"gear": "P", "speed_display_aaos": 0, "range_m_aaos": 118000}
+
+    def check():
+        view.model._tick()
+        assert view.model.gearAvailable and view.model.gear == "P"
+        assert view.model.speedAvailable and view.model.speed == 0
+        assert view.model.rangeKm == 118
+        assert parked.isVisible() and not panel.isVisible()
+
+    for _ in range(3):
+        bridge.receive_ble(sample)
+        check()
+        with socket.socket() as tcp:
+            bridge._activate_connection(tcp, "local")
+            bridge._process_line(b'{"type":"hello","schema_version":1}', conn=tcp)
+            check()
+            bridge._process_line(json.dumps({"type": "state", "full": True,
+                                             "fields": sample}).encode(), conn=tcp)
+            check()
+            bridge._process_line(b'{"type":"goodbye"}', conn=tcp)
+            check()
+    bridge.receive_ble(dict(sample, gear="D"))
+    view.model._tick()
+    assert not parked.isVisible() and panel.isVisible()
+
+
+def test_parked_trip_survives_navigation_and_telemetry_switches(dashboard, tmp_path):
+    import json
+    import socket
+    from aaos_bridge.receiver import AaosBridgeReceiver
+    from PySide6.QtTest import QSignalSpy
+
+    view, root, data, _ = dashboard
+    bridge = AaosBridgeReceiver(data, log_dir=str(tmp_path), nav_enabled=True)
+    parked = root.findChild(QObject, "parkedTripPanel")
+    sample = dict(gear="P", speed_display_aaos=0, speed_aaos=0, soc_aaos=33_000,
+                  pack_capacity_wh=66_000, charge_port_connected=False)
+    data.update(odometer=14397, hv_soc=51.)
+    bridge.receive_ble(dict(sample, trip=[1, 0, 4, 1, 0, 0], display_prefs=2))
+    view.model._tick()
+    data.update(hv_soc=50.7)
+    bridge.receive_ble(dict(sample, trip=[1, 0, 4, 2, 660321, 0], display_prefs=2))
+    view.model._tick()
+    changes = QSignalSpy(parked.visibleChanged)
+
+    def check(channel):
+        view.model._tick()
+        assert data.snapshot().aaos_source == channel
+        assert data.snapshot().display_metrics["panel_gear"] == "P"
+        assert parked.isVisible() and changes.count() == 0
+        assert view.model.tripKm == pytest.approx(.660321)
+        assert view.model.tripKwhUsed == pytest.approx(.198)
+        assert view.model.consumptionUsesBms and view.model.tripEfficiency == -1.
+
+    for seq in range(3, 23, 2):
+        with socket.socket() as nav, socket.socket() as tcp:
+            bridge._activate_connection(nav, "local")
+            bridge._process_line(b'{"type":"hello","nav_only":true}', conn=nav)
+            check("ble")
+            bridge._activate_connection(tcp, "local")
+            bridge._process_line(b'{"type":"hello","display_prefs":2}', conn=tcp)
+            check("ble")
+            bridge._process_line(json.dumps(dict(type="state", fields=sample, full=True,
+                                                 trip=[1, 0, 4, seq, 660321, 0])).encode(), conn=tcp)
+            check("tcp")
+            bridge.receive_ble(dict(sample, trip=[1, 0, 4, seq+1, 660321, 0], display_prefs=2))
+            bridge._process_line(b'{"type":"goodbye"}', conn=tcp)
+            check("ble")
+    data.update(aaos_stale=True)
+    view.model._tick()
+    assert not parked.isVisible() and not view.model.speedAvailable
+    assert data.snapshot().display_metrics["panel_gear"] is None
+    assert changes.count() == 1
+
+
+@pytest.mark.parametrize("next_frame", ["P", "D", "timeout"])
+def test_only_parked_summary_is_held_when_standby_ble_is_one_sample_behind(
+        dashboard, tmp_path, monkeypatch, next_frame):
+    import json
+    import socket
+    from types import SimpleNamespace
+    from aaos_bridge.receiver import AaosBridgeReceiver
+    from PySide6.QtTest import QSignalSpy
+    from ui.modern import backend
+
+    view, root, data, _ = dashboard
+    model = view.model
+    parked = root.findChild(QObject, "parkedTripPanel")
+    bridge = AaosBridgeReceiver(data, log_dir=str(tmp_path))
+    fields = dict(gear="P", speed_display_aaos=0, speed_aaos=0, soc_aaos=33000,
+                  pack_capacity_wh=66000, charge_port_connected=False)
+    data.update(odometer=14397)
+    bridge.receive_ble(dict(fields, trip=[1, 0, 4, 1, 0, 0]))
+    model._tick()
+    fields["soc_aaos"] = 32750
+    bridge.receive_ble(dict(fields, trip=[1, 0, 4, 9, 660321, 0]))
+    with socket.socket() as tcp:
+        bridge._activate_connection(tcp, "local")
+        bridge._process_line(json.dumps(dict(type="state", fields=fields, full=True,
+                                             trip=[1, 0, 4, 10, 660321, 0])).encode(), conn=tcp)
+        model._tick()
+        assert model.tripKm == pytest.approx(.660321) and model.tripKwhUsed == .25
+        assert parked.isVisible() and model.gearAvailable and model.speedAvailable
+        changes = QSignalSpy(parked.visibleChanged)
+        bridge._process_line(b'{"type":"goodbye"}', conn=tcp)
+        model._tick()
+        deadline = data.snapshot().parked_transition_until
+        assert 0 < deadline - time.monotonic() <= 1.25
+        assert parked.isVisible() and changes.count() == 0
+        assert model.tripKm == pytest.approx(.660321) and model.tripKwhUsed == .25
+        assert not model.gearAvailable and not model.speedAvailable
+        assert not model.aaosConnected and data.snapshot().display_metrics["trip_panel_hold"]
+        if next_frame == "timeout":
+            monkeypatch.setattr(backend, "time", SimpleNamespace(monotonic=lambda: deadline))
+        else:
+            bridge.receive_ble(dict(fields, gear=next_frame, trip=[1, 0, 4, 11, 660321, 0]))
+        model._tick()
+        assert not data.snapshot().display_metrics["trip_panel_hold"]
+        if next_frame == "P":
+            assert changes.count() == 0 and parked.isVisible() and model.gearAvailable
+            assert model.tripKm == pytest.approx(.660321) and model.tripKwhUsed == .25
+        else:
+            assert changes.count() == 1 and not parked.isVisible()
+
+
+def test_partial_period_never_replaces_charge_distance_or_energy(dashboard):
+    view, root, data, _ = dashboard
+    parked = root.findChild(QObject, "parkedTripPanel")
+    data.update(gear="P", odometer=500, aaos_stale=False, soc=60., pack_capacity_wh=64_000,
+                nominal_pack_capacity_wh=66_000, consumption_source="bms")
+    view.model._tick()
+    data.update(odometer=600, soc=40., hv_soc=41.)
+    view.model._tick()
+    data.update(odometer=601, hv_soc=40.75)
+    view.model._tick()
+    assert parked.isVisible() and view.model.tripKm == 101.
+    assert view.model.consumptionFallback and not view.model.consumptionUsesBms
+    assert view.model.tripKwhUsed == pytest.approx(12.8)
+    assert view.model.tripEfficiency == pytest.approx(12.8 / 101 * 100)
+    assert any(row.property("text") == "SINCE LAST CHARGE · AAOS" for row in visual_children(parked))
+    metrics = data.snapshot().display_metrics
+    assert metrics["consumption_active"] == "aaos" and metrics["bms_partial"]
+    assert metrics["bms_km"] == 1 and metrics["bms_kwh_per_100km"] == pytest.approx(16.5)
+    data.update(soc_known=False)
+    view.model._tick()
+    assert view.model.tripKm == 101.
+    assert view.model.tripKwhUsed == view.model.tripEfficiency == -1.
+    assert not view.model.consumptionFallback
+    assert data.snapshot().display_metrics["consumption_active"] == "none"
 
 
 def test_drive_clears_passive_maps_labels_and_park_keeps_trip_totals(dashboard):
@@ -186,7 +377,12 @@ def test_navigation_wraps_the_full_instruction_with_optional_details(dashboard):
         assert panel.isVisible() and street.isVisible() and street.property("text") == road
         headline = panel.findChild(QObject, "guidanceHeadline")
         assert headline.isVisible() == bool(title and text)
-        assert not headline.property("truncated")
+        # Qt may report truncation on a hidden, zero-height empty Text.
+        if headline.isVisible():
+            assert headline.property("text") == title
+            assert not headline.property("truncated")
+        else:
+            assert headline.property("text") == ""
         assert panel.findChild(QObject, "mapsArtwork").isVisible()
         assert panel.findChild(QObject, "guidanceSummary").isVisible()
         assert panel.findChild(QObject, "guidanceDetails").isVisible() == bool(lines)

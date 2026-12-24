@@ -4,7 +4,7 @@
 **Protocol**: ISO 15765-4 (CAN), 29-bit headers, 500 kbps (`ATSP7`), plus a small 11-bit gateway lane (`ATSP6`)
 **Adapter**: vLinker MC+ (ELM327-compatible) over Bluetooth RFCOMM
 
-Everything in this document was confirmed on a real car.
+Field observations refer to individual EX30s. The BMS charge and energy estimates still need validation over a full drive and charge.
 
 ---
 
@@ -45,7 +45,18 @@ passes:
 
 ---
 
-## ELM327 init sequence (confirmed working)
+## ELM327 startup
+
+The Pi resets the adapter with `ATZ` and sends `ATE0` at least twice.
+After a slow reset, an empty response, the reset banner or an echoed
+`ATE0` can arrive in place of the expected acknowledgement. Startup waits
+for a separate plain `OK` within five attempts. It then requires a plain
+`OK` for each of `ATL0`, `ATS0`, `ATH0`, `ATM0` and `ATAT1`. If this
+fails the supervisor reconnects before polling. DD01 alone can decode
+with an echoed command even when strict battery decoders reject it.
+
+The following reference capture used headers on. The Pi reads with
+headers off (`ATH0`).
 
 ```
 ATZ
@@ -63,7 +74,7 @@ ATFCSD300000      ← Flow-control data: 30 00 00
 ATFCSM1           ← Flow-control mode: custom
 ```
 
-Connection test: `224801` (HV voltage) then `22491B` (avg pack temp) —
+Connection test: `224801` (BMS charge) then `22491B` (avg pack temp) —
 if both answer, the ECU link is live.
 
 ---
@@ -83,23 +94,25 @@ Per-ECU flow control follows the same pattern as BECM:
 
 ---
 
-## Confirmed DIDs
+## Observed DIDs
 
 ### BECM — `ATSHD01635` / `ATCRA1EC6AE80`
 
 | DID | Signal | Decode | Confirmation |
 |-----|--------|--------|--------------|
-| `4801` | HV pack voltage | u16 ÷ 100 = V | 407–410 V at 85 % SoC; tracks load |
+| `4801` | BMS charge estimate | u16 ÷ 500 = % | `47 8A` → 36.628% when the dashboard read 36% |
+| `4803` | HV pack voltage | u16 ÷ 100 = V | `98 24` → 389.48 V at the same charge level |
 | `4802` | **HV pack current** | (u16 − 16384) × 0.1 = A | Matches DC-DC draw at rest; peak +213 A full throttle, −61 A regen |
 | `491B` | HV pack avg temperature | u16 ÷ 100 − 50 = °C | Cross-checked in two seasons (15.95 °C cold, 31.45 °C warm) |
 | `4945` | HV pack max temperature | byte0 = hottest sensor index; u16@1 ÷ 100 − 50 = °C | Consistent with `491B`, sensor index plausible |
-| `496D` | HV battery SoH | u32 × 0.01 = % | Matches dash 100 % |
+| `496D` | HV battery SoH | u32 × 0.01 = % | 100% observed, accuracy unverified |
 | `DD01` | Odometer | 3-byte BE = km | Matches dash exactly |
 
-**Derived: HV power.** `power_W = (raw_4802 − 16384) × 0.1 × (raw_4801 / 100)`.
-Positive = drive, negative = regen. Validated live: ~370 W at rest
-(DC-DC), ~86.8 kW peak, ~−25 kW lift-off regen. This drives the
-display's power/regen gauge when the AAOS value is stale.
+**HV power** is computed as `(raw_4802 − 16384) × 0.1 × (raw_4803 / 100)` W.
+For example, 3.5 A × 389.48 V gives 1.36 kW. Positive values indicate
+discharge. The former voltage formula used `4801`, which fell to an
+implausible 183.14 V at the charge level above. The instantaneous power
+gauge uses AAOS when available and the corrected OBD fallback otherwise.
 
 ### ECU-E — `ATSHD01701` / `ATCRA1EE02E80`
 
@@ -141,19 +154,64 @@ re-issue `ATSH7E3`, or the gateway queries go out with a stale header.
 
 ## What production actually polls
 
-The AAOS companion app covers speed, SoC, range, ambient temperature,
-gear, and charging state with better latency than the dongle, so the
-production poller only queries what AAOS can't provide:
+The main lanes run on one serial connection. AAOS supplies speed, gear,
+range, ambient temperature and the charging state over the selected link.
 
 | ECU | DID | Signal | Rate | Decode |
 |-----|-----|--------|------|--------|
 | ECU-E `D01701` | `FD00 FD01 FD02 FD03` (one multi-DID request) | Brake pressure ×4 → gauge average | FAST | u16 ÷ 100 = bar |
-| BECM `D01635` | `4802` | HV current (power backup when AAOS stale) | MEDIUM | (raw − 16384) × 0.1 A |
-| BECM `D01635` | `4801` | HV voltage (power backup when AAOS stale) | MEDIUM | u16 ÷ 100 = V |
+| BECM `D01635` | `4803` | HV voltage | MEDIUM | u16 ÷ 100 = V |
+| BECM `D01635` | `4802` | HV current | MEDIUM | (raw − 16384) × 0.1 A |
+| BECM `D01635` | `4801` | BMS charge estimate | MEDIUM | u16 ÷ 500 = % |
 | BECM `D01635` | `491B` | HV battery avg temperature | SLOW | u16 ÷ 100 − 50 = °C |
 | BECM `D01635` | `DD01` | Odometer | SLOW | 3-byte BE km |
 
-Everything else stays registered in `obd2/pids.py` as `PollGroup.NONE` —
-available to the research scripts, zero dongle traffic in daily use.
-Most poll cycles are ECU-E-only (BECM joins every 4th/20th cycle), and
-the ECU-switch AT sequence runs without inter-command sleeps.
+Only in confirmed Park at zero speed with a fresh AAOS feed and recent
+current sample, the same poller rotates `4945`, `496D`, `ATRV`, `4907`,
+`4908` and `4804` for the battery dashboard. It requests at most one extra
+value per cycle and waits at least 0.5 seconds between extras.
+
+### Charge and consumption
+
+The main charge gauge uses remaining Wh divided by the current usable Wh from AAOS. If usable capacity is unavailable it uses the nominal Wh reported by the vehicle. Missing energy or both capacities leaves the gauge blank. Legacy gauge preferences have no effect. DID `4801` still supplies the charging curve.
+
+The Pi tracks AAOS and BMS consumption in parallel. Changing consumption source or distance mode preserves the charge period.
+
+| Average consumption source | Net energy since charging |
+|---|---|
+| AAOS | Starting Wh minus current Wh, divided by 1,000 for kWh. |
+| BMS | Drop in `4801` in percentage points × the first valid `INFO_EV_BATTERY_CAPACITY` in Wh for that period ÷ 100,000 for kWh. |
+
+For BMS, the OBD adapter must be connected and the reading at most six seconds old. The period retains its measured nominal capacity across restarts. If the car has yet to report a valid nominal capacity, the display can use a complete AAOS estimate while waiting.
+
+Average consumption is `100 × net kWh / distance since last charge` after at least 1 km. The selected distance covers the same charge period for both sources. An incomplete BMS baseline keeps its own shorter distance and estimate only in diagnostics. The display uses AAOS energy for that period and labels the fallback AAOS. If the AAOS baseline is also incomplete or the sample is unavailable, net energy and average stay blank. The trip distance remains visible with valid DD01.
+
+When AAOS reports unplug before the next DID 4801 sample, a stationary car has up to six seconds to establish the BMS baseline. If the car moves first or this window expires, the Pi marks the BMS interval as partial.
+
+A 0.3 percentage point drop on a 66,000 Wh pack gives 0.198 kWh, or 19.8 kWh/100 km over 1 km. A net gain leaves the signed BMS result in diagnostics and displays zero energy used. AAOS needs positive consumption for an average. The projection to 10% requires positive consumption and AAOS energy above the reserve. The car supplies the range to empty.
+
+**Migration from build 38.** That build used integrated voltage and current for the BMS average. Build 39 retains the AAOS baseline, discards the old BMS integrals and starts a partial BMS interval on an existing trip. The Pi persists both baselines and distance tracking in `state/trip.json`. Session draw and regeneration remain separate power counters. Grid input is excluded from regeneration.
+
+### Charge periods
+
+- The charging screen follows the plug. A waiting plug alone preserves the trip. A reported charging state starts a new period. If the port reading is missing, charging or full can establish plug presence.
+- With unknown or unavailable charge state, a connected plug needs observed positive charging power and a rise since plug-in of at least 0.5% of pack energy or 0.05 BMS percentage points.
+- Pauses and top-ups at the same plug stay in one period. Full or unplug ends active charging. The tracker accepts delayed higher readings while stationary and waits for a new BMS sample after charging. Missing telemetry alone cannot signal unplug. Departure during a gap can leave the new baseline uncertain and partial.
+- After a data gap or restart, a rise of at least five percentage points in either source over at most 3 km can indicate a missed charge. The tracker marks that reset `inferred_charge` and `uncertain`. Continuous downhill regeneration preserves the period.
+
+### Distance and calibration
+
+**Odometer** is the default. Both modes need a valid, nondecreasing DD01 reading at most 60 seconds old. Without it, distance and averages wait. **Precise distance** uses the [AAOS cumulative counter](../../ex30-companion-aaos/pi_bridge/protocol.md#trip-and-speed-extensions) for both averages. The speedometer continues to use dash-calibrated speed.
+
+One counter history covers both transports. Duplicate and delayed samples add no distance. Missing packets can be covered by a later sample from the same uninterrupted counter. A missing counter falls back to DD01. A late start, changed epoch, speed gap or drift over 1.5 km restarts calibration and fills only the positive shortfall against DD01. The next consistent interval can resume precise tracking.
+
+The first odometer change anchors calibration. At subsequent changes at least 10 km apart, the Pi compares DD01 distance with raw integrated speed distance. If they differ by at most 1.5 km and measured distance is positive, the scale moves 25% toward their ratio (DD01 divided by measured distance). The scale applies to increments and leaves past totals and the vehicle odometer untouched. These settings still need road validation.
+
+### Trip diagnostics
+
+With `--battery-lab`, inspect `logs/battery_lab.jsonl` and its rotated `.1` file. The optional fields below depend on available samples.
+
+- `dd01_km` and `dd01_age_ms` describe the absolute odometer. `aaos` includes energy, capacity, charge state, raw speed, TCP-only `speed_ns` and counter values `epoch`, `seq`, `mm`, `gaps`.
+- In `display`, compare `soc_source`, `consumption_source` and `distance_source` with their `*_active` values. Check `aaos_kwh_per_100km`, `bms_kwh_per_100km`, `bms_nominal_wh`, `bms_delta_pct`, `bms_net_kwh` and `bms_km`. Exclude intervals marked `bms_partial` or `aaos_partial` from a full-period comparison.
+- During charging `charge_curve_points` counts sampled pairs and `charge_curve_bms_pct` records the last plotted BMS percentage. For a parked handoff compare `panel_gear` with `trip_panel_hold`. The hold preserves only the previous summary during a short gap between corroborated Park samples.
+- For resets, check `period_id`, `period_reason`, `period_restored`, `charge_phase`, `charge_evidence` and `uncertain`. For calibration, compare `odo_km` and `precise_km` with `distance_reason`, `distance_gaps`, `distance_fill_km`, `distance_coverage_pct`, `distance_scale` and `distance_correction_km`.

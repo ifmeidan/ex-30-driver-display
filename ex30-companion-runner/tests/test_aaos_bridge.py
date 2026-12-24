@@ -104,17 +104,42 @@ def test_display_speed_is_the_only_speed_source(tmp_path):
         rec.stop()
 
 
+@pytest.mark.parametrize("positional", [True, False])
+def test_old_launchers_and_schema_one_without_usable_capacity(tmp_path, positional):
+    from unittest.mock import Mock
+
+    shared, clock = SharedVehicleData(), Mock()
+    if positional:
+        rec = AaosBridgeReceiver(shared, "127.0.0.1", 7878, str(tmp_path), 15, 64_000, clock, True)
+    else:
+        rec = AaosBridgeReceiver(shared, log_dir=str(tmp_path), pack_capacity_wh=64_000,
+                                 clock_syncer=clock, nav_enabled=True)
+    rec._process_line(b'{"type":"hello","schema_version":1,"fields_subscribed":["soc_aaos"]}')
+    rec._process_line(b'{"type":"state","fields":{"soc_aaos":25500,"gear":"P"}}')
+    assert shared.get("aaos_source") == "tcp" and shared.get("gear") == "P"
+    assert not shared.get("soc_known") and shared.get("pack_capacity_wh") is None
+    rec._process_line(b'{"type":"state","fields":{"pack_capacity_wh":51000}}')
+    assert shared.get("soc_known") and shared.get("soc") == 50
+    assert shared.get("nominal_pack_capacity_wh") == 51_000
+    assert clock.consider.called and rec._nav_enabled
+
+
 def test_pack_capacity_calibrates_soc(receiver):
     shared, _, port, _ = receiver
-    _send(port, [{"type": "state", "ts": 1, "fields": {"soc_aaos": 33_000}}])
-    assert _wait_until(lambda: shared.snapshot().soc == 50.0)
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        _wire(sock, {"type": "state", "ts": 1, "fields": {"soc_aaos": 33_000}})
+        assert _wait_until(lambda: shared.snapshot().soc_aaos == 33_000)
+        assert not shared.get("soc_known") and shared.get("pack_capacity_wh") is None
+        _wire(sock, {"type": "state", "fields": {"pack_capacity_wh": 66_000}})
+        assert _wait_until(lambda: shared.snapshot().soc == 50.0)
 
-    _send(port, [{"type": "state", "ts": 2, "fields": {
-        "pack_capacity_wh": 51_000,
-        "soc_aaos": 38_250,
-    }}])
-    assert _wait_until(lambda: shared.snapshot().soc == 75.0)
-    assert shared.snapshot().pack_capacity_wh == 51_000
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        _wire(sock, {"type": "state", "ts": 2, "fields": {
+            "pack_capacity_wh": 51_000,
+            "soc_aaos": 38_250,
+        }})
+        assert _wait_until(lambda: shared.snapshot().soc == 75.0)
+        assert shared.snapshot().pack_capacity_wh == 51_000
 
 
 def test_charge_port_connected_sets_is_charging(tmp_path):
@@ -152,8 +177,7 @@ def test_canonical_aliases_are_written(tmp_path):
     shared = SharedVehicleData()
     port = _free_port()
     rec = AaosBridgeReceiver(shared, host="127.0.0.1", port=port,
-                             log_dir=str(tmp_path), stale_after_s=999.0,
-                             pack_capacity_wh=64000.0)
+                             log_dir=str(tmp_path), stale_after_s=999.0)
     rec.start()
     time.sleep(0.1)
     try:
@@ -162,6 +186,7 @@ def test_canonical_aliases_are_written(tmp_path):
                 "speed_display_aaos": 27.7778,   # 100 km/h (drives display)
                 "speed_aaos": 10.0,              # 36 km/h raw — diagnostics only
                 "soc_aaos": 32000.0,             # 50% of 64 kWh
+                "pack_capacity_wh": 64000.0,
                 "ambient_temp_aaos": 18.5,
             }})
             assert _wait_until(lambda: shared.snapshot().speed == 100)
@@ -221,12 +246,11 @@ def test_jsonl_log_is_written(receiver):
 
 def test_stale_flag_flips_after_silence(receiver):
     shared, _, port, _ = receiver
-    _send(port, [
-        {"type": "state", "ts": 1, "src": "aaos", "fields": {"gear": "D"}},
-    ])
-    assert _wait_until(lambda: shared.snapshot().aaos_stale is False)
-    # receiver fixture configures stale_after_s=0.5 — wait a touch longer
-    assert _wait_until(lambda: shared.snapshot().aaos_stale is True, timeout=2.0)
+    # Keep the socket open. An EOF now expires the source immediately.
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        _wire(sock, {"type": "state", "fields": {"gear": "D"}})
+        assert _wait_until(lambda: shared.snapshot().aaos_stale is False)
+        assert _wait_until(lambda: shared.snapshot().aaos_stale is True, timeout=2.0)
 
 
 def test_new_connection_drops_old(receiver):
@@ -345,14 +369,14 @@ def test_maps_notification_received_without_persistence(nav_receiver, tmp_path, 
 
 
 def test_navigation_expires_with_telemetry_heartbeats(nav_receiver):
-    shared, _, port, _ = nav_receiver
+    shared, _, port, clock_calls = nav_receiver
     with socket.create_connection(("127.0.0.1", port)) as sock:
         _wire(sock, _nav({"title": "400 m"}))
         assert _wait_until(lambda: shared.navigation_display() is not None)
         _wire(sock, {"type": "heartbeat", "ts": 20})
-        assert _wait_until(lambda: not shared.snapshot().aaos_stale)
+        assert _wait_until(lambda: 20 in clock_calls)
         assert _wait_until(lambda: shared.navigation_display() is None, timeout=2)
-        assert not shared.snapshot().aaos_stale
+        assert shared.snapshot().aaos_stale and shared.snapshot().aaos_last_msg_ts == 0
 
 
 def test_navigation_session_ownership_and_resets(nav_receiver):
@@ -379,7 +403,7 @@ def test_navigation_session_ownership_and_resets(nav_receiver):
 def test_bad_nav_frames_do_not_change_state_or_log_contents(nav_receiver, tmp_path, caplog):
     from aaos_bridge.receiver import MAX_NAV_LINE_BYTES, MAX_LINE_BYTES
 
-    shared, _, port, _ = nav_receiver
+    shared, _, port, clock_calls = nav_receiver
     marker = "Never log this payload"
     with caplog.at_level("INFO", logger="aaos_bridge"):
         with socket.create_connection(("127.0.0.1", port)) as sock:
@@ -403,7 +427,8 @@ def test_bad_nav_frames_do_not_change_state_or_log_contents(nav_receiver, tmp_pa
             _wire(sock, {"type":"state", "padding":marker * MAX_LINE_BYTES, "fields":{"gear":"D"}})
             # A valid small heartbeat proves all previous rows have drained.
             _wire(sock, {"type":"heartbeat","ts":19})
-            assert _wait_until(lambda: not shared.snapshot().aaos_stale)
+            assert _wait_until(lambda: 19 in clock_calls)
+            assert shared.snapshot().aaos_stale
             assert shared.navigation_display().as_dict() == {"title": "First"}
             assert shared.snapshot().gear == ""
             _wire(sock, _nav({"title": "Next"}))
@@ -415,7 +440,7 @@ def test_bad_nav_frames_do_not_change_state_or_log_contents(nav_receiver, tmp_pa
 def test_frame_limits_include_newline_and_depend_on_type(nav_receiver):
     from aaos_bridge.receiver import MAX_LINE_BYTES, MAX_NAV_LINE_BYTES
 
-    shared, _, port, _ = nav_receiver
+    shared, _, port, clock_calls = nav_receiver
     def padded(frame, size):
         raw = json.dumps(frame).encode()
         return raw + b" " * (size - len(raw) - 1) + b"\n"
@@ -426,7 +451,8 @@ def test_frame_limits_include_newline_and_depend_on_type(nav_receiver):
         sock.sendall(padded(_CLEAR, MAX_NAV_LINE_BYTES + 1))
         sock.sendall(padded({"type":"state","fields":{"gear":"R"}}, MAX_LINE_BYTES + 1))
         sock.sendall(padded({"type":"heartbeat", "ts":21}, MAX_LINE_BYTES))
-        assert _wait_until(lambda: not shared.snapshot().aaos_stale)
+        assert _wait_until(lambda: 21 in clock_calls)
+        assert shared.snapshot().aaos_stale
         assert shared.navigation_display().as_dict() == {"text": "At limit"}
         assert shared.snapshot().gear == ""
 
@@ -445,7 +471,7 @@ def test_unchanged_notification_renews_its_timeout(nav_receiver):
 
 
 def test_navigation_extras_use_original_android_json_size(nav_receiver):
-    shared, _, port, _ = nav_receiver
+    shared, _, port, clock_calls = nav_receiver
     # Android JSONObject.numberToString produces 3.125E-4. Python's shortest
     # JSON output uses 0.0003125, which is one character longer.
     entries = [f'"p{i}":"{"x" * 1024}"' for i in range(15)]
@@ -464,11 +490,12 @@ def test_navigation_extras_use_original_android_json_size(nav_receiver):
         sock.sendall((envelope.replace("size test", "oversized") +
                       android_extras[:-1] + " }}}\n").encode())
         _wire(sock, {"type":"heartbeat","ts":21})
-        assert _wait_until(lambda: not shared.snapshot().aaos_stale)
+        assert _wait_until(lambda: 21 in clock_calls)
+        assert shared.snapshot().aaos_stale
         assert shared.navigation_display().as_dict()["title"] == "size test"
 
 
-def test_live_readings_reset_on_new_session_and_survive_a_same_session_timeout(receiver):
+def test_live_readings_reset_on_new_session_and_expire_through_heartbeats(receiver):
     shared, _, port, _ = receiver
 
     def known():
@@ -486,9 +513,10 @@ def test_live_readings_reset_on_new_session_and_survive_a_same_session_timeout(r
         assert _wait_until(lambda: all(known()))
         assert _wait_until(lambda: shared.snapshot().aaos_stale)
         _wire(sock, {"type": "heartbeat"})
-        assert _wait_until(lambda: not shared.snapshot().aaos_stale)
-        # On this same connection, unchanged values are sent only once.
-        assert all(known())
+        _wire(sock, {"type": "state", "fields": {"gear": "R"}})
+        assert _wait_until(lambda: shared.snapshot().gear == "R")
+        # On-change range and gear stay latched. Speed and power need new readings.
+        assert known() == (False, True, True, False)
         _wire(sock, {"type": "hello"})
         assert _wait_until(lambda: not any(known()))
         _wire(sock, {"type": "state", "fields": {"gear": "D"}})

@@ -14,6 +14,7 @@ val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) FileInputStream(keystorePropsFile).use { load(it) }
 }
 
+
 android {
     namespace = "com.ex30companion"
     compileSdk = 35
@@ -27,8 +28,10 @@ android {
         // requirement, satisfied via FOREGROUND_SERVICE_CONNECTED_DEVICE +
         // android:foregroundServiceType="connectedDevice" on BridgeService.
         targetSdk = 35
-        versionCode = 32
-        versionName = "1.0.13"
+        versionCode = 41
+        versionName = "1.0.19"
+        buildConfigField("boolean", "WIFI_SCAN_DIAGNOSTICS", "false")
+        buildConfigField("boolean", "WIFI_TARGETED_RECONNECT", "true")
     }
 
     signingConfigs {
@@ -43,6 +46,9 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            buildConfigField("boolean", "WIFI_SCAN_DIAGNOSTICS", "true")
+        }
         getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -89,6 +95,7 @@ dependencies {
     implementation("androidx.car.app:app-automotive:1.7.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
 }

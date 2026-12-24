@@ -20,7 +20,7 @@ Item {
         spacing: 5
         Text {
             id: value
-            text: vehicle.socAvailable ? Math.round(soc.shownSoc) : "—"
+            text: vehicle.socAvailable ? Math.round(vehicle.socPct) : "—"
             color: Theme.text
             font.family: Theme.displayFont
             font.pixelSize: 122

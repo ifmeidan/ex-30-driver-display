@@ -51,26 +51,60 @@ constants used in `properties.md`; the snippet mirrors the app's actual
 | `CAR_EXTERIOR_ENVIRONMENT` | Normal | install | outside temp, night mode |
 | `CAR_ENERGY_PORTS` | Normal | install | charge-port connection |
 | `CAR_INFO` | Normal | install | battery pack capacity |
-| `CAR_ENERGY` | Dangerous | runtime | remaining energy, current usable capacity, charge rate, range, charge target and time remaining |
+| `CAR_ENERGY` | Dangerous | runtime | remaining energy, current usable capacity, charge rate and state, range, charge target and time remaining |
 | `CAR_SPEED` | Dangerous | runtime | speed (raw + display-calibrated) |
 
 ## Wi-Fi setup and SSID access
 
-During setup the driver saves the named network in Android. The system can
-then auto-join it on subsequent drives. The awake bridge monitors Wi-Fi and
-checks the joined SSID and security type before using a named profile. Once
-Wi-Fi is available, it automatically retries the receiver connection as needed.
-Permission prompts and settings screens are confined to manual setup.
+**Save profile** stores Companion's receiver settings. **Add to car Wi-Fi**
+also asks Android to save a network. The last Android result, the profile
+and the current Pi connection are displayed separately. Android decides
+when to auto-join a saved network.
 
 Android classifies the SSID as location-sensitive. A named profile requires
 device Location and precise location access, including background access for
 unattended operation. Companion uses this access to compare the connected network
 name with the configured Pi name and to request a Wi-Fi scan. If the named Pi
-network is still missing 30 seconds after the bridge starts or wakes, Companion
-uses the install-time `CHANGE_WIFI_STATE` permission to request one scan.
+network is missing, Companion
+uses the install-time `CHANGE_WIFI_STATE` permission to request a scan.
 Android handles the scan results and selects a saved network to join.
 Host-only setups use the Wi-Fi selected by the driver and need no location
 grant. If the radio is off, the driver can enable it in car settings.
+
+### Reconnection and local diagnostics (build 41)
+
+When required, the awake service immediately holds a generic Wi-Fi request
+without an internet requirement and observes available routes. A named profile
+requires an SSID and security match. Scans are due at 20, 30, 60 and 120 seconds after
+wake or Wi-Fi loss, then every 45 seconds while disconnected. Android can throttle or
+reject scans. System scan results also trigger route checks. The receiver
+connection retries directly on a verified Wi-Fi network.
+
+Only **Connect now** in visible settings while parked can open a targeted
+local-only request. The manual request has a 90-second timeout. An unavailable
+result does not identify the user's choice. Scans, background retries and wake events never initiate a selection dialog. The system may
+list the temporary connection separately from its saved profile.
+
+Signed releases keep normal connection status and omit the event viewer and manual distance check. Automatic scans and the trip distance counter run independently of these tools. Debug builds can record a timeline of 240 connection events and keep up to 18,000 speed samples in memory during an explicit distance check.
+
+## Optional Bluetooth LE access
+
+While parked, setting up the Pi code and enabling Bluetooth LE requests
+`BLUETOOTH_SCAN` (neverForLocation) and `BLUETOOTH_CONNECT`. BLE hardware
+is optional. The connected-device foreground service scans for the Pi service
+UUID, sends a fixed list of vehicle readings and reads battery responses.
+Companion requests balanced mode for 180 seconds from the first scan after
+startup, wake, reconfiguration or link loss. Power saver and later attempts
+use low power. Debug builds distinguish the requested mode, scan delay,
+match, GATT connection and first authenticated response. Each scan lasts up to 8 seconds and failed
+attempts wait 1, 2, 3 and then 5 seconds. When the scanner itself is
+unavailable the waits are 1, 2, 5 and then 10 seconds. Permit at most
+five scan starts per 31 seconds, including cancelled scans, and respect an
+explicit platform throttle with at least a 31-second cooldown.
+The Pi code is encrypted with Android Keystore. **Forget code** removes
+the saved code and releases the app's GATT client. The service uses no phone,
+audio or pairing APIs. The Wi-Fi permissions above still apply when using
+a named access point. [Pi setup](../../ex30-companion-runner/docs/battery_ble.md)
 
 ## Optional Maps access
 
@@ -82,7 +116,7 @@ Turning on **Google Maps navigation** opens Android's Notification Access settin
 2. If any missing, route to a `RationaleActivity` that explains:
    - What we read (broadly: vehicle telemetry — speed, gear, EV state, etc.)
    - That we **never** write to the car
-   - That data leaves the car only over a local-network connection to the user's Pi
+   - That vehicle readings go to the user's Pi via local Wi-Fi or optional BLE
 3. **Grant access** requests the outstanding vehicle permissions through
    Android's multiple-permission contract. After a grant, the running service
    retries the previously blocked property subscriptions on the existing bridge connection.

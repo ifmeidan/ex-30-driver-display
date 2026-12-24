@@ -14,8 +14,9 @@ import logging
 import time
 from datetime import datetime
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal
+from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal, Slot
 
+from shared.vehicle_data import BMS_MAX_GAP_S
 from ui.modern.navigation import NavigationArtwork, dashboard_guidance
 from ui.trip import TripTracker
 
@@ -56,6 +57,7 @@ _FIELDS = [
     ("speedAvailable", bool, False),
     ("gearAvailable",  bool, False),
     ("gear",         str,   ""),     # P/R/N/D or "" (unknown)
+    ("parkedTripReady", bool, False),
     ("powerKw",      float, 0.0),    # + draw / − regen
     ("brakePct",     float, 0.0),    # 0..1
     ("throttlePct",  float, 0.0),    # 0..1
@@ -67,6 +69,9 @@ _FIELDS = [
     # battery / environment
     ("socPct",       float, 0.0),
     ("socAvailable",   bool, False),
+    ("consumptionUsesBms", bool, False),
+    ("consumptionFallback", bool, False),
+    ("preciseDistance", bool, False),
     ("batteryTemp",  float, 0.0),
     ("batteryTempAvailable", bool, False),
     ("ambientTempAvailable", bool, False),
@@ -80,7 +85,7 @@ _FIELDS = [
     ("chargePowerKw",  float, 0.0),
     ("chargeTimeRemainingS", int, 0),   # zero hides the estimate
     ("chargeTargetPct", float, -1.0),   # a reported 0% target is valid
-    ("chargeHistory",  "QVariantList", []),   # [[soc%, kW], ...]
+    ("chargeHistory",  "QVariantList", []),   # [[BMS SoC %, AAOS charging kW], ...]
     # session energy integrals (poller-owned)
     ("consumedKwh",  float, 0.0),
     ("regenKwh",     float, 0.0),
@@ -126,11 +131,16 @@ class VehicleModel(_build_base()):
         self._last_navigation_display = None
         self._conn = conn_status
         self._trip = TripTracker(trip_state_path)
+        self._was_driving = False
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._flush_trip)
 
         # Charge-curve sampler state.
         self._charge_history: list[tuple[float, float]] = []
         self._was_in_charge = False
-        self._last_charge_sample_t = 0.0
+        self._last_charge_sample_t = None
+        self._last_curve_bms_at = None
 
         # Demo/test override: None = automatic (AAOS night_mode, clock fallback).
         self.force_day: bool | None = None
@@ -146,24 +156,26 @@ class VehicleModel(_build_base()):
             self._values[name] = value
             getattr(self, name + "Changed").emit()
 
-    def _sample_charge_history(self, d) -> list:
-        """Seed from shared charge_history on each charge-start transition,
-        then append a (soc, charging kW) sample at most every CHARGE_SAMPLE_INTERVAL_S."""
+    def _sample_charge_history(self, d, now, fresh_bms) -> list:
+        """Pair distinct DID 4801 observations with incoming AAOS power."""
         if d.is_charging and not self._was_in_charge:
+            # Only demo presets provide a pre-existing trace.
             self._charge_history = list(d.charge_history)
-            self._last_charge_sample_t = 0.0
+            self._last_charge_sample_t = None
+        elif not d.is_charging and self._was_in_charge:
+            self._charge_history = []
         self._was_in_charge = d.is_charging
 
-        # Charging power comes from AAOS. Keep the trace still during an outage.
-        if d.is_charging and not d.aaos_stale and d.charge_power_known and d.soc_known:
-            now = time.monotonic()
-            if now - self._last_charge_sample_t >= CHARGE_SAMPLE_INTERVAL_S:
-                self._charge_history.append(
-                    (float(d.soc), max(0.0, float(d.charge_power_kw)))
-                )
-                self._last_charge_sample_t = now
-
-        return self._charge_history if self._charge_history else d.charge_history
+        # A held BMS sample can still be fresh enough for the main gauge.
+        # It must not be plotted twice or replaced by a coarser AAOS percent.
+        if (d.is_charging and not d.aaos_stale and d.charge_power_known and fresh_bms
+                and (self._last_curve_bms_at is None or d.hv_soc_at > self._last_curve_bms_at)
+                and (self._last_charge_sample_t is None
+                     or now - self._last_charge_sample_t >= CHARGE_SAMPLE_INTERVAL_S)):
+            self._charge_history.append((float(d.hv_soc), max(0.0, float(d.charge_power_kw))))
+            self._last_charge_sample_t = now
+            self._last_curve_bms_at = d.hv_soc_at
+        return self._charge_history
 
     def _is_day(self, d) -> bool:
         if self.force_day is not None:
@@ -172,6 +184,10 @@ class VehicleModel(_build_base()):
             return not d.night_mode
         h = datetime.now().hour
         return DAY_START_HOUR <= h < NIGHT_START_HOUR
+
+    @Slot()
+    def _flush_trip(self):
+        self._trip.flush()
 
     def _tick(self):
         d = self._shared.snapshot()
@@ -182,23 +198,65 @@ class VehicleModel(_build_base()):
                 self._set("guidance", dashboard_guidance(display, self.artwork))
             self._last_navigation_display = display
 
+        now = time.monotonic()
+        obd = self._conn.obd() if self._conn else "idle"
+        fresh_odo = (d.odometer_known and d.odometer_at is not None
+                     and 0 <= now - d.odometer_at <= TEMPERATURE_MAX_AGE_S)
+        fresh_bms = (obd == "connected" and d.hv_soc_at is not None
+                     and 0 <= now - d.hv_soc_at <= BMS_MAX_GAP_S and 0 <= d.hv_soc <= 100)
+        # Only AAOS drives the gauge. Keep the raw BMS reading independent
+        # for the charge curve and the optional BMS consumption calculation.
+        soc_available = d.soc_known and not d.aaos_stale
+
         trip = self._trip.update(
             odometer=d.odometer,
             soc=d.nominal_soc_pct if d.nominal_soc_pct is not None else d.soc,
             regen_kwh=d.regen_kwh,
-            is_charging=d.is_charging,
+            driving=(d.gear_known and d.gear in ("D", "R", "N")
+                     and d.speed_known and abs(d.speed_aaos) > .5),
+            charge_port_connected=d.charge_port_connected,
+            charge_state=d.charge_state,
+            charge_power_kw=d.charge_power_kw if d.charge_power_known else None,
             range_m_aaos=d.range_m_aaos,
             aaos_stale=d.aaos_stale,
             pack_capacity_wh=d.pack_capacity_wh,
             usable_capacity_wh=d.current_pack_capacity_wh,
-            soc_available=d.soc_known,
+            soc_available=soc_available,
+            aaos_energy_wh=d.soc_aaos,
+            bms_soc=d.hv_soc if fresh_bms else None,
+            bms_at=d.hv_soc_at,
+            nominal_pack_capacity_wh=d.nominal_pack_capacity_wh,
+            distance_source=d.distance_source,
+            distance_epoch=d.distance_epoch,
+            distance_seq=d.distance_seq,
+            distance_mm=d.distance_mm,
+            distance_gaps=d.distance_gaps,
+            consumption_source=d.consumption_source,
+            odometer_available=fresh_odo,
         )
-        history = self._sample_charge_history(d)
+        if d.gear_known and not d.aaos_stale:
+            if self._was_driving and d.gear == "P":
+                self._trip.flush()
+            self._was_driving = d.gear in ("D", "R", "N")
+        history = self._sample_charge_history(d, now, fresh_bms)
 
         self._set("gearAvailable", d.gear_known and not d.aaos_stale)
-        self._set("speedAvailable", d.speed_known and not d.aaos_stale)
+        # Publish the new value before revealing the numeral after a gap.
+        speed_available = d.speed_known and not d.aaos_stale
+        if not speed_available:
+            self._set("speedAvailable", False)
         self._set("speed", float(d.speed))
+        if speed_available:
+            self._set("speedAvailable", True)
         self._set("gear", d.gear or "")
+        # The receiver can corroborate Park across a handoff even when the
+        # standby packet is too old to advance the trip counter. Keep only the
+        # existing summary stable until its short monotonic deadline. Speed,
+        # gear, live battery readings and range still follow normal freshness.
+        panel_gear = d.gear if d.gear_known and not d.aaos_stale else None
+        hold_trip = (self.parkedTripReady and d.aaos_stale and d.aaos_source == "none"
+                     and not d.is_charging and now < d.parked_transition_until)
+        self._set("parkedTripReady", hold_trip or (panel_gear == "P" and not d.is_charging))
         self._set("powerKw", float(d.power_kw))
         self._set("brakePct", max(0.0, min(1.0, float(d.brake_pct))))
         self._set("throttlePct", max(0.0, min(1.0, float(d.throttle_pct))))
@@ -208,10 +266,8 @@ class VehicleModel(_build_base()):
         self._set("blinkerLeft", bool(d.blinker_left))
         self._set("blinkerRight", bool(d.blinker_right))
 
-        self._set("socAvailable", d.soc_known)
         self._set("socPct", float(d.soc))
-        now = time.monotonic()
-        obd = self._conn.obd() if self._conn else "idle"
+        self._set("socAvailable", soc_available)
         fresh_battery = d.battery_temp_at is not None and now - d.battery_temp_at <= TEMPERATURE_MAX_AGE_S
         self._set("batteryTempAvailable", fresh_battery and obd == "connected")
         self._set("ambientTempAvailable", d.ambient_temp_known and (obd == "connected" or not d.aaos_stale))
@@ -237,14 +293,41 @@ class VehicleModel(_build_base()):
 
         self._set("consumedKwh", float(d.consumed_kwh))
         self._set("regenKwh", float(d.regen_kwh))
+        active = "bms" if trip.uses_bms else "aaos" if trip.kwh_used is not None else "none"
 
         def _f(v):
             return float(v) if v is not None else -1.0
-        self._set("tripKm", _f(trip.km))
-        self._set("tripKwhUsed", _f(trip.kwh_used))
-        self._set("tripEfficiency", _f(trip.efficiency_kwh_per_100km))
-        self._set("tripRegenKwh", _f(trip.regen_kwh))
+
+        if not hold_trip:
+            self._set("preciseDistance", trip.diagnostics["distance_active"] == "precise")
+            self._set("consumptionFallback", d.consumption_source == "bms" and active == "aaos")
+            self._set("consumptionUsesBms", trip.uses_bms)
+            self._set("tripKm", _f(trip.km))
+            self._set("tripKwhUsed", _f(trip.kwh_used))
+            self._set("tripEfficiency", _f(trip.efficiency_kwh_per_100km))
+            self._set("tripRegenKwh", _f(trip.regen_kwh))
         self._set("rangeTo10Km", _f(trip.range_to_10_km))
+
+        # Numeric diagnostics only. Source fields describe preference vs. the
+        # fallback actually rendered, so headless checks require no test page.
+        metrics = {
+            "soc_source": "aaos",
+            "consumption_source": d.consumption_source,
+            "soc_active": "aaos" if soc_available else "none",
+            "consumption_active": active,
+            "panel_gear": panel_gear,
+            "trip_panel_hold": hold_trip,
+            "charge_curve_points": len(history),
+            "charge_curve_bms_pct": history[-1][0] if history else None,
+            "soc_pct": d.soc if soc_available else None,
+            "aaos_kwh_per_100km": trip.aaos_efficiency,
+            "bms_kwh_per_100km": trip.bms_efficiency,
+            "bms_km": trip.bms_km,
+            "partial": trip.partial,
+            **trip.diagnostics,
+        }
+        if d.display_metrics != metrics:
+            self._shared.update(display_metrics=metrics)
 
         self._set("obdState", obd)
         self._set("aaosConnected", not d.aaos_stale)

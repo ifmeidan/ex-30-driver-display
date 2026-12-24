@@ -1,80 +1,97 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:fillViewport="true">
-
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical">
     <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="24dp">
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="0dp" android:paddingEnd="12dp">
+        <ImageButton
+            android:id="@+id/back" android:layout_width="64dp" android:layout_height="64dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/battery_back" android:src="@drawable/battery_back" />
+        <TextView style="@style/BatteryHeading" android:layout_width="0dp" android:layout_weight="1"
+            android:text="@string/set_up_display" android:textSize="24sp" android:layout_marginBottom="0dp" />
 
-        <LinearLayout
-            android:id="@+id/wifi_setup"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:minHeight="76dp"
-            android:background="?attr/selectableItemBackground"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="16dp"
-            android:paddingVertical="12dp">
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/wifi_setup"
-                    android:textAppearance="@style/TextAppearance.AppCompat.Title" />
-
-                <TextView
-                    android:id="@+id/wifi_status"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:accessibilityLiveRegion="polite"
-                    android:textAppearance="@style/TextAppearance.AppCompat.Body1" />
-            </LinearLayout>
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:importantForAccessibility="no"
-                android:text="@string/wifi_open_indicator"
-                android:textSize="28sp" />
-        </LinearLayout>
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginHorizontal="16dp"
-            android:background="?android:attr/listDivider" />
-
-        <androidx.appcompat.widget.SwitchCompat
-            android:id="@+id/nav_toggle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:saveEnabled="false"
-            android:minHeight="56dp"
-            android:layout_marginTop="6dp"
-            android:paddingHorizontal="16dp"
-            android:text="@string/nav_toggle"
-            android:textAppearance="@style/TextAppearance.AppCompat.Title" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingHorizontal="16dp"
-            android:text="@string/nav_sharing_notice"
-            android:textAppearance="@style/TextAppearance.AppCompat.Body1" />
     </LinearLayout>
-</ScrollView>
+    <View style="@style/SettingsDivider" />
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:fillViewport="true">
+        <LinearLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingHorizontal="16dp" android:paddingBottom="24dp">
+            <LinearLayout android:id="@+id/setup_items" style="@style/BatterySection">
+                <TextView style="@style/BatteryHeading" android:accessibilityHeading="true"
+                    android:text="@string/telemetry_network" android:labelFor="@id/network" />
+                <TextView style="@style/BatteryLabel" android:text="@string/telemetry_help" />
+                <RadioGroup android:id="@+id/network" style="@style/DisplayChoices">
+                    <RadioButton android:id="@+id/networkWifi" style="@style/DisplayChoice"
+                        android:text="@string/option_wifi" />
+                    <RadioButton android:id="@+id/networkBle" style="@style/DisplayChoice"
+                        android:layout_marginHorizontal="8dp" android:text="@string/option_ble" />
+                    <RadioButton android:id="@+id/networkBoth" style="@style/DisplayChoice"
+                        android:text="@string/option_both" />
+                </RadioGroup>
+                <TextView android:id="@+id/linkStatus" style="@style/BatteryLabel"
+                    android:layout_marginTop="12dp" android:textColor="@color/battery_accent"
+                    android:text="@string/battery_offline" />
+                <LinearLayout android:id="@+id/bleSetup" style="@style/SettingsRow"
+                    android:layout_marginTop="8dp" android:visibility="gone">
+                    <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="wrap_content" android:orientation="vertical">
+                        <TextView style="@style/SettingsRowTitle" android:text="@string/ble_manage" />
+                        <TextView android:id="@+id/bleStatus" style="@style/BatteryLabel" />
+                    </LinearLayout>
+                    <TextView style="@style/SettingsRowArrow" />
+                </LinearLayout>
+                <LinearLayout android:id="@+id/wifi_setup" style="@style/SettingsRow"
+                    android:layout_marginTop="8dp">
+                    <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="wrap_content" android:orientation="vertical">
+                        <TextView style="@style/SettingsRowTitle" android:text="@string/wifi_setup" />
+                        <TextView android:id="@+id/wifi_status" style="@style/BatteryLabel" />
+                    </LinearLayout>
+                    <TextView style="@style/SettingsRowArrow" />
+                </LinearLayout>
+                <Button android:id="@+id/wifi_connect_now" style="@style/BatteryAction"
+                    android:text="@string/wifi_connect_now" android:textColor="@color/battery_accent"
+                    android:visibility="gone" />
+            </LinearLayout>
+            <LinearLayout style="@style/BatterySection">
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/nav_toggle"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:saveEnabled="false" android:minHeight="60dp"
+                    android:text="@string/nav_toggle" android:textColor="@color/battery_text"
+                    android:fontFamily="sans-serif-medium" android:textSize="18sp" />
+                <TextView style="@style/BatteryLabel" android:text="@string/nav_sharing_notice" />
+            </LinearLayout>
+            <LinearLayout style="@style/BatterySection">
+                <TextView style="@style/BatteryHeading" android:accessibilityHeading="true"
+                    android:text="@string/source_heading" />
+                <TextView style="@style/BatteryLabel"
+                    android:text="@string/source_average" android:labelFor="@id/avgSource" />
+                <RadioGroup android:id="@+id/avgSource" style="@style/DisplayChoices">
+                    <RadioButton android:id="@+id/avgAaos" style="@style/DisplayChoice"
+                        android:text="@string/option_aaos" />
+                    <RadioButton android:id="@+id/avgBms" style="@style/DisplayChoice"
+                        android:layout_marginStart="8dp" android:text="@string/option_bms" />
+                </RadioGroup>
+                <TextView style="@style/BatteryLabel" android:layout_marginTop="14dp"
+                    android:text="@string/source_help" />
+                <TextView style="@style/BatteryLabel" android:layout_marginTop="18dp"
+                    android:text="@string/distance_source" android:labelFor="@id/distanceSource" />
+                <RadioGroup android:id="@+id/distanceSource" style="@style/DisplayChoices">
+                    <RadioButton android:id="@+id/distanceOdo" style="@style/DisplayChoice"
+                        android:text="@string/distance_odo" />
+                    <RadioButton android:id="@+id/distancePrecise" style="@style/DisplayChoice"
+                        android:layout_marginStart="8dp" android:text="@string/distance_precise" />
+                </RadioGroup>
+                <TextView android:id="@+id/activeSummary" style="@style/BatteryLabel"
+                    android:layout_marginTop="14dp" android:textColor="@color/battery_accent"
+                    android:visibility="gone" />
+                <TextView android:id="@+id/distanceNote" style="@style/BatteryLabel"
+                    android:layout_marginTop="12dp" android:text="@string/distance_help" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

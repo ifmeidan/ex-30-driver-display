@@ -7,6 +7,7 @@ import android.car.VehiclePropertyIds.INFO_EV_BATTERY_CAPACITY
 import com.ex30companion.PropertyCatalog.EV_CHARGE_PERCENT_LIMIT
 import com.ex30companion.PropertyCatalog.EV_CHARGE_TIME_REMAINING
 import com.ex30companion.PropertyCatalog.EV_CURRENT_BATTERY_CAPACITY
+import org.json.JSONArray
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,7 +29,7 @@ class OptionalEnergyFieldsTest {
     }
 
     @Test fun probeUsesExistingEnergyPermissionAndRetainsTheLegacyCapacityAndEnergy() {
-        assertEquals(3, PropertyCatalog.optionalEnergyFields.size)
+        assertEquals(4, PropertyCatalog.optionalEnergyFields.size)
         assertTrue(PropertyCatalog.optionalEnergyFields.keys.all { id ->
             PropertyCatalog.entries.single { it.propertyId == id }.permission == Car.PERMISSION_ENERGY
         })
@@ -43,6 +44,22 @@ class OptionalEnergyFieldsTest {
         assertEquals(mapOf("current_pack_capacity_wh" to 64_080f), pending.drain())
         pending.stageLatest(resendAll = true)
         assertEquals(legacy + ("current_pack_capacity_wh" to 64_080f), pending.drain())
+    }
+
+    @Test fun nominalCapacityAlwaysComesFromTheVehicleOnBothLinks() {
+        update(EV_CURRENT_BATTERY_CAPACITY, 49_900f)
+        for (bad in listOf(null, -1f, 0f, Float.NaN, Float.POSITIVE_INFINITY, "51000")) {
+            update(INFO_EV_BATTERY_CAPACITY, 51_000f)
+            val active = pending.takeState(precise = false, prefsChanged = false)!!
+            assertEquals(51_000f, active.fields["pack_capacity_wh"])
+            assertEquals(51_000.0, JSONArray(String(BleProtocol.payload())).getDouble(12), 0.0)
+            update(INFO_EV_BATTERY_CAPACITY, bad)
+            val withdrawn = pending.takeState(precise = false, prefsChanged = false)!!
+            assertTrue(withdrawn.full)
+            assertFalse(withdrawn.fields.containsKey("pack_capacity_wh"))
+            assertEquals(49_900f, withdrawn.fields["current_pack_capacity_wh"])
+            assertTrue(JSONArray(String(BleProtocol.payload())).isNull(12))
+        }
     }
 
     @Test fun unusableOptionalReadingsClearOnceAndNeverContaminateReconnectSeeds() {
@@ -78,6 +95,13 @@ class OptionalEnergyFieldsTest {
         update(EV_CHARGE_TIME_REMAINING, 2800)
         update(EV_CHARGE_TIME_REMAINING, -20)
         assertEquals(mapOf("charge_time_remaining_s" to null), pending.drain())
+    }
+
+    @Test fun acCurrentLimitIsASettingAndCanBeWithdrawn() {
+        update(PropertyCatalog.EV_CHARGE_CURRENT_DRAW_LIMIT, 32f)
+        assertEquals(mapOf("charge_current_limit_a" to 32f), pending.drain())
+        update(PropertyCatalog.EV_CHARGE_CURRENT_DRAW_LIMIT, Float.NaN)
+        assertEquals(mapOf("charge_current_limit_a" to null), pending.drain())
     }
 
     @Test fun chargeTargetIsIndependentOfThePortAndPreservesFractionalAndZeroSettings() {

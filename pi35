@@ -1,0 +1,550 @@
+#!/usr/bin/env python3
+"""Run and record the Companion dashboard from a separate checkout. Run as display user."""
+import collections
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shutil
+import stat
+import subprocess as sp
+import sys
+import tempfile
+import time
+import zipfile
+
+ROOT = Path(__file__).resolve().parent
+RUN = ROOT / 'ex30-companion-runner'
+LOG = RUN / 'logs'
+HOME = Path.home()
+KEY = HOME / '.config/ex30/companion.key'
+PKGS = ROOT / '.test35/packages'
+UNIT = 'driver-display.service'
+# systemd sorts the merged /etc and /run drop-ins by filename. Apply the
+# temporary command after zz-navigation.conf, leaving both nav files intact.
+DROP = Path('/run/systemd/system/driver-display.service.d/zzz-ex30-test35.conf')
+LEGACY_DROP = DROP.with_name('99-ex30-test35.conf')
+MARKER = '# EX30 internal 35 '
+LAB = LOG / 'battery_lab.jsonl'
+APP = LOG / 'app.log'
+MARKS = LOG / 'test35-marks.jsonl'
+PHASES = 'boot local wifi mixed only bg call wake charge live lost rejoin end fail before after'.split()
+
+
+def run(*cmd, **kw):
+    return sp.run(list(map(str, cmd)), text=True, check=True, **kw)
+
+
+def out(*cmd):
+    return run(*cmd, stdout=sp.PIPE).stdout.strip()
+
+
+def need(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def prop(name):
+    return out('systemctl', 'show', '--no-pager', UNIT, '-p', name, '--value')
+
+
+def runtime_file(path):
+    # sudo can inherit the private umask, leaving an existing /run directory
+    # accessible only to root. Never treat EACCES as proof of absence.
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        names = out('sudo', 'ls', '-1A', '--', path.parent).splitlines()
+        if path.name not in names:
+            return False
+        mode = int(out('sudo', 'stat', '--format=%f', '--', path), 16)
+    need(stat.S_ISREG(mode), 'Unexpected runtime entry. Refusing to follow a link.')
+    return True
+
+
+def runtime_text():
+    try:
+        return DROP.read_text()
+    except PermissionError:
+        return run('sudo', 'cat', '--', DROP, stdout=sp.PIPE).stdout
+
+
+def select_drop():
+    global DROP
+    # Only commands managing the service need to inspect these files.
+    if runtime_file(LEGACY_DROP):
+        need(not runtime_file(DROP), 'Two test overrides found. Check the service.')
+        DROP = LEGACY_DROP
+
+
+def base():
+    if runtime_file(DROP):
+        lines = runtime_text().splitlines()
+        need(lines and lines[0].startswith(MARKER), 'Unknown drop-in. Do not overwrite.')
+        parts = lines[0].removeprefix(MARKER).split()
+        need(len(parts) == 3, 'Damaged runtime file. Check the service.')
+        _, path, nav = parts
+        need(lines[0] == MARKER + str(ROOT) + ' ' + path + ' ' + nav, 'Use the original test directory.')
+        return Path(path), nav == 'nav'
+    old = Path(prop('WorkingDirectory'))
+    need(old.is_absolute() and old.resolve() != RUN, 'Unexpected service directory. Use a separate clone.')
+    launch = old / 'scripts/launch.sh'
+    match = re.search(r'argv\[\]=([^;]+)', prop('ExecStart'))
+    parts = match[1].split() if match else []
+    # Cage runs with the unit's WorkingDirectory, including for ./scripts/launch.sh.
+    need(len(parts) >= 3 and parts[:2] == ['/usr/bin/cage', '--']
+         and parts[2] in (str(launch), './scripts/launch.sh', 'scripts/launch.sh'),
+         'Custom ExecStart. Check the service before testing.')
+    flags = parts[3:]
+    launcher = launch.read_text()
+    if '--aaos-nav' in launcher:
+        flags.append('--aaos-nav')
+    need(all(v == '--aaos-nav' for v in flags) and '--no-drive-log' not in launcher
+         and '--no-standby' not in launcher, 'Custom flags or disabled logging. Keep original service.')
+    return old, '--aaos-nav' in flags
+
+
+def paths():
+    old, nav = base()
+    need(os.geteuid() != 0 and prop('User') in
+         (pwd.getpwuid(os.geteuid()).pw_name, str(os.geteuid())), 'Run as the driver-display user without sudo.')
+    for path in [old, RUN, HOME]:
+        need(re.fullmatch(r'/[a-zA-Z0-9_./-]+', str(path)), 'Unsupported path.')
+    python = old / 'venv/bin/python'
+    need(python.is_file(), 'Original venv missing.')
+    return old, nav, python
+
+
+def revision():
+    if (ROOT / '.git').exists():
+        return out('git', '-C', ROOT, 'rev-parse', 'HEAD')
+    return (ROOT / 'revision.txt').read_text().strip() if (ROOT / 'revision.txt').is_file() else 'archive'
+
+
+def check():
+    print('Pi', time.strftime('%Y-%m-%d %H:%M:%S %Z'), 'test', revision()[:9])
+    run('ip', '-4', '-brief', 'addr', 'show', 'scope', 'global')
+    if shutil.which('iw'):
+        for line in out('iw', 'dev').splitlines():
+            if line.strip().startswith(('Interface ', 'type ')):
+                print(line.strip())
+    for service in [UNIT, 'bluetooth', 'rfcomm-bind']:
+        print(service, sp.run(['systemctl', 'is-active', service], text=True, stdout=sp.PIPE).stdout.strip())
+    print('rfcomm0', Path('/dev/rfcomm0').exists(), 'free_MB', shutil.disk_usage(ROOT).free // 2**20)
+    old, nav, python = paths()
+    print('original', old, 'nav flag', nav, 'temporary override', runtime_file(DROP))
+    run(python, '-c', 'import sys, PySide6, serial; print("Python",sys.version.split()[0],"Qt",PySide6.__version__)')
+    print('CHECK OK · layout and imports only')
+
+
+def periods():
+    """Compare saved baselines without editing, merging or exporting either store."""
+    original, _ = base()
+    for label, folder in [('original', original), ('test', RUN)]:
+        path = folder / 'state/trip.json'
+        if not path.is_file() or path.is_symlink():
+            print(label, 'no regular trip state')
+            continue
+        try:
+            state = json.loads(path.read_text())
+            bms = state.get('bms') or {}
+            summary = {k: state.get(k) for k in ('period_id', 'start_odo', 'start_soc')}
+            summary.update(bms_start_odo=bms.get('start_odo'), bms_start_soc=bms.get('start_soc'),
+                           bms_partial=bms.get('partial'))
+        except (OSError, ValueError, AttributeError):
+            print(label, 'unreadable trip state')
+            continue
+        print(label, {k: v for k, v in summary.items() if isinstance(v, (int, float))})
+
+
+def boot_events(lines):
+    """Only fixed labels and kernel-relative times leave this parser."""
+    milestones = {
+        'EX30 early AP trial requested': 'early AP requested',
+        'EX30 early AP trial skipped': 'early AP skipped',
+        'EX30 early AP trial busy': 'early AP already busy',
+        'EX30 early AP trial timeout': 'early AP readiness timeout',
+        'EX30 early AP trial failed': 'early AP failed',
+        'Starting NetworkManager.service': 'NetworkManager starting',
+        'Started NetworkManager.service': 'NetworkManager started',
+        'Started wpa_supplicant.service': 'supplicant started',
+        'Started driver-display.service': 'display service started',
+        'Modern display initialized': 'display initialized',
+        'INFO: listening on ': 'TCP listening',
+        'INFO: hello v=': 'TCP hello',
+        'INFO: clock synced to ': 'AAOS clock correction',
+        '(wlan0)': 'wlan0 observed',
+        'device (wlan0): supplicant interface state:': 'supplicant state',
+        'device (wlan0): state change: unavailable -> disconnected': 'wlan0 disconnected',
+    }
+    times = {}
+    pending = False
+    for line in lines:
+        stamp = re.match(r'^\[\s*(\d+\.\d+)\]', line)
+        if not stamp:
+            continue
+        at = float(stamp[1])
+        for text, label in milestones.items():
+            if text in line:
+                times.setdefault(label, at)
+        # Keep the first AP attempt separate from later hotspot/profile changes.
+        if 'device (wlan0): Activation: starting connection ' in line:
+            pending = "starting connection 'ex30-pi-ap'" in line and 'AP start' not in times
+            if pending:
+                times['AP start'] = at
+            elif 'AP start' not in times:
+                times.setdefault('other profile before AP', at)
+        elif pending and 'wlan0: AP-ENABLED' in line:
+            times.setdefault('AP enabled', at)
+        elif pending and 'device (wlan0):' in line:
+            if 'Activation: successful' in line:
+                times['AP activated'] = at
+                pending = False
+            elif re.search(r'Activation: failed|state change: \S+ -> (failed|deactivating|unmanaged|disconnected)\b', line):
+                times['AP activation interrupted'] = at
+                pending = False
+    return times
+
+
+def boot():
+    def read(*cmd):
+        try:
+            return run(*cmd, stdout=sp.PIPE, stderr=sp.DEVNULL, timeout=15, errors='replace').stdout
+        except (OSError, sp.SubprocessError):
+            return ''
+
+    journal = read('journalctl', '-b', '-q', '--no-pager', '-o', 'short-monotonic',
+                   '-u', 'NetworkManager.service', '-u', 'wpa_supplicant.service', '-u', UNIT,
+                   '-u', 'ex30-early-ap.service',
+                   r'--grep=EX30 early AP trial|NetworkManager.service|driver-display.service|wpa_supplicant.service|\(wlan0\)|wlan0: AP-ENABLED|'
+                   'Modern display initialized|INFO: (listening on|hello v=|clock synced to)')
+    times = boot_events(journal.splitlines())
+    print('Current boot · first visible journal events in seconds since boot')
+    for event in sorted(times, key=times.get):
+        print(f'+{times[event]:.3f}s {event}')
+    if 'AP activated' not in times:
+        print('AP startup incomplete or missing from readable journal')
+    for a, b in [('NetworkManager started', 'AP start'), ('wlan0 disconnected', 'AP start'),
+                 ('AP start', 'AP activated'), ('AP activated', 'TCP hello')]:
+        if a in times and b in times and times[b] >= times[a]:
+            print(f'{a} to {b}: {times[b] - times[a]:.3f}s')
+    info = read('iw', 'dev', 'wlan0', 'info')
+    mode = re.search(r'(?m)^\s*type (AP|managed)\s*$', info)
+    channel = re.search(r'(?m)^\s*channel (\d{1,3})\b', info)
+    print('Radio now · mode', mode[1] if mode else 'unknown',
+          'channel', channel[1] if channel else 'unknown')
+
+
+def env():
+    return dict(os.environ, PYTHONPATH=str(PKGS), QT_QPA_PLATFORM='wayland', EX30_TEST35='1')
+
+
+def probe(python, ble):
+    code = 'import serial, PySide6, obd2.battery_lab, ui.modern.app, aaos_bridge.receiver'
+    if ble:
+        code += '; import aaos_bridge.ble_server; from aaos_bridge.ble_protocol import read_key'
+        code += '; from pathlib import Path; import sys; read_key(Path(sys.argv[1]))'
+    run(python, '-c', code, KEY, cwd=RUN, env=env())
+
+
+def prep():
+    old, nav, python = paths()
+    probe(python, False)
+    need(not runtime_file(DROP), 'Restore before changing test dependencies.')
+    if not PKGS.exists():
+        PKGS.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=PKGS.parent) as temp:
+            run(python, '-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:',
+                '--target', temp, '-r', RUN / 'requirements-ble.txt')
+            Path(temp).rename(PKGS)
+    if not KEY.exists():
+        run(python, '-m', 'aaos_bridge.ble_server', '--init', KEY, env=env(), cwd=RUN, stdout=sp.DEVNULL)
+    probe(python, True)
+    print('PREP OK · key saved privately')
+
+
+def show_key():
+    need(sys.stdout.isatty(), 'Private screen only.')
+    _, _, python = paths()
+    probe(python, True)
+    print('PRIVATE · NO PHOTO · NO SHARING')
+    print(KEY.read_text().strip())
+
+
+def config(old, nav, ble):
+    args = ['--battery-lab']
+    if nav:
+        args.append('--aaos-nav')
+    if ble:
+        args.extend(['--ble-key', str(KEY)])
+    return '\n'.join([MARKER + f"{ROOT} {old} {'nav' if nav else 'plain'}", '[Service]',
+                      f'WorkingDirectory={RUN}', 'Environment=QT_QPA_PLATFORM=wayland',
+                      f'Environment=PYTHONPATH={PKGS}', 'Environment=EX30_TEST35=1',
+                      'ExecStart=', f"ExecStart=/usr/bin/cage -- {old}/venv/bin/python {RUN}/main.py " +
+                      ' '.join(args), ''])
+
+
+def restore():
+    if not runtime_file(DROP):
+        print('No test override.', prop('ActiveState'), prop('WorkingDirectory'))
+        return
+    old, _ = base()
+    run('sudo', '-v')
+    run('sudo', 'unlink', DROP)
+    run('sudo', 'systemctl', 'daemon-reload')
+    run('sudo', 'systemctl', 'restart', UNIT)
+    time.sleep(4)
+    need(prop('WorkingDirectory') == str(old) and prop('ActiveState') == 'active',
+         'Check driver-display.service after restore.')
+    print('RESTORED', old, 'active')
+
+
+def start(ble):
+    old, nav, python = paths()
+    probe(python, ble)
+    need(Path('/dev/rfcomm0').exists(), 'rfcomm0 missing. Check rfcomm-bind first.')
+    need(prop('ActiveState') == 'active', 'Check service first. If testing, run restore.')
+    content = config(old, nav, ble)
+    if runtime_file(DROP) and runtime_text() == content and prop('WorkingDirectory') == str(RUN):
+        print('Test already active.')
+        snap('boot')
+        return
+    LOG.mkdir(exist_ok=True)
+    offset = APP.stat().st_size if APP.exists() else 0
+    run('sudo', '-v')
+    run('sudo', 'mkdir', '-p', '-m', '0755', DROP.parent)
+    draft = DROP.with_suffix('.draft')
+    runtime_file(DROP)
+    runtime_file(draft)
+    try:
+        run('sudo', 'tee', draft, input=content, stdout=sp.DEVNULL)
+        # The display user needs the original directory marker for restore.
+        # Only the key file path, never the key itself, is in the unit.
+        run('sudo', 'chmod', '0644', draft)
+        run('sudo', 'mv', draft, DROP)
+        run('sudo', 'systemctl', 'daemon-reload')
+        need(prop('WorkingDirectory') == str(RUN) and str(RUN / 'main.py') in prop('ExecStart'),
+             'Temporary override not applied.')
+        run('sudo', 'systemctl', 'restart', UNIT)
+        invocation = prop('InvocationID')
+        print('Waiting for display (up to 40 s)...')
+        for tick in range(20):
+            time.sleep(2)
+            need(prop('ActiveState') == 'active' and prop('InvocationID') == invocation,
+                 'New service did not stay up.')
+            if APP.is_file() and tick >= 4:
+                with APP.open('rb') as handle:
+                    handle.seek(offset)
+                    data = handle.read()
+                if b'Modern display initialized' in data and b'listening on ' in data:
+                    break
+        else:
+            raise RuntimeError('Missing display or bridge startup.')
+    except (Exception, KeyboardInterrupt):
+        print('Startup failed. Restoring original service...')
+        restore()
+        raise
+    print('DASHBOARD ACTIVE', 'BLE enabled' if ble else 'Wi-Fi only')
+    snap('boot')
+
+# Export only the field-test data, never the raw app, navigation or bridge logs.
+EVENTS = re.compile(
+    r'TEST35_BLE challenges=\d+ writes_ok=\d+ reads=\d+ rejected=\d+ mtu=\d+'
+    r'|AAOS vehicle (?:TCP -> BLE|BLE -> TCP) last_tcp_ms_ago=-?\d+ ble_sample_ms_ago=-?\d+'
+    r'|BLE battery service (?:advertising|unavailable(?: \([A-Za-z0-9_.]{1,70}\))?)'
+    r'|Wi-Fi navigation only|BLE disabled|OBD2 polling started|ELM327 init failed|OBD connect attempt failed'
+    r'|Modern display initialized|AAOS source marked stale|waking from standby|entering standby'
+    r'|hello v=\d+\.\d+\.\d+(?:-internal\.\d+)? schema=\d+ fields=\d+'
+    r'|disconnected: |connected: |goodbye reason=|listening on |Battery lab logging disabled'
+)
+
+
+def events():
+    if not APP.is_file():
+        return
+    with APP.open(errors='replace') as stream:
+        for line in stream:
+            stamp = re.match(r'[\d-]{10} [\d:,]{12}', line)
+            event = EVENTS.search(line)
+            if stamp and event:
+                yield stamp[0] + ' ' + event[0].strip()
+
+
+def reconnect():
+    """Retrospective evidence only. Never touch radio, service or raw payloads."""
+    rows = []
+    for line in events():
+        try:
+            stamp = dt.datetime.fromisoformat(line[:23].replace(',', '.'))
+        except ValueError:
+            continue
+        event = line[24:]
+        # A corrected Pi clock or a new process invalidates prior timing.
+        if event == 'Modern display initialized' or (rows and stamp < rows[-1][0]):
+            rows.clear()
+        rows.append((stamp, event))
+    if not rows:
+        print('No filtered events in app.log. Run after starting the Pi display.')
+        return
+
+    def when(stamp, since=None):
+        if stamp is None:
+            return 'not seen'
+        label = stamp.isoformat(sep=' ', timespec='milliseconds')
+        if stamp.date() == rows[0][0].date():
+            label = label[11:]
+        if since is not None:
+            label += f' (+{(stamp - since).total_seconds():.1f}s)'
+        return label
+
+    def hello(since=None):
+        for stamp, mode in tcp:
+            if since is None or stamp >= since:
+                return f'{when(stamp, since)} {mode}'
+        return 'not seen'
+
+    tcp, good = [], []
+    stale = closed = report = gap = missing = None
+    for stamp, event in rows:
+        if event == 'AAOS source marked stale':
+            stale = stamp
+        elif event == 'disconnected:':
+            closed = stamp
+        elif event.startswith('hello v=') or event == 'Wi-Fi navigation only':
+            tcp.append((stamp, 'telemetry' if event.startswith('hello v=') else 'nav-only'))
+        elif event.startswith('TEST35_BLE'):
+            if report and (stamp - report).total_seconds() > 8:
+                missing = (report, stamp)
+            report = stamp
+            # Both counters must be positive in the same reporting window.
+            if re.search(r'writes_ok=[1-9][0-9]* reads=[1-9]', event):
+                if gap and gap[2] is None:
+                    gap = (*gap[:2], stamp)
+                good.append(stamp)
+            elif good and (not gap or gap[2] is not None):
+                gap = (good[-1], stamp, None)
+
+    print('Pi app.log', rows[0][0].date(), when(rows[0][0]), 'to', when(rows[-1][0]))
+    print('TCP first hello:', hello())
+    if tcp:
+        print('TCP latest hello:', when(tcp[-1][0]), tcp[-1][1])
+    if closed:
+        # An old socket can close during replacement. This is not downtime.
+        print('TCP last socket close:', when(closed), 'next hello:', hello(closed))
+    print('BLE first OK:', when(good[0] if good else None),
+          'last OK:', when(good[-1] if good else None), 'last report:', when(report))
+    if gap:
+        before, loss, recovery = gap
+        print('BLE latest gap: prior OK:', when(before), 'first incomplete:', when(loss),
+              'next OK:', when(recovery, loss))
+    if missing:
+        print('BLE reporting gap:', when(missing[0]), 'to', when(missing[1]), '(unknown link state)')
+    for stamp, change in [(s, e) for s, e in rows if e.startswith('AAOS vehicle ')][-4:]:
+        print(when(stamp), change)
+    print('AAOS last stale:', when(stale))
+    if stale:
+        print('First TCP hello after stale:', hello(stale))
+        print('First BLE OK after stale:', when(next((t for t in good if t >= stale), None), stale))
+    print('Pi clock only. Stale is a timeout, not reboot time. Socket close may be an old connection.')
+    print('A gap starts somewhere between reports. A successful window may include pre-loss samples.')
+    print('BLE OK = writes + reads in one ~5s window. Logs cannot confirm UI delivery or current state.')
+
+
+def lab_rows():
+    for path in (LAB.with_suffix('.jsonl.1'), LAB):
+        if path.is_file() and not path.is_symlink():
+            with path.open(errors='replace') as stream:
+                for line in stream:
+                    try:
+                        row = json.loads(line)
+                        if isinstance(row, dict) and type(row.get('mono_ms')) is int:
+                            yield row
+                    except ValueError:
+                        pass  # partial last write
+
+
+def snap(phase):
+    need(phase in PHASES, 'Labels: ' + ' '.join(PHASES))
+    LOG.mkdir(exist_ok=True)
+    current = prop('ActiveState')
+    active = (current == 'active' and prop('WorkingDirectory') == str(RUN)
+              and str(RUN / 'main.py') in prop('ExecStart'))
+    sockets = out('ss', '-Htn', 'state', 'established', '( sport = :7878 )') if shutil.which('ss') else None
+    history = list(events())
+    data = list(lab_rows())
+    # The runner can append samples while we read the logs. Timestamp the
+    # completed snapshot so those samples are not mistaken for future data.
+    now = round(time.monotonic() * 1000)
+    info = dict(phase=phase, unix_ms=round(time.time() * 1000), mono_ms=now,
+                service=current, test_active=active, restarts=prop('NRestarts'),
+                tcp=bool(sockets) if sockets is not None else None)
+    print(time.strftime('%H:%M:%S'), phase, current, 'test_active=', active,
+          'tcp=', info['tcp'], 'restarts=', info['restarts'])
+    start_index = max((i for i, s in enumerate(history) if 'Modern display initialized' in s), default=0)
+    recent = history[start_index:]
+    print(*[s for s in recent if 'TEST35_BLE' not in s][-6:], sep='\n')
+    print(*[s for s in recent if 'TEST35_BLE' in s][-3:], sep='\n')
+    row = data[-1] if data else {}
+    if row:
+        age = (now - row['mono_ms']) / 1000
+        info['lab_age_s'] = age
+        print('Last lab age (s)', age)
+    if active and row and 0 <= age < 8:
+        bad = [k for k, ok in row.get('checks', {}).items() if not ok]
+        info.update(source=row.get('source'), missing=bad, parked=row.get('parked'))
+        print('source=', info['source'], 'parked=', info['parked'], 'missing=', bad)
+        print('AAOS', row.get('aaos', {}))
+        if row.get('display'):
+            print('DISPLAY', row['display'])
+        if 'dd01_km' in row:
+            print('DD01 km', row['dd01_km'], 'age ms', row.get('dd01_age_ms'))
+        print('OBD', {k: v for k, v in row.get('values', {}).items() if isinstance(v, (int, float))})
+        samples = [x for x in data if now - 60000 <= x['mono_ms'] <= now and 'read' in x]
+        print('Last 60s OK', dict(collections.Counter(x['read'] for x in samples if x.get('ok'))))
+        print('Last 60s failed', dict(collections.Counter(x['read'] for x in samples if not x.get('ok'))))
+    else:
+        print('NO FRESH TEST SAMPLE')
+    with MARKS.open('a') as f:
+        print(json.dumps(info), file=f)
+
+
+def pack():
+    name = dt.datetime.now().strftime('ex30-35-%Y%m%d-%H%M%S.zip')
+    path = HOME / name
+    with zipfile.ZipFile(path, 'x', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('revision.txt', revision() + '\n')
+        z.writestr('events.txt', ''.join(v + '\n' for v in events()))
+        z.writestr('battery_lab.jsonl', ''.join(json.dumps(v) + '\n' for v in lab_rows()))
+        if MARKS.is_file() and not MARKS.is_symlink():
+            z.write(MARKS, 'marks.jsonl')
+    with zipfile.ZipFile(path) as z:
+        need(z.testzip() is None, 'Invalid archive')
+        for item in z.infolist():
+            print(item.filename, item.file_size, 'bytes')
+    print('SFTP', path)
+
+
+def main(args):
+    os.umask(0o077)
+    actions = {'check': check, 'boot': boot, 'periods': periods, 'prep': prep, 'key': show_key, 'start': lambda: start(True),
+               'wifi': lambda: start(False),
+               'restore': restore, 'pack': pack, 'reconnect': reconnect}
+    if len(args) == 2 and args[0] == 'snap':
+        snap(args[1])
+    elif len(args) == 1 and args[0] in actions:
+        if args[0] not in ('pack', 'reconnect', 'boot'):
+            select_drop()
+        actions[args[0]]()
+    else:
+        raise RuntimeError('pi35 {check|boot|periods|prep|start|key|wifi|snap LABEL|reconnect|pack|restore}')
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1:])
+    except (RuntimeError, OSError, sp.CalledProcessError) as exc:
+        sys.exit(f'STOP · {exc}')

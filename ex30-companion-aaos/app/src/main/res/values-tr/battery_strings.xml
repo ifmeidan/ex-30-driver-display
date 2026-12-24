@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="battery_pack">Batarya ölçümleri</string>
+    <string name="battery_cells">Hücreler ve sıcaklık</string>
+    <string name="battery_polarity">− Şarj     + Tüketim</string>
+    <string name="battery_soh">Sağlık tahmini (SoH)</string>
+    <string name="battery_title">Batarya</string>
+    <string name="battery_back">Geri</string>
+    <string name="battery_offline">OBD verisi bekleniyor</string>
+    <string name="battery_received">OBD · %1$s ile %2$d sn önce</string>
+    <string name="battery_parked">Batarya verileri için aracı P konumuna alın.</string>
+    <string name="battery_remain">Kalan enerji</string>
+    <string name="battery_usable">Kullanılabilir</string>
+    <string name="battery_nominal">Nominal kapasite</string>
+    <string name="battery_target">Şarj hedefi</string>
+    <string name="battery_limit">AC akım sınırı</string>
+    <string name="battery_power">AAOS gücü</string>
+    <string name="battery_avg">Ort. sıcaklık</string>
+    <string name="battery_max">En yüksek sıcaklık</string>
+    <string name="battery_sensor">Sensör no.</string>
+    <string name="battery_aux">12 V besleme</string>
+    <string name="battery_amps">Batarya akımı</string>
+    <string name="battery_volts">Batarya gerilimi</string>
+    <string name="battery_kw">OBD gücü</string>
+    <string name="battery_high">En yüksek hücre</string>
+    <string name="battery_low">En düşük hücre</string>
+    <string name="battery_hid">Yüksek hücre no.</string>
+    <string name="battery_lid">Düşük hücre no.</string>
+    <string name="battery_delta">Hücre farkı</string>
+    <string name="battery_coolant">Soğutma sıvısı</string>
+</resources>

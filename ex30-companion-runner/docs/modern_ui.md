@@ -22,9 +22,15 @@ The 0% range estimate starts under the battery, with the 10% reserve estimate be
 
 A missing speed or range reading shows a dash. The display distinguishes a measured zero from a missing field. A stale cabin link blanks speed and vehicle-reported range. OBD supplies pack temperature, which expires after 60 seconds without a reading or when OBD disconnects.
 
+The **SINCE LAST CHARGE** summary and footer share one trip distance. If the BMS interval began late, the display labels the fallback AAOS estimate. An incomplete or unavailable fallback leaves the energy and average blank. [Consumption sources and baselines](pid_map.md#charge-and-consumption)
+
+While parked, a fresh standby BLE observation can trail the last TCP sequence. If both confirm stationary P with the same trip and distance, the existing summary remains visible for up to 1.25 seconds while waiting for the next reading. Speed and gear indicators still lose visibility on an expired source. A current driving gear switches the panel to navigation immediately.
+
 ## Charging and battery temperature
 
-Plugging in switches to charge level on the left, measured charging power against SoC in the center, and live kW on the right. The footer retains the two ranges and odometer at the same coordinates and shows pack temperature in the center. When the vehicle supplies them, the charge target appears under the battery and estimated time remaining below the live power. Seconds are rounded up to the next minute. A zero estimate, an unplugged cable or a lost cabin link hides the time. Live kW is signed. The curve samples incoming power every two seconds and records zero during plugged-in discharge. A cabin-link outage blanks kW and suspends sampling. Unplugging switches back to the drive screen.
+Plugging in switches to charge level on the left, measured charging power against SoC in the center, and live kW on the right. The footer retains the two ranges and odometer at the same coordinates and shows pack temperature in the center. When the vehicle supplies them, the charge target appears under the battery and estimated time remaining below the live power. Seconds are rounded up to the next minute. A zero estimate, an unplugged cable or a lost cabin link hides the time.
+
+The curve pairs raw BMS charge percentage from DID `4801` with AAOS charging power at most once every two seconds. The main percentage on both drive and charge screens follows AAOS, independently of this curve. Each plotted point needs a distinct fresh BMS observation and available AAOS power. A missing source pauses sampling. Live kW is signed, and the curve records zero incoming power during plugged-in discharge. Unplugging clears the live trace and switches back to the drive screen.
 
 | Charging | Critical temperature while charging |
 |---|---|

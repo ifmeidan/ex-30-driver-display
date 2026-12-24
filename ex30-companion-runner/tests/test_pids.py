@@ -10,6 +10,7 @@ from obd2.pids import (
     _extract_data,
     _decode_odometer,
     _decode_hv_voltage,
+    _decode_hv_soc,
     _decode_hv_soh,
     _decode_soc_display,
     _decode_speed_f40d,
@@ -39,11 +40,19 @@ class TestOdometerDecoder:
 
 
 class TestHvVoltageDecoder:
-    def test_snoop_value(self):
-        assert _decode_hv_voltage("624801A73A") == 428.10
+    def test_voltage_and_raw_soc_use_different_dids(self):
+        assert _decode_hv_voltage("62 48 03 98 24") == 389.48
+        assert _decode_hv_soc("624801478A") == 36.628
+        assert _decode_hv_soc("624801A73A") == 85.62
+        assert _decode_hv_soc("6248010000") == 0.0
+        assert _decode_hv_voltage("624801A73A") is None
+        assert _decode_hv_soc("6248039824") is None
 
-    def test_lower_value(self):
-        assert abs(_decode_hv_voltage("624801A72F") - 427.99) < 0.01
+    def test_invalid_pack_inputs(self):
+        for decoder, did in [(_decode_hv_voltage, "4803"), (_decode_hv_current, "4802"),
+                             (_decode_hv_soc, "4801")]:
+            for suffix in ("FF", "FFFF", "800000", "8000ERROR"):
+                assert decoder("62" + did + suffix) is None
 
     def test_invalid(self):
         assert _decode_hv_voltage("NO DATA") is None

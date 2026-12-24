@@ -67,3 +67,17 @@ def test_parked_rows_keep_their_labels_readings_and_units_separate(
             assert units.y() + units.baselineOffset() == pytest.approx(reading.y() + reading.baselineOffset())
         else:
             assert reading.x() + reading.width() == pytest.approx(panel.width())
+
+
+def test_precise_distance_and_aaos_fallback_are_visible(parked_panel):
+    app, panel, model, _, _ = parked_panel
+    model._set("consumptionFallback", True)
+    model._set("preciseDistance", True)
+    model._set("tripKm", 12.345)
+    app.processEvents()
+    rows = panel.findChildren(QQuickItem)
+    assert any(row.property("text") == "SINCE LAST CHARGE · AAOS" for row in rows)
+    assert next(row for row in rows if row.property("label") == "Distance").property("value") == "12.35"
+    model._set("consumptionFallback", False)
+    model._set("preciseDistance", False)
+    model._set("tripKm", 123456)

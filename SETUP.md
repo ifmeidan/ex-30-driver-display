@@ -106,9 +106,7 @@ the `rfcomm-bind` service, builds the Python environment, and installs
 
 ## 4. Set up the WiFi bridge (one-time)
 
-The head unit and the Pi talk over the Pi's own WiFi access point — no
-internet involved, and the OBD link stays on Bluetooth so the radio is
-free:
+For Wi-Fi or **Both**, use the Pi's local access point. No internet connection is required. The independent Bluetooth OBD connection stays in place. If you only want vehicle and battery readings over Bluetooth LE, you can skip the access point. Google Maps guidance always needs Wi-Fi.
 
 ```bash
 AP_COUNTRY=<your-two-letter-code> AP_PASS=<your-passphrase> ./scripts/install_pi_ap.sh
@@ -183,25 +181,18 @@ only returns after a power cycle.
    name (`ex30-pi` or your custom SSID). For the Pi setup in step 4, select
    **WPA2 password required** and enter your passphrase. Leave that option
    unchecked for an open access point.
-2. Tap **Save and connect** once during setup. For a named network, enable device Location
-   (including **Infotainment apps** if listed) and grant Companion **Precise**
-   location with **Allow all the time**. This lets Companion request a Wi-Fi scan
-   and check the joined network name while the activity is closed. If the car is
-   already on the Pi network, the bridge can connect immediately.
+2. Choose **Save profile** to store the receiver settings in Companion. For a named
+   network, enable device Location and allow precise location in the background
+   to check the joined network when the app is closed. **Add to car Wi-Fi** also
+   opens Android's network save flow. Check the separate car save result.
+   If the system opens a blank form, enter the network and security details there.
 
-   If the car has yet to join the Pi network, approve Android's **Add network**
-   form for a new profile. Some AAOS versions show a blank form where you enter
-   the SSID, security type and password. When the Wi-Fi list opens, select the
-   Pi network and enable **Auto-connect**. Choose **Stay connected** if the car
-   asks about the Pi's internet-free network. On later edits, **Add to car Wi-Fi**
-   lets you restore a network the car has forgotten.
-
-   On later drives Android can rejoin the saved Wi-Fi automatically. If the car
-   has yet to join the named Pi network 30 seconds after the bridge starts or
-   wakes, Companion asks Android to scan once. Keep Wi-Fi and Location enabled.
-   As soon as that link is available, Companion tries the Pi. If the Pi is still
-   starting or the connection drops, Companion keeps retrying while the bridge
-   is awake, with up to 30 seconds between receiver connection attempts.
+   Enable auto-connect for the saved Pi network if offered by your car. The app
+   watches the route immediately, then requests scans at 20, 30, 60 and 120 seconds after wake or Wi-Fi loss
+   and every 45 seconds thereafter while disconnected. Android decides when to scan and join. If the
+   car stays on another network, **Connect now** in parked settings requests
+   one local connection. Cancelling the picker returns to silent monitoring.
+   With the Pi network already available the app retries TCP directly.
 
 3. **Grant the car permissions** when prompted (a one-time consolidated
    prompt): vehicle **speed** and **energy** are "dangerous"-tier on
@@ -216,9 +207,17 @@ only returns after a power cycle.
    The bridge service starts again on head-unit boot.
 
 For a host-only setup, leave the WiFi name empty and join the receiver's
-network in car Settings → Network → WiFi. Choose **Stay connected** if
+network in car Settings → Network → WiFi. Choose **Stay connected** if available and
 Android reports that it has no internet. Existing host-only setups and
 versions showing only a host field use this method.
+
+### Optional Bluetooth LE connection
+
+Follow the [Pi peripheral setup](ex30-companion-runner/docs/battery_ble.md#one-time-setup) once, including the BLE dependencies and the `--ble-key` argument. Keep the key private. This link is separate from the adapter pairing in step 3. In **Set up display**, select **Bluetooth LE** or **Both**, enter the Pi code and allow Nearby devices. Once a key is saved, **Bluetooth LE settings** lets you manage it. A saved key by itself does not activate the link. If the Pi runs the original Wi-Fi-only software, leave Companion on **Wi-Fi** until you upgrade the Pi.
+
+### Battery and trip settings
+
+The dashboard and parked Battery overview use AAOS charge. An older BMS gauge selection has no effect. Choose AAOS or BMS for **Average consumption**, then choose the odometer or **Precise distance**. Both selections keep the existing charge period. The BMS estimate requires a complete charge baseline, a current OBD reading and the nominal capacity from the car. [Trip calculations](ex30-companion-runner/docs/pid_map.md#charge-and-consumption)
 
 ### Share Google Maps navigation
 
@@ -249,7 +248,7 @@ Start guidance in Google Maps. The Pi drive screen shows the distance, road, ETA
 | The car joins a different network | Open the saved Pi network in car Wi-Fi settings and check **Auto-connect**. Select the Pi network manually if the head unit continues to prefer another saved network. |
 | Display blank | `journalctl -u driver-display -f`; HDMI ribbon seated? `display_auto_detect=0` present in `/boot/firmware/config.txt`? cage needs seatd — `systemctl status seatd` |
 | Clock wrong on the display | `./scripts/install_clock_sync.sh` run? Timezone set? It corrects within seconds of the first AAOS frame |
-| Speed shows `–` | The AAOS bridge is stale (15 s without frames) — speed is AAOS-only by design (see the README source table). Check the dashboard’s AAOS link status, the head unit’s Wi-Fi and Companion’s battery-optimization setting |
+| Speed shows `–` | Speed comes from AAOS and expires independently after three seconds without a new sample. Check the dashboard’s AAOS link status, the head unit’s Wi-Fi and Companion’s battery-optimization setting |
 | Values look stale | Only the power/regen gauge falls back to OBD2 when the bridge is stale; SoC retains its last reading, ambient remains available while OBD is connected, and the car’s range shows a dash. Brake, battery temp and odometer are always OBD2 |
 
 The Pi records connection events and vehicle telemetry in `logs/aaos_bridge_YYYYMMDD.jsonl`. The current Maps notification stays in memory and is excluded from Pi logs and drive CSVs.

@@ -66,12 +66,16 @@ Item {
 
     function decimal(v) { return v < 0 ? "—" : v.toFixed(1) }
 
-    Caption { text: "SINCE LAST CHARGE" }
+    Caption {
+        text: vehicle.consumptionFallback ? "SINCE LAST CHARGE · AAOS"
+              : vehicle.consumptionUsesBms ? "SINCE LAST CHARGE · BMS" : "SINCE LAST CHARGE"
+    }
     Column {
         y: 34
         TripRow {
             label: "Distance"
-            value: vehicle.tripKm < 0 ? "—" : Theme.fmtThousands(vehicle.tripKm)
+            value: vehicle.tripKm < 0 ? "—" : vehicle.preciseDistance && vehicle.tripKm < 1000
+                   ? vehicle.tripKm.toFixed(2) : Theme.fmtThousands(vehicle.tripKm)
             unit: "km"
         }
         TripRow { label: "Net energy"; value: panel.decimal(vehicle.tripKwhUsed); unit: "kWh" }

@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.os.Binder
 import android.os.IBinder
 import androidx.car.app.activity.CarAppActivity
 import androidx.core.app.NotificationCompat
@@ -26,42 +27,95 @@ class BridgeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var carService: CarPropertyService? = null
     private var bridge: BridgeClient? = null
+    // Navigation-only and telemetry need different TCP sessions on the same Wi-Fi.
+    private val wifi by lazy { BridgeWifi(this) { bridge?.closeSocketQuietly() } }
+    private var ble: BleBridge? = null
+    @Volatile private var displayPrefs = 0
+    private var bleEnabled = false
     private var parkedMonitor: ParkedModeMonitor? = null
 
     override fun onCreate() {
         super.onCreate()
         startForeground(NOTIFICATION_ID, buildNotification())
+        WifiDebugLog.wake(this)
+        WifiDebugLog.record(this, "Bridge service started · build ${BuildConfig.VERSION_CODE} · Android uptime ${android.os.SystemClock.elapsedRealtime() / 1000} s")
+        if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) scope.launch(Dispatchers.IO) {
+            WifiDebugLog.record(this@BridgeService, "Startup profile · ${BridgeSettings.localWifiStatus(this@BridgeService)}")
+        }
         val monitor = ParkedModeMonitor(this, scope)
         parkedMonitor = monitor
         carService = CarPropertyService(this).also { it.start() }
-        bridge = BridgeClient(
-            this,
-            parkedState = monitor.state,
-            navEnabledProvider = { BridgeSettings.navEnabled(this) },
-        )
+        displayPrefs = readDisplayPrefs()
+        bleEnabled = BleSetup.enabled(this) && BleSetup.allowed(this)
+        ble = BleBridge(this, scope, monitor.state) { displayPrefs }
         // Parked flips also trim/restore the VHAL subscriptions themselves —
         // no 30 Hz power callbacks for a locked, empty car.
         // Car callbacks and permission refreshes also run on the main thread.
         scope.launch(Dispatchers.Main.immediate) {
-            monitor.state.collect { st -> carService?.setParked(st.parked) }
+            monitor.state.collect { st ->
+                if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) {
+                    if (st.parked) WifiDebugLog.sleep(this@BridgeService) else WifiDebugLog.wake(this@BridgeService)
+                    val mode = if (st.parked) "asleep" else "awake"
+                    WifiDebugLog.record(this@BridgeService, "Power monitor · $mode (${st.reason})")
+                }
+                carService?.setParked(st.parked)
+            }
         }
     }
 
+    private fun readDisplayPrefs() = displayPreferenceBits(BridgeSettings.consumptionSource(this))
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         carService?.refreshPermissions()
-        bridge?.start(reconnect = intent?.action == ACTION_CONNECT)
+        displayPrefs = readDisplayPrefs()
+        val mode = BridgeSettings.network(this)
+        val useBle = BleSetup.enabled(this) && BleSetup.allowed(this)
+        if (intent?.action == ACTION_BLE || useBle != bleEnabled) ble?.refresh()
+        bleEnabled = useBle
+        if (!useBle) BatteryFeed.clearBle()
+
+        // A TCP session has exactly one role, negotiated in its hello. Never leave the
+        // old coalescer or the battery return path running on a navigation-only socket.
+        val useWifi = mode.needsWifi(BridgeSettings.navEnabled(this))
+        if (!useWifi || bridge?.wifiTelemetry != mode.wifiTelemetry) {
+            bridge?.stop(keepWifi = useWifi)
+            bridge = null
+            BatteryFeed.clearWifi()
+        }
+        if (useWifi) {
+            if (bridge == null) bridge = BridgeClient(
+                this, wifi, parkedState = parkedMonitor?.state,
+                navEnabledProvider = { BridgeSettings.navEnabled(this) },
+                wifiTelemetry = mode.wifiTelemetry,
+                displayPrefsProvider = { displayPrefs },
+            )
+            bridge?.start(reconnect = intent?.action == ACTION_CONNECT)
+        }
         // START_STICKY: if Android kills us under memory pressure, restart
         // automatically with a null intent. Acceptable because every dependency
         // (host setting, repository) is global state, not request-scoped.
         return START_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    // Local binder, no queued intent or replay on service/Activity recreation.
+    internal inner class WifiControls : Binder() {
+        fun connectNow(): Boolean = bridge != null &&
+            BridgeSettings.network(this@BridgeService).needsWifi(BridgeSettings.navEnabled(this@BridgeService)) &&
+            wifi.connectNow()
+    }
+
+    override fun onBind(intent: Intent?): IBinder = WifiControls()
 
     override fun onDestroy() {
+        WifiDebugLog.record(this, "Bridge service stopping")
+        WifiDebugLog.sleep(this)
         parkedMonitor?.release()
         parkedMonitor = null
+        ble?.stop()
         scope.cancel()
+        ble = null
+        BatteryFeed.clearBle()
+        BatteryFeed.clearWifi()
         bridge?.stop()
         bridge = null
         carService?.stop()
@@ -100,6 +154,10 @@ class BridgeService : Service() {
     companion object {
         private const val CHANNEL_ID = "ex30_bridge_status"
         private const val NOTIFICATION_ID = 1
+
+        private const val ACTION_BLE = "com.ex30companion.BLE"
+
+        fun refreshBle(context: Context) = start(context, ACTION_BLE)
 
         private const val ACTION_CONNECT = "com.ex30companion.CONNECT"
 

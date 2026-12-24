@@ -3,8 +3,8 @@
 from dataclasses import dataclass, field
 
 
-# Nominal capacity reported by INFO_EV_BATTERY_CAPACITY on the EX30 Long Range.
-DEFAULT_PACK_WH = 66_000.0
+# Kept for old launchers importing this name. Only AAOS supplies capacity.
+DEFAULT_PACK_WH: float | None = None
 
 
 @dataclass
@@ -66,7 +66,7 @@ class Settings:
     standby: StandbyConfig = field(default_factory=StandbyConfig)
     log_dir: str = "logs"
     debug: bool = False
-    # Capacity used at startup until AAOS reports the vehicle's own value.
-    pack_capacity_wh: float = DEFAULT_PACK_WH
+    # Deprecated. Preserve the old constructor slot, never seed live readings.
+    pack_capacity_wh: float | None = DEFAULT_PACK_WH
     # Opt-in handling for AAOS Maps notification presentation frames.
     aaos_nav_enabled: bool = False

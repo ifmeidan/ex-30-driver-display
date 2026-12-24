@@ -1,0 +1,9 @@
+<resources>
+    <color name="battery_background">#0B1015</color>
+    <color name="battery_surface">#161F28</color>
+    <color name="battery_divider">#2D3A45</color>
+    <color name="battery_text">#F2F7FA</color>
+    <color name="battery_label">#AFC0CF</color>
+    <color name="battery_accent">#6BE3C2</color>
+    <bool name="light_bars">false</bool>
+</resources>
