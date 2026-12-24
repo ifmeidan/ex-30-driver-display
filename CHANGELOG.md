@@ -6,6 +6,11 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
+### Pi follow-up for Companion 1.0.18
+
+- Verify echo suppression after slow ELM327 resets before polling the battery. Keep strict response checks for BMS measurements.
+- Compare 66 and 69 kWh estimates in the Pi field test. Both use the same BMS charge drop and distance since the last charge. The regular display and range projection retain the vehicle's nominal capacity.
+
 ### Companion 1.0.18 (build 40) · internal candidate
 
 - Keep fresh authenticated BLE telemetry ready while TCP is active. Switch on socket close or when TCP stops advancing. Reject delayed updates that would roll back distance. Expire a frozen speed independently of the vehicle feed.

@@ -102,6 +102,10 @@ Güncel BLE ile `source=ble`, ilerleyen `seq` ve sabit `period_id` beklenir. Pi�
 
 ## 6 · Sürüşü kaydet
 
+**66 ve 69 kWh karşılaştırması.** `pi35` testinde ortalama tüketimi BMS olarak seç. Geçerli BMS ölçümü ve eksiksiz dönem başlangıcı varsa P ekranı her iki kapasite için net enerjiyi ve ortalamayı gösterir. Alt şeritte iki ortalama en az 1 km sonra yan yana görünür. İkisi de son şarjdan itibaren aynı BMS yüzde puan farkını ve mesafeyi kullanır. Araçtan gelen nominal kapasite, menzil ve kaydedilmiş dönem değişmez. AAOS yedeği aktifken karşılaştırma gizlenir.
+
+İlk ve son `snap` kayıtlarında `bms_66_net_kwh`, `bms_69_net_kwh`, `bms_66_kwh_per_100km` ve `bms_69_kwh_per_100km` alanlarını karşılaştır. Sadece yeni yol bölümünü ölçmek için aynı dönemin iki durağındaki net enerji farkını mesafe farkına böl ve 100 ile çarp. Parkta harcanan enerji de iki kayıt arasındaki farka girer.
+
 P’de `SINCE LAST CHARGE` başlığını ve başlangıç mesafesini kontrol et. İstersen **Wi-Fi ve BLE tanılama → Mesafe kontrolü → Başlat** ile AAOS’ta en fazla 18.000 örneği geçici olarak kaydet. Kalibrasyonu görmek için mümkünse 12 km veya daha uzun bir rota seç. Kısa sürüş de mesafeyi sınar. İlk 1 km’de ortalama boş kalabilir.
 
 ```bash

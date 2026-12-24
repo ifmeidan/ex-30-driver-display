@@ -66,6 +66,29 @@ Item {
 
     function decimal(v) { return v < 0 ? "—" : v.toFixed(1) }
 
+    // Use the existing summary area so session totals and the footer stay put.
+    component Cell: Text {
+        color: parent.heading ? Theme.subtext : Theme.text
+        font.family: Theme.displayFont
+        font.pixelSize: parent.heading ? 19 : 25
+        font.features: ({ "tnum": 1 })
+        fontSizeMode: Text.HorizontalFit
+        minimumPixelSize: 16
+        horizontalAlignment: Text.AlignRight
+    }
+
+    component CapacityRow: Row {
+        required property string capacity
+        required property string energy
+        required property string average
+        property bool heading: false
+        height: heading ? 25 : 32
+
+        Cell { width: 120; text: parent.capacity; horizontalAlignment: Text.AlignLeft }
+        Cell { width: 132; text: parent.energy }
+        Cell { width: 172; text: parent.average }
+    }
+
     Caption {
         text: vehicle.consumptionFallback ? "SINCE LAST CHARGE · AAOS"
               : vehicle.consumptionUsesBms ? "SINCE LAST CHARGE · BMS" : "SINCE LAST CHARGE"
@@ -73,17 +96,40 @@ Item {
     Column {
         y: 34
         TripRow {
+            height: vehicle.bmsComparison ? 33 : 38
             label: "Distance"
             value: vehicle.tripKm < 0 ? "—" : vehicle.preciseDistance && vehicle.tripKm < 1000
                    ? vehicle.tripKm.toFixed(2) : Theme.fmtThousands(vehicle.tripKm)
             unit: "km"
         }
-        TripRow { label: "Net energy"; value: panel.decimal(vehicle.tripKwhUsed); unit: "kWh" }
-        TripRow { label: "Recovered"; value: panel.decimal(vehicle.tripRegenKwh); unit: "kWh" }
         TripRow {
+            visible: !vehicle.bmsComparison
+            label: "Net energy"; value: panel.decimal(vehicle.tripKwhUsed); unit: "kWh"
+        }
+        TripRow {
+            height: vehicle.bmsComparison ? 33 : 38
+            label: "Recovered"; value: panel.decimal(vehicle.tripRegenKwh); unit: "kWh"
+        }
+        TripRow {
+            visible: !vehicle.bmsComparison
             label: "Avg. consumption"
             value: panel.decimal(vehicle.tripEfficiency)
             unit: "kWh/100 km"
+        }
+        Column {
+            visible: vehicle.bmsComparison
+            objectName: "parkedCapacityComparison"
+            CapacityRow { heading: true; capacity: "Capacity"; energy: "Net kWh"; average: "kWh/100 km" }
+            CapacityRow {
+                capacity: "66 kWh"
+                energy: vehicle.bmsKwh66 < 0 ? "—" : vehicle.bmsKwh66.toFixed(2)
+                average: panel.decimal(vehicle.bmsAvg66)
+            }
+            CapacityRow {
+                capacity: "69 kWh"
+                energy: vehicle.bmsKwh69 < 0 ? "—" : vehicle.bmsKwh69.toFixed(2)
+                average: panel.decimal(vehicle.bmsAvg69)
+            }
         }
     }
 

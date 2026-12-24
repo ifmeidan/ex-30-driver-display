@@ -11,6 +11,7 @@ live connection state without any cross-thread Qt signalling.
 """
 
 import logging
+import os
 import time
 from datetime import datetime
 
@@ -73,6 +74,11 @@ _FIELDS = [
     ("socFallback", bool, False),
     ("consumptionUsesBms", bool, False),
     ("consumptionFallback", bool, False),
+    ("bmsComparison", bool, False),
+    ("bmsAvg66", float, -1.0),
+    ("bmsAvg69", float, -1.0),
+    ("bmsKwh66", float, -1.0),
+    ("bmsKwh69", float, -1.0),
     ("preciseDistance", bool, False),
     ("batteryTemp",  float, 0.0),
     ("batteryTempAvailable", bool, False),
@@ -129,6 +135,7 @@ class VehicleModel(_build_base()):
         super().__init__(parent)
         self._values = {name: default for name, _t, default in _FIELDS}
         self._shared = shared_data
+        self._compare_capacity = os.environ.get("EX30_TEST35") == "1"
         self.artwork = NavigationArtwork()
         self._last_navigation_display = None
         self._conn = conn_status
@@ -307,6 +314,24 @@ class VehicleModel(_build_base()):
         def _f(v):
             return float(v) if v is not None else -1.0
 
+        comparison = {}
+        if self._compare_capacity:
+            # Same complete charge period and distance as the primary result.
+            # Neither hypothetical capacity feeds back into the tracker or range.
+            delta = trip.diagnostics["bms_delta_pct"] if trip.uses_bms else None
+            for capacity in (66, 69):
+                net = delta * capacity / 100.0 if delta is not None else None
+                avg = None
+                if net is not None and trip.bms_efficiency is not None and trip.bms_km:
+                    avg = max(0., net) * 100. / trip.bms_km
+                comparison[f"bms_{capacity}_net_kwh"] = net
+                comparison[f"bms_{capacity}_kwh_per_100km"] = avg
+                if not hold_trip:
+                    self._set(f"bmsKwh{capacity}", max(0., net) if net is not None else -1.)
+                    self._set(f"bmsAvg{capacity}", _f(avg))
+            if not hold_trip:
+                self._set("bmsComparison", delta is not None)
+
         if not hold_trip:
             self._set("preciseDistance", trip.diagnostics["distance_active"] == "precise")
             self._set("consumptionFallback", d.consumption_source == "bms" and active == "aaos")
@@ -334,6 +359,7 @@ class VehicleModel(_build_base()):
             "bms_km": trip.bms_km,
             "partial": trip.partial,
             **trip.diagnostics,
+            **comparison,
         }
         if d.display_metrics != metrics:
             self._shared.update(display_metrics=metrics)
