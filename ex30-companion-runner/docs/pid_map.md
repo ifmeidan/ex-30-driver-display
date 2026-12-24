@@ -45,7 +45,18 @@ passes:
 
 ---
 
-## ELM327 init sequence (confirmed working)
+## ELM327 startup
+
+The Pi resets the adapter with `ATZ` and sends `ATE0` at least twice.
+After a slow reset, an empty response, the reset banner or an echoed
+`ATE0` can arrive in place of the expected acknowledgement. Startup waits
+for a separate plain `OK` within five attempts. It then requires a plain
+`OK` for each of `ATL0`, `ATS0`, `ATH0`, `ATM0` and `ATAT1`. If this
+fails the supervisor reconnects before polling. DD01 alone can decode
+with an echoed command even when strict battery decoders reject it.
+
+The following reference capture used headers on. The Pi reads with
+headers off (`ATH0`).
 
 ```
 ATZ
