@@ -95,7 +95,6 @@ internal class BatteryScreen(context: CarContext, private val section: Section? 
         if (!permitted) return result.setLoading(true).build()
         val snapshot = BatteryFeed.current()
         val values = BatteryDisplay.read(VehicleStateRepository.state.value, snapshot?.fields.orEmpty())
-        val charge = BatteryDisplay.charge(values, BridgeSettings.socSource(carContext))
         val locale = carContext.resources.configuration.locales[0]
         fun number(value: Double?, digits: Int, unit: String): String {
             val formatted = value?.let { String.format(locale, "%.${digits}f", it) } ?: return "—"
@@ -111,14 +110,11 @@ internal class BatteryScreen(context: CarContext, private val section: Section? 
         if (section == null) {
             val status = if (snapshot == null || snapshot.fields.isEmpty()) carContext.getString(BatteryFeed.waitingLabel())
                 else carContext.getString(R.string.battery_received, snapshot.source, snapshot.ageMs / 1000)
-            val primary = if (charge.useBms) "BMS" else "AAOS"
-            val secondary = if (charge.useBms) "AAOS" else "BMS"
-            val percent = number(charge.primary, if (charge.useBms) 2 else 0, "%")
-            val other = number(charge.secondary, if (charge.useBms) 0 else 2, "%")
+            val charge = number(BatteryDisplay.percent(values), 0, "%")
             rows.addItem(Row.Builder().setTitle(carContext.getString(R.string.link_readings)).addText(status).build())
             for (group in Section.entries) {
                 val text = when (group) {
-                    Section.ENERGY -> "$primary $percent   ·   $secondary $other   ·   " + number(values["range"], 0, "km")
+                    Section.ENERGY -> "AAOS $charge   ·   " + number(values["range"], 0, "km")
                     Section.PACK -> listOf("volts" to "V", "amps" to "A", "kw" to "kW")
                         .joinToString("   ·   ") { (key, unit) -> number(values[key], 2, unit) }
                     Section.CELLS -> item(group.metrics[2]) + "   ·   " + item(group.metrics[6])

@@ -129,9 +129,9 @@ def test_received_source_is_local_and_atomic_with_values(tmp_path, monkeypatch):
     assert writes[0].aaos_last_msg_ts == writes[1].aaos_last_msg_ts > 0
 
 
-@pytest.mark.parametrize("mask,expected", [(0, ("aaos", "aaos")), (1, ("bms", "aaos")),
-                                           (2, ("aaos", "bms")), (3, ("bms", "bms"))])
-def test_independent_profile_settings_over_both_transports(tmp_path, mask, expected):
+@pytest.mark.parametrize("mask,expected", [(0, ("aaos", "aaos")), (1, ("aaos", "aaos")),
+                                           (2, ("aaos", "bms")), (3, ("aaos", "bms"))])
+def test_retired_soc_preference_is_ignored_over_both_transports(tmp_path, mask, expected):
     shared = SharedVehicleData()
     rec = AaosBridgeReceiver(shared, log_dir=str(tmp_path))
 
@@ -156,12 +156,12 @@ def test_independent_profile_settings_over_both_transports(tmp_path, mask, expec
                                           "display_prefs": invalid}).encode())
             assert sources() == expected
         rec._process_line(b'{"type":"state","fields":{"gear":"P"},"display_prefs":3}')
-        assert sources() == ("bms", "bms")
+        assert sources() == ("aaos", "bms")
         rec.receive_ble({"gear": "D", "display_prefs": 3 - mask})
         rec._process_line(b'{"type":"hello"}')
         # Fresh standby BLE owns the display until a reading on this new subscription.
         assert shared.get("aaos_source") == "ble"
-        assert sources() == ("bms" if (3 - mask) & 1 else "aaos", "bms" if (3 - mask) & 2 else "aaos")
+        assert sources() == ("aaos", "bms" if (3 - mask) & 2 else "aaos")
         rec._process_line(b'{"type":"state","fields":{"gear":"P"}}')
         assert sources() == ("aaos", "aaos")
 
@@ -188,7 +188,7 @@ def test_nav_only_socket_cannot_capture_telemetry_or_return_battery(tmp_path):
         first = shared.snapshot()
         assert (first.aaos_source, first.gear, first.soc_aaos) == ("ble", "P", 22500)
         assert first.aaos_last_msg_ts == before.aaos_last_msg_ts
-        assert first.soc_source == first.consumption_source == "bms"
+        assert first.soc_source == "aaos" and first.consumption_source == "bms"
         assert first.distance_source == "odo" and first.charge_state is None
         rec._last_ble = time.monotonic() - 4
         rec.receive_ble({"gear": "N", "soc_aaos": 22000, "display_prefs": 1})
@@ -271,7 +271,7 @@ def test_no_tcp_control_frame_can_extend_ble_lease(tmp_path):
 
 def test_missing_full_fields_are_withdrawn_without_mixing_battery_sessions(tmp_path):
     shared = SharedVehicleData()
-    rec = AaosBridgeReceiver(shared, log_dir=str(tmp_path), pack_capacity_wh=66000)
+    rec = AaosBridgeReceiver(shared, log_dir=str(tmp_path))
     rec.receive_ble(dict(gear="P", speed_display_aaos=1, soc_aaos=30000,
                          current_pack_capacity_wh=60000, range_m_aaos=118000,
                          charge_port_connected=True, battery_power_mw=4200000))
@@ -281,7 +281,8 @@ def test_missing_full_fields_are_withdrawn_without_mixing_battery_sessions(tmp_p
     assert snap.aaos_source == "tcp" and snap.gear_known and snap.gear == "R"
     assert not snap.speed_known and not snap.range_known and not snap.charge_power_known
     assert snap.range_m_aaos == 0
-    assert snap.current_pack_capacity_wh is None and snap.soc == 50
+    assert snap.current_pack_capacity_wh is None and not snap.soc_known
+    assert snap.nominal_pack_capacity_wh is None and snap.soc_aaos == 33000
     assert snap.charge_port_connected is None and not snap.is_charging
     rec._process_line(b'{"type":"state","full":true,"fields":{"speed_display_aaos":5}}')
     snap = shared.snapshot()

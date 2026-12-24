@@ -4,7 +4,6 @@
     <string name="telemetry_help">Sürücü ekranı ve batarya ölçümleri için bağlantıyı seçin.</string>
     <string name="option_both">İkisi de</string>
     <string name="source_heading">Pi ekranındaki veri kaynakları</string>
-    <string name="source_soc">Ana şarj göstergesi</string>
     <string name="source_average">Ortalama tüketim</string>
     <string name="option_aaos">Araç (AAOS)</string>
     <string name="option_bms">Batarya (BMS)</string>
@@ -37,7 +36,7 @@
     <string name="energy_group">Şarj ve enerji</string>
     <string name="link_readings">Pi bağlantısı</string>
     <string name="power_flow">Güç yönü</string>
-    <string name="source_help">Pi iki ortalamayı da hesaplar. BMS tahmini, doluluk farkını aracın bildirdiği nominal kapasiteyle çarpar. Seçimler yolculuğu sıfırlamaz.</string>
+    <string name="source_help">Şarj göstergesi araç verisini (AAOS) kullanır. BMS tüketim tahmini doluluk farkına ve aracın bildirdiği nominal kapasiteye dayanır. Kaynak değişse de yolculuk korunur.</string>
     <string name="pi_active">Pi · %1$s  |  Şarj · %2$s  |  Ortalama · %3$s  |  Mesafe · %4$s</string>
     <string name="distance_check">Mesafe kontrolü</string>
     <string name="distance_check_scope">Hız ve ölçüm zamanı yalnızca bu test için bellekte tutulur. 18.000 örnekte kayıt durur. Sonucu burada görmek için parkta tekrar açın. Temizlediğinizde veya uygulama işlemi sonlandığında örnekler silinir.</string>

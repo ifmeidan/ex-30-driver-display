@@ -49,12 +49,60 @@ class TransportPreferencesTest {
         val pending = PendingVehicleFields()
         pending.enqueueState(queue, null)
         assertTrue(queue.tryReceive().isFailure)
-        for (prefs in listOf(3, 0)) {
+        for (prefs in listOf(displayPreferenceBits("bms"), displayPreferenceBits("aaos"))) {
             pending.enqueueState(queue, prefs)
             val state = JSONObject(queue.tryReceive().getOrThrow())
             assertEquals("state", state.getString("type"))
             assertEquals(0, state.getJSONObject("fields").length())
             assertEquals(prefs, state.getInt("display_prefs"))
+        }
+    }
+
+    @Test fun chargeGaugeUsesAaosOnBothLinksIncludingTheFirstHello() {
+        for ((consumption, expected) in listOf("bms" to 2, "aaos" to 0, "unknown" to 0)) {
+            val prefs = displayPreferenceBits(consumption)
+            val hello = JSONObject(bridgeHello(BuildConfig.VERSION_NAME, wifiTelemetry = true, displayPrefs = prefs))
+            assertEquals(expected, hello.getInt("display_prefs"))
+            val ble = JSONArray(String(BleProtocol.payload(prefs, tripSupported = true, precise = true)))
+            assertEquals(expected, ble.getInt(17))
+            assertEquals(1, ble.getJSONArray(18).getInt(0))
+        }
+    }
+
+    @Test fun fieldDiagnosticsStayOutOfReleaseWithoutDisablingAutoJoin() {
+        assertEquals(BuildConfig.DEBUG, BuildConfig.WIFI_SCAN_DIAGNOSTICS)
+        assertTrue(BuildConfig.WIFI_TARGETED_RECONNECT)
+    }
+
+    @Test fun originalBlePiKeepsReceiving17SlotsEvenWithBmsAndPreciseSelected() {
+        val peer = BlePeer()
+        for (response in listOf("{}", """{"aux_v":14.2}""", """{"4801":"A2D2","bms_soc":83.364}""",
+                """{"4803":"ABE4","bms_soc":83.364}""", """{"4801":123,"bms_soc":83.364}""",
+                """{"bms_soc":-1}""", """{"bms_soc":"83.364"}""")) {
+            peer.observe(JSONObject(response))
+            assertEquals(17, JSONArray(String(peer.payload(2, true))).length())
+        }
+    }
+
+    @Test fun bleExtensionsAreLearnedPerConnectionAndSurviveMissingSamples() {
+        val older = BlePeer()
+        assertEquals(17, JSONArray(String(older.payload(2, true))).length())
+        older.observe(JSONObject("""{"bms_soc":83.364}"""))
+        older.observe(JSONObject())
+        val maskOnly = JSONArray(String(older.payload(2, true)))
+        assertEquals(18, maskOnly.length())
+        assertEquals(2, maskOnly.getInt(17))
+        assertEquals(17, JSONArray(String(older.payload(0, true))).length())
+
+        val current = BlePeer()
+        assertEquals(17, JSONArray(String(current.payload(2, true))).length())
+        current.observe(JSONObject("""{"_trip":1}"""))
+        current.observe(JSONObject())
+        for (mask in listOf(0, 2)) {
+            val extended = JSONArray(String(current.payload(mask, true)))
+            assertEquals(19, extended.length())
+            assertEquals(mask, extended.getInt(17))
+            assertEquals(1, extended.getJSONArray(18).getInt(0))
         }
     }
 
@@ -82,10 +130,9 @@ class TransportPreferencesTest {
             samples.forEach { (id, value) -> VehicleStateRepository.updateFromVehicle(id, value) }
             val original = JSONArray(String(BleProtocol.payload()))
             assertEquals(17, original.length())
-            val encodings = listOf("aaos" to "aaos", "bms" to "aaos", "aaos" to "bms", "bms" to "bms")
-            encodings.forEachIndexed { index, (soc, consumption) ->
-                val mask = displayPreferenceBits(soc, consumption)
-                assertEquals(index, mask)
+            for ((consumption, expected) in listOf("aaos" to 0, "bms" to 2)) {
+                val mask = displayPreferenceBits(consumption)
+                assertEquals(expected, mask)
                 val payload = BleProtocol.payload(mask)
                 assertTrue(payload.size + 28 + 3 <= 247)
                 val frame = JSONArray(String(payload))

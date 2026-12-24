@@ -13,7 +13,6 @@ import os
 import time
 from dataclasses import asdict, dataclass, field
 
-from config.settings import DEFAULT_PACK_WH
 from shared.vehicle_data import BMS_MAX_GAP_S
 from ui.trip_distance import TripDistance
 
@@ -110,7 +109,7 @@ class _Charge:
             self.plug_bms = bms
         if power is not None and power > 0:
             self.input_seen = True
-        rising = ((wh is not None and wh - self.plug_wh >= .005 * pack_wh)
+        rising = ((pack_wh is not None and wh is not None and wh - self.plug_wh >= .005 * pack_wh)
                   or (bms is not None and bms - self.plug_bms >= .05))
         if state == 2:
             self.active = False
@@ -249,7 +248,7 @@ class TripTracker:
     def update(
         self, *, odometer: int, soc: float, regen_kwh: float,
         is_charging: bool | None = None, range_m_aaos: float, aaos_stale: bool,
-        pack_capacity_wh: float, usable_capacity_wh: float | None = None,
+        pack_capacity_wh: float | None, usable_capacity_wh: float | None = None,
         aaos_energy_wh: float | None = None, soc_available: bool = True,
         consumption_source: str = "aaos",
         odometer_available: bool = True, bms_soc: float | None = None,
@@ -271,10 +270,12 @@ class TripTracker:
         soc_available = soc_available and not aaos_stale and _valid(soc, 100)
         # AAOS may publish a real nominal capacity after first publishing Wh.
         # Preserve absolute energy across that change, including after a reboot.
-        pack_wh = pack_capacity_wh if _valid(pack_capacity_wh) and pack_capacity_wh else DEFAULT_PACK_WH
-        energy = None
-        if soc_available:
-            energy = aaos_energy_wh if _valid(aaos_energy_wh) else soc / 100. * pack_wh
+        pack_wh = pack_capacity_wh if _valid(pack_capacity_wh) and pack_capacity_wh else None
+        usable = usable_capacity_wh if _valid(usable_capacity_wh) and usable_capacity_wh else None
+        capacity = pack_wh or usable
+        energy = aaos_energy_wh if not aaos_stale and _valid(aaos_energy_wh) else None
+        if energy is None and soc_available and capacity is not None:
+            energy = soc / 100. * capacity
         if not _valid(bms_soc, 100):
             bms_soc = None
         was_active, was_plugged = self._charge.active, self._charge.plugged
@@ -296,7 +297,7 @@ class TripTracker:
             if is_charging and charge_state is None:
                 charge_state = 1
         self._charge.update(False if departed else charge_port_connected, charge_state,
-                            charge_power_kw, energy, pack_wh, bms_soc)
+                            charge_power_kw, energy, capacity, bms_soc)
         active = self._charge.active
         changed = was_plugged != self._charge.plugged or was_active != active
         if aaos_stale and active:
@@ -340,8 +341,10 @@ class TripTracker:
         elif not active and odo is not None:
             # Only a discontinuity permits an inferred charge. A climbing SoC
             # during uninterrupted driving must not reset a downhill trip.
-            prior_soc = self._last_soc if self._last_wh is None else self._last_wh * 100. / pack_wh
-            current_soc = energy * 100. / pack_wh if energy is not None else None
+            prior_soc = self._last_soc
+            if self._last_wh is not None and capacity:
+                prior_soc = self._last_wh * 100. / capacity
+            current_soc = energy * 100. / capacity if energy is not None and capacity else None
             for gap, current, prior, last in (
                 (self._aaos_gap, current_soc, prior_soc, self._last_odo),
                 (self._bms_gap, bms_soc, self._bms.last_soc, self._bms.last_odo),
@@ -362,7 +365,7 @@ class TripTracker:
             # consumption after charging stops.
             if started and was_finished and not moved and not driving:
                 if energy is not None and self._start_wh is not None and energy > self._start_wh:
-                    self._start_soc, self._start_wh = soc, energy
+                    self._start_soc, self._start_wh = soc if soc_available else None, energy
                     changed = True
                 if bms_soc is not None and self._bms.start_soc is not None and bms_soc > self._bms.start_soc:
                     self._bms.start_soc = bms_soc
@@ -370,17 +373,25 @@ class TripTracker:
             if self._start_odo is None:
                 self._start_odo = odo
                 changed = True
-            if soc_available and soc > 0:
-                if self._start_soc is None:
-                    self._start_soc, self._start_wh = soc, energy
+            if energy is not None and energy > 0:
+                if first_aaos:
+                    self._start_soc, self._start_wh = soc if soc_available else None, energy
                     changed = True
-                elif self._start_wh is None:
-                    # Older state files only contain a nominal percentage.
+                elif self._start_wh is None and pack_wh:
+                    # An old nominal percentage needs the vehicle's nominal basis.
                     self._start_wh = self._start_soc * pack_wh / 100.
                     changed = True
-                self._last_soc, self._last_odo, self._last_wh = soc, odo, energy
-                self._aaos_gap = False
-        if not soc_available:
+                elif self._start_soc is None and pack_wh:
+                    # Raw Wh can arrive before the first capacity sample.
+                    self._start_soc = min(100., self._start_wh * 100. / pack_wh)
+                    changed = True
+                # A reconnect may deliver Wh before either capacity. Preserve
+                # the previous observation until we can check for a charge.
+                if not self._aaos_gap or self._last_odo is None or capacity is not None:
+                    self._last_soc = soc if soc_available else None
+                    self._last_odo, self._last_wh = odo, energy
+                    self._aaos_gap = False
+        if energy is None:
             self._aaos_gap = True
         if bms_soc is None:
             self._bms_gap = True
@@ -429,14 +440,12 @@ class TripTracker:
             self._save()
         return self._metrics(
             km, odo_km, use_precise, reason if odo is not None else odo_reason,
-            distance_source, energy, pack_wh,
-            usable_capacity_wh, bms_soc, consumption_source,
+            distance_source, energy, usable or pack_wh, bms_soc, consumption_source,
             range_m_aaos if not aaos_stale else 0.,
         )
 
-    def _metrics(self, km, odo_km, precise, reason, distance_source, energy, pack_wh,
-                 usable_capacity_wh, bms_soc, source, range_m):
-        pack_kwh = pack_wh / 1000.
+    def _metrics(self, km, odo_km, precise, reason, distance_source, energy, gauge_capacity_wh,
+                 bms_soc, source, range_m):
         aaos_net = aaos_avg = None
         if energy is not None and self._start_wh is not None:
             aaos_net = max(0., (self._start_wh - energy) / 1000.)
@@ -467,8 +476,8 @@ class TripTracker:
         if use_bms:
             displayed_net = max(0., bms_net)
         efficiency = bms_avg if use_bms else aaos_avg
-        reserve = .10 * ((usable_capacity_wh / 1000.) if usable_capacity_wh else pack_kwh)
-        above = energy / 1000. - reserve if energy is not None else 0.
+        above = ((energy - .10 * gauge_capacity_wh) / 1000.
+                 if energy is not None and gauge_capacity_wh else 0.)
         range_to_10 = above * 100. / efficiency if efficiency and above > 0 else None
         active_source = "precise" if precise else "odo" if odo_km is not None else "none"
         observed = d.km - d.correction_km

@@ -171,16 +171,18 @@ current sample, the same poller rotates `4945`, `496D`, `ATRV`, `4907`,
 `4908` and `4804` for the battery dashboard. It requests at most one extra
 value per cycle and waits at least 0.5 seconds between extras.
 
-### Independent charge and consumption choices
+### Charge and consumption
 
-The Pi tracks AAOS and BMS consumption in parallel. Changing the charge gauge, average consumption or distance setting keeps the current trip. Both source selectors default to AAOS.
+The main charge gauge uses remaining Wh divided by the current usable Wh from AAOS. If usable capacity is unavailable it uses the nominal Wh reported by the vehicle. Missing energy or both capacities leaves the gauge blank. Legacy gauge preferences have no effect. DID `4801` still supplies the charging curve.
 
-| Source | Main charge gauge | Energy used since charging |
-|---|---|---|
-| AAOS | Remaining Wh divided by usable capacity, with nominal capacity then the configured pack size as fallbacks | Starting Wh minus current Wh, divided by 1,000 for kWh. Older percentage baselines use the nominal scale. |
-| BMS | DID `4801` in percent | Starting minus current `4801` in percentage points, multiplied by the period’s first valid `INFO_EV_BATTERY_CAPACITY` in Wh and divided by 100,000 for kWh. |
+The Pi tracks AAOS and BMS consumption in parallel. Changing consumption source or distance mode preserves the charge period.
 
-BMS needs a connected OBD adapter and a valid charge sample at most six seconds old. Its energy estimate also needs the car’s nominal capacity and valid trip distance. Usable capacity and the configured default cannot supply that nominal reading. Each BMS selection falls back independently to live AAOS data. Unavailable values show a dash.
+| Average consumption source | Net energy since charging |
+|---|---|
+| AAOS | Starting Wh minus current Wh, divided by 1,000 for kWh. |
+| BMS | Drop in `4801` in percentage points × the first valid `INFO_EV_BATTERY_CAPACITY` in Wh for that period ÷ 100,000 for kWh. |
+
+For BMS, the OBD adapter must be connected and the reading at most six seconds old. The period retains its measured nominal capacity across restarts. If the car has yet to report a valid nominal capacity, the display can use a complete AAOS estimate while waiting.
 
 Average consumption is `100 × net kWh / distance since last charge` after at least 1 km. The selected distance covers the same charge period for both sources. An incomplete BMS baseline keeps its own shorter distance and estimate only in diagnostics. The display uses AAOS energy for that period and labels the fallback AAOS. If the AAOS baseline is also incomplete or the sample is unavailable, net energy and average stay blank. The trip distance remains visible with valid DD01.
 

@@ -12,6 +12,8 @@ internal class WifiScanObservation(private val context: Context, private val mai
     private var finish: Runnable? = null
 
     fun watch(ssid: String, connectionSnapshot: () -> String) {
+        // The result callback still feeds automatic reconnection while lookingForPi.
+        if (!BuildConfig.WIFI_SCAN_DIAGNOSTICS) return
         cancel()
         target = ssid
         val deadline = Runnable {

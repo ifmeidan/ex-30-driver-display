@@ -6,7 +6,6 @@
     <string name="option_ble" translatable="false">Bluetooth LE</string>
     <string name="option_both">Both</string>
     <string name="source_heading">Data sources on the Pi display</string>
-    <string name="source_soc">Main charge gauge</string>
     <string name="source_average">Average consumption</string>
     <string name="option_aaos">Vehicle (AAOS)</string>
     <string name="option_bms">Battery (BMS)</string>
@@ -41,7 +40,7 @@
     <string name="energy_group">Charge and energy</string>
     <string name="link_readings">Pi connection</string>
     <string name="power_flow">Power direction</string>
-    <string name="source_help">The Pi calculates both averages. The BMS estimate uses the change in charge and the nominal capacity reported by the car. Changing sources keeps the current trip.</string>
+    <string name="source_help">The charge gauge uses vehicle data (AAOS). The BMS consumption estimate uses the change in charge and the nominal capacity reported by the vehicle. Changing sources keeps your trip.</string>
     <string name="pi_active">Pi · %1$s  |  Charge · %2$s  |  Average · %3$s  |  Distance · %4$s</string>
     <string name="distance_check">Distance check</string>
     <string name="distance_check_scope">Speed and measurement time are kept in memory for this check only. Recording stops after 18,000 samples. Reopen here while parked to see the result. Clearing it or ending the app process deletes the samples.</string>

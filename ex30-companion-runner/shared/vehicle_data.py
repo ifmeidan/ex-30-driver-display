@@ -41,7 +41,7 @@ class VehicleData:
     hv_soc: float = 0.0             # %   (raw BMS SoC)
     hv_soc_at: float | None = None  # monotonic time, including a valid 0%
     bms_energy: BmsEnergy | None = None
-    soc_source: str = "aaos"
+    soc_source: str = "aaos"        # retained for compatibility with legacy display status
     consumption_source: str = "aaos"
     distance_source: str = "odo"  # preference only. DD01 remains the fallback.
     charge_state: int | None = None  # EV_CHARGE_STATE, independent of plug presence
@@ -110,7 +110,7 @@ class VehicleData:
     night_mode: bool = False
     nominal_pack_capacity_wh: float | None = None   # INFO_EV_BATTERY_CAPACITY sample
     current_pack_capacity_wh: float | None = None   # EV_CURRENT_BATTERY_CAPACITY sample
-    pack_capacity_wh: float = 0.0       # nominal capacity used for trip accounting (config until measured)
+    pack_capacity_wh: float | None = None  # vehicle-reported basis for the trip percentage
     nominal_soc_pct: float | None = None  # keep existing charge-to-charge trip baselines on their original basis
 
     battery_temp_at: float | None = None  # monotonic time of the last OBD temperature reading

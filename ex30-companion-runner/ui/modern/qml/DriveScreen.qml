@@ -99,7 +99,7 @@ Item {
         y: 120
         visible: screen.criticalHeat
         Text {
-            text: vehicle.socUsesBms ? "BATTERY · BMS" : "BATTERY"
+            text: "BATTERY"
             color: Theme.subtext
             font.family: Theme.displayFont
             font.pixelSize: 19

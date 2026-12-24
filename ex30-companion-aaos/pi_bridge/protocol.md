@@ -1,6 +1,6 @@
 # AAOS ↔ Pi Bridge Protocol
 
-Companion **1.0.18 (build 40)** uses schema **1** over Wi-Fi TCP, [Bluetooth LE GATT](../../ex30-companion-runner/docs/battery_ble.md) or both. Only TCP carries Maps notifications. The build 39 extensions leave the original vehicle field names and BLE slot order intact.
+Companion **1.0.19 (build 41)** uses schema **1** over Wi-Fi TCP, [Bluetooth LE GATT](../../ex30-companion-runner/docs/battery_ble.md) or both. Only TCP carries Maps notifications. The build 39 extensions leave the original vehicle field names and BLE slot order intact.
 
 ## Transport selection
 
@@ -14,12 +14,12 @@ The runner’s `dashboard()` supplies the same numeric battery readings and opti
 
 | Position | 1 | 2 |
 |---|---|---|
-| Main charge gauge | AAOS | BMS |
+| Main charge gauge | AAOS | BMS (legacy receivers only) |
 | Average consumption | AAOS | BMS |
 | Distance | Odometer | Precise |
 | Pi vehicle feed | TCP | BLE |
 
-For example, `[2,1,2,1]` reports BMS charge, AAOS consumption, precise distance and TCP telemetry. A BLE battery reply can report TCP as the active vehicle feed. Companion hides the source summary for missing or malformed feedback. The driver’s saved preferences remain unchanged.
+For example, `[1,2,2,1]` reports AAOS charge, BMS consumption, precise distance and TCP telemetry. A BLE battery reply can report TCP as the active vehicle feed. Companion hides the source summary for missing or malformed feedback. The driver’s saved preferences remain unchanged.
 
 ## Connection
 
@@ -46,7 +46,7 @@ Each TCP session queues up to 192 telemetry and heartbeat frames. When the queue
 {
   "type": "hello",
   "ts": 1714723200000,
-  "app_version": "1.0.17",
+  "app_version": "1.0.19",
   "schema_version": 1,
   "battery_return": 1,
   "display_prefs": 0,
@@ -56,7 +56,7 @@ Each TCP session queues up to 192 telemetry and heartbeat frames. When the queue
 
 `fields_subscribed` lists properties with an available, mappable vehicle sample at the time of the handshake. A property can first appear later in a `state` frame, including after the driver grants vehicle access.
 
-The sender omits VIN, make and model. `display_prefs` is an integer from 0 to 3. Bit 0 selects BMS for the main charge gauge and bit 1 selects BMS for average consumption. Zero selects AAOS for both. A change sends the new value at the top level of a `state`, including an explicit zero.
+The sender omits VIN, make and model. Build 41 sends `display_prefs` as 0 for AAOS consumption or 2 for BMS consumption. The updated Pi accepts 0–3 for compatibility and ignores the legacy gauge bit (bit 0). The charge gauge always follows AAOS. A change sends the new value at the top level of a `state`, including an explicit zero.
 
 ### `state` — property update batch
 
@@ -101,7 +101,7 @@ Earlier TCP receivers can ignore these top-level additions. The current receiver
 { "type": "heartbeat", "ts": 1714723205000 }
 ```
 
-Build 40 resends the available display speed alongside raw speed deltas. Only the timestamped raw value contributes to the cumulative distance.
+Since build 40, Companion resends the available display speed alongside raw speed deltas. Only the timestamped raw value contributes to the cumulative distance.
 
 With both transports enabled, the Pi keeps the latest authenticated BLE snapshot in memory. A fresh eligible sample can take over on TCP closure or after 0.5 seconds without TCP progress. A frozen speed expires after three seconds. Other TCP telemetry expires after 15 seconds of silence. BLE snapshots expire after three seconds. Navigation and settings-only updates cannot renew these timers. The dashboard shows a dash for speed, vehicle-reported range and live charging power, and pauses charge-curve sampling. Each field's behavior is documented in the [receiver guide](../../ex30-companion-runner/docs/aaos_bridge.md).
 
@@ -176,7 +176,7 @@ if it occurs. Fields without an OBD2 counterpart use the bare name.
 | `NIGHT_MODE` | `night_mode` | bool | — |
 | `INFO_EV_BATTERY_CAPACITY` | `pack_capacity_wh` | float | nominal Wh, included in full snapshots when available |
 
-Gear and ignition use string names. Unrecognized values map to `UNKNOWN`. The speedometer uses only `speed_display_aaos`. The Pi calculates AAOS charge percentage from `soc_aaos` in Wh divided by usable capacity, then nominal capacity or its configured fallback. [Charge and consumption calculations](../../ex30-companion-runner/docs/pid_map.md#independent-charge-and-consumption-choices)
+Gear and ignition use string names. Unrecognized values map to `UNKNOWN`. The speedometer uses only `speed_display_aaos`. The Pi calculates AAOS charge percentage from `soc_aaos` in Wh divided by usable capacity, falling back to vehicle-reported nominal capacity. Missing energy or both capacities leaves the charge gauge unavailable. [Charge and consumption calculations](../../ex30-companion-runner/docs/pid_map.md#charge-and-consumption)
 
 Charge duration and the user's configured charge target are independent. A sender can report either. The sender publishes a positive duration once the port is connected and withdraws it on unplug. A valid zero charge target is distinct from an unavailable target. The Pi clears session data on disconnect, and the sender stages the latest readings again after each handshake.
 

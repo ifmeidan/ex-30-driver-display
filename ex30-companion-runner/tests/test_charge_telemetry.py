@@ -51,6 +51,20 @@ def test_nonpositive_and_malformed_fields_clear_only_their_own_reading(feed):
     assert not feed(current_pack_capacity_wh=64_100).soc_known
 
 
+def test_withdrawn_gauge_capacity_never_reuses_a_previous_estimate(feed):
+    assert feed(pack_capacity_wh=52_000, soc_aaos=39_000).soc == 75.
+    for missing in (None, 0, -1, float("inf"), "51000", False):
+        snap = feed(pack_capacity_wh=missing)
+        assert not snap.soc_known and snap.nominal_soc_pct is None
+        assert snap.pack_capacity_wh is snap.nominal_pack_capacity_wh is None
+        assert snap.soc_aaos == 39_000
+    snap = feed(current_pack_capacity_wh=50_000)
+    assert snap.soc_known and snap.soc == 78.
+    assert snap.nominal_pack_capacity_wh is None
+    assert not feed(current_pack_capacity_wh=0).soc_known
+    assert feed(pack_capacity_wh=52_000).soc_known
+
+
 @pytest.mark.parametrize(("feed", "raw_duration"), [(False, 4200), (True, 70)],
                          indirect=["feed"], ids=["seconds", "ex30-minutes"])
 def test_charge_estimate_and_target_follow_partial_frames_and_unplug(feed, raw_duration):

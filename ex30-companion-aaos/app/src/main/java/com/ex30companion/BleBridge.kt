@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.util.UUID
@@ -265,18 +266,19 @@ internal class BleBridge(
             val service = checkNotNull(gatt.getService(protocol.service))
             val challenge = checkNotNull(service.getCharacteristic(BleProtocol.challengeId))
             val data = checkNotNull(service.getCharacteristic(BleProtocol.dataId))
-            var tripSupported = false
+            val peer = BlePeer()
             while (currentCoroutineContext().isActive && BleSetup.allowed(context)) {
                 withTimeout(5_000) {
                     check(gatt.readCharacteristic(challenge))
                     val token = events.expect(Op.CHALLENGE).bytes
-                    val packet = protocol.request(token, BleProtocol.payload(
-                        displayPrefs(), tripSupported, BridgeSettings.preciseDistance(context)))
+                    val packet = protocol.request(token, peer.payload(
+                        displayPrefs(), BridgeSettings.preciseDistance(context)))
                     check(write(gatt, data, packet))
                     events.expect(Op.WRITE)
                     check(gatt.readCharacteristic(data))
-                    val response = protocol.response(token, packet, events.expect(Op.READ).bytes)
-                    tripSupported = BatteryFeed.ble(response)
+                    val response = JSONObject(protocol.response(token, packet, events.expect(Op.READ).bytes))
+                    peer.observe(response)
+                    BatteryFeed.ble(response)
                 }
                 connected(mtu)
                 status(R.string.ble_ok)

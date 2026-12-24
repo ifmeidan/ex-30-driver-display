@@ -68,15 +68,7 @@
             <LinearLayout style="@style/BatterySection">
                 <TextView style="@style/BatteryHeading" android:accessibilityHeading="true"
                     android:text="@string/source_heading" />
-                <TextView style="@style/BatteryLabel" android:text="@string/source_soc"
-                    android:labelFor="@id/socSource" />
-                <RadioGroup android:id="@+id/socSource" style="@style/DisplayChoices">
-                    <RadioButton android:id="@+id/socAaos" style="@style/DisplayChoice"
-                        android:text="@string/option_aaos" />
-                    <RadioButton android:id="@+id/socBms" style="@style/DisplayChoice"
-                        android:layout_marginStart="8dp" android:text="@string/option_bms" />
-                </RadioGroup>
-                <TextView style="@style/BatteryLabel" android:layout_marginTop="18dp"
+                <TextView style="@style/BatteryLabel"
                     android:text="@string/source_average" android:labelFor="@id/avgSource" />
                 <RadioGroup android:id="@+id/avgSource" style="@style/DisplayChoices">
                     <RadioButton android:id="@+id/avgAaos" style="@style/DisplayChoice"

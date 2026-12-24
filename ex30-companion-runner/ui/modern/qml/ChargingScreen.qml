@@ -29,8 +29,7 @@ Item {
 
     Text {
         x: 72; y: 128 - baselineOffset
-        text: vehicle.socUsesBms ? "BATTERY · BMS"
-              : vehicle.socFallback ? "BATTERY · AAOS" : "BATTERY"
+        text: "BATTERY"
         font.family: Theme.displayFont
         font.pixelSize: 20
         font.letterSpacing: 2.1
@@ -39,7 +38,7 @@ Item {
     Text {
         id: percent
         x: 72; y: (screen.criticalHeat ? 264 : 282) - baselineOffset
-        text: vehicle.socAvailable ? screen.shownSoc.toFixed(1) : "—"
+        text: vehicle.socAvailable ? Math.round(vehicle.socPct) : "—"
         font.family: Theme.displayFont
         font.pixelSize: screen.criticalHeat ? 112 : 125
         font.letterSpacing: -4

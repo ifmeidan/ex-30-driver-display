@@ -104,17 +104,42 @@ def test_display_speed_is_the_only_speed_source(tmp_path):
         rec.stop()
 
 
+@pytest.mark.parametrize("positional", [True, False])
+def test_old_launchers_and_schema_one_without_usable_capacity(tmp_path, positional):
+    from unittest.mock import Mock
+
+    shared, clock = SharedVehicleData(), Mock()
+    if positional:
+        rec = AaosBridgeReceiver(shared, "127.0.0.1", 7878, str(tmp_path), 15, 64_000, clock, True)
+    else:
+        rec = AaosBridgeReceiver(shared, log_dir=str(tmp_path), pack_capacity_wh=64_000,
+                                 clock_syncer=clock, nav_enabled=True)
+    rec._process_line(b'{"type":"hello","schema_version":1,"fields_subscribed":["soc_aaos"]}')
+    rec._process_line(b'{"type":"state","fields":{"soc_aaos":25500,"gear":"P"}}')
+    assert shared.get("aaos_source") == "tcp" and shared.get("gear") == "P"
+    assert not shared.get("soc_known") and shared.get("pack_capacity_wh") is None
+    rec._process_line(b'{"type":"state","fields":{"pack_capacity_wh":51000}}')
+    assert shared.get("soc_known") and shared.get("soc") == 50
+    assert shared.get("nominal_pack_capacity_wh") == 51_000
+    assert clock.consider.called and rec._nav_enabled
+
+
 def test_pack_capacity_calibrates_soc(receiver):
     shared, _, port, _ = receiver
-    _send(port, [{"type": "state", "ts": 1, "fields": {"soc_aaos": 33_000}}])
-    assert _wait_until(lambda: shared.snapshot().soc == 50.0)
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        _wire(sock, {"type": "state", "ts": 1, "fields": {"soc_aaos": 33_000}})
+        assert _wait_until(lambda: shared.snapshot().soc_aaos == 33_000)
+        assert not shared.get("soc_known") and shared.get("pack_capacity_wh") is None
+        _wire(sock, {"type": "state", "fields": {"pack_capacity_wh": 66_000}})
+        assert _wait_until(lambda: shared.snapshot().soc == 50.0)
 
-    _send(port, [{"type": "state", "ts": 2, "fields": {
-        "pack_capacity_wh": 51_000,
-        "soc_aaos": 38_250,
-    }}])
-    assert _wait_until(lambda: shared.snapshot().soc == 75.0)
-    assert shared.snapshot().pack_capacity_wh == 51_000
+    with socket.create_connection(("127.0.0.1", port)) as sock:
+        _wire(sock, {"type": "state", "ts": 2, "fields": {
+            "pack_capacity_wh": 51_000,
+            "soc_aaos": 38_250,
+        }})
+        assert _wait_until(lambda: shared.snapshot().soc == 75.0)
+        assert shared.snapshot().pack_capacity_wh == 51_000
 
 
 def test_charge_port_connected_sets_is_charging(tmp_path):
@@ -152,8 +177,7 @@ def test_canonical_aliases_are_written(tmp_path):
     shared = SharedVehicleData()
     port = _free_port()
     rec = AaosBridgeReceiver(shared, host="127.0.0.1", port=port,
-                             log_dir=str(tmp_path), stale_after_s=999.0,
-                             pack_capacity_wh=64000.0)
+                             log_dir=str(tmp_path), stale_after_s=999.0)
     rec.start()
     time.sleep(0.1)
     try:
@@ -162,6 +186,7 @@ def test_canonical_aliases_are_written(tmp_path):
                 "speed_display_aaos": 27.7778,   # 100 km/h (drives display)
                 "speed_aaos": 10.0,              # 36 km/h raw — diagnostics only
                 "soc_aaos": 32000.0,             # 50% of 64 kWh
+                "pack_capacity_wh": 64000.0,
                 "ambient_temp_aaos": 18.5,
             }})
             assert _wait_until(lambda: shared.snapshot().speed == 100)

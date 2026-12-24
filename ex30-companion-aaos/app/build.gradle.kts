@@ -28,9 +28,9 @@ android {
         // requirement, satisfied via FOREGROUND_SERVICE_CONNECTED_DEVICE +
         // android:foregroundServiceType="connectedDevice" on BridgeService.
         targetSdk = 35
-        versionCode = 40
-        versionName = "1.0.18"
-        buildConfigField("boolean", "WIFI_SCAN_DIAGNOSTICS", "true")
+        versionCode = 41
+        versionName = "1.0.19"
+        buildConfigField("boolean", "WIFI_SCAN_DIAGNOSTICS", "false")
         buildConfigField("boolean", "WIFI_TARGETED_RECONNECT", "true")
     }
 
@@ -46,6 +46,9 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            buildConfigField("boolean", "WIFI_SCAN_DIAGNOSTICS", "true")
+        }
         getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true

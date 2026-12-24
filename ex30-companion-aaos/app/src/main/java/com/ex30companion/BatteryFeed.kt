@@ -55,11 +55,8 @@ object BatteryFeed {
             }
         } catch (_: org.json.JSONException) { /* drop malformed or unrelated lines */ }
     }
-    fun ble(frame: String): Boolean {
-        val json = JSONObject(frame)
-        val supported = json.optInt("_trip") == 1
-        cache.replace("BLE", parse(json), supported, ActiveSources.read(json))
-        return supported
+    fun ble(json: JSONObject) {
+        cache.replace("BLE", parse(json), json.optInt("_trip") == 1, ActiveSources.read(json))
     }
 
     private val ranges = mapOf(

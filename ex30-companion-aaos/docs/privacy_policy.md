@@ -113,17 +113,9 @@ and saving removes the app's copy. Clearing app storage or uninstalling the
 app removes its local settings. To remove the system's saved network, choose
 **Forget** in the head unit's Wi-Fi settings.
 
-The app stores the selected transport, distance mode, last car network save result and display sources locally. The
-optional Pi code is encrypted using Android Keystore and can be removed
-using **Forget code**. Local connection diagnostics keep up to 240 recent
-events including timing, signal strength, setup results and failure status.
-The diagnostic history excludes network names, addresses, codes, passwords,
-vehicle measurements and navigation content. Clearing app storage deletes it.
+The app stores the selected transport, distance mode, average consumption source and last car network save result locally. The optional Pi code is encrypted using Android Keystore and can be removed using **Forget code**.
 
-For internal testing the optional **Distance check** holds up to 18,000
-raw speed samples and their measurement times in memory after the driver taps
-**Start**. The buffer is separate from the local connection log. It is cleared
-by **Stop and delete** or when the app process ends.
+Signed releases starting with build 41 no longer record a local connection timeline or offer the manual distance check. Earlier test builds could store up to 240 connection events. Clearing app storage deletes any remaining local history along with the saved settings. Developer debug builds can still collect these events and hold up to 18,000 speed samples and their timestamps in memory for an explicitly started distance check. Stopping that check or ending the app process clears the samples.
 
 The app keeps vehicle telemetry and navigation cues in memory for forwarding
 to the user-configured receiver. The app does not record navigation history. Clearing app storage or uninstalling also removes local field history saved by older versions.

@@ -71,7 +71,7 @@ Android handles the scan results and selects a saved network to join.
 Host-only setups use the Wi-Fi selected by the driver and need no location
 grant. If the radio is off, the driver can enable it in car settings.
 
-### Reconnection and local diagnostics (build 40)
+### Reconnection and local diagnostics (build 41)
 
 When required, the awake service immediately holds a generic Wi-Fi request
 without an internet requirement and observes available routes. A named profile
@@ -82,26 +82,10 @@ connection retries directly on a verified Wi-Fi network.
 
 Only **Connect now** in visible settings while parked can open a targeted
 local-only request. The manual request has a 90-second timeout. An unavailable
-result does not identify the user's choice. No scan, background retry, wake
-or diagnostics refresh initiates another selection dialog. The system may
+result does not identify the user's choice. Scans, background retries and wake events never initiate a selection dialog. The system may
 list the temporary connection separately from its saved profile.
 
-Wi-Fi and BLE diagnostics retain the latest 240 events locally. Events
-separate the Companion profile write and read-back, vehicle save result,
-Android association, internet validation and local TCP hello. An empty
-save result leaves persistence unconfirmed. On Android 14 and above a
-local-only failure callback can give an additional reason. Neither network
-names, addresses, credentials nor vehicle measurements enter this timeline.
-
-The optional internal distance check keeps up to 18,000 timestamped raw
-speed samples in RAM after **Start**. It shows aggregate distance, gap count
-and the longest interval. **Stop and delete** or process exit clears it.
-The check does not add the samples to the persistent event log.
-
-The two times at the top refer to the first TCP hello and the first
-authenticated BLE exchange after the same service startup or wake.
-They measure elapsed time on the head unit. A physical unlock or boot
-can precede this point. Repeated service starts keep the same timing base.
+Signed releases keep normal connection status and omit the event viewer and manual distance check. Automatic scans and the trip distance counter run independently of these tools. Debug builds can record a timeline of 240 connection events and keep up to 18,000 speed samples in memory during an explicit distance check.
 
 ## Optional Bluetooth LE access
 
@@ -111,7 +95,7 @@ is optional. The connected-device foreground service scans for the Pi service
 UUID, sends a fixed list of vehicle readings and reads battery responses.
 Companion requests balanced mode for 180 seconds from the first scan after
 startup, wake, reconfiguration or link loss. Power saver and later attempts
-use low power. Diagnostics distinguish the requested mode, scan delay,
+use low power. Debug builds distinguish the requested mode, scan delay,
 match, GATT connection and first authenticated response. Each scan lasts up to 8 seconds and failed
 attempts wait 1, 2, 3 and then 5 seconds. When the scanner itself is
 unavailable the waits are 1, 2, 5 and then 10 seconds. Permit at most

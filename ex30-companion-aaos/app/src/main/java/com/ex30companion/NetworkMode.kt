@@ -19,6 +19,6 @@ enum class NetworkMode(val wireName: String) {
     }
 }
 
-/** The same two bits are used in a TCP hello/state and in the optional last BLE field. */
-internal fun displayPreferenceBits(socSource: String, consumptionSource: String): Int =
-    (if (socSource == "bms") 1 else 0) or (if (consumptionSource == "bms") 2 else 0)
+/** Schema 1 keeps bit 0 clear so older Pi displays also use AAOS for the main gauge. */
+internal fun displayPreferenceBits(consumptionSource: String): Int =
+    if (consumptionSource == "bms") 2 else 0

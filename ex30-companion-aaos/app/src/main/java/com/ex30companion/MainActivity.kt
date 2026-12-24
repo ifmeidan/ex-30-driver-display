@@ -183,8 +183,6 @@ class MainActivity : AppCompatActivity() {
         binding.networkBle.setOnClickListener { chooseNetwork(NetworkMode.BLE) }
         binding.networkBoth.setOnClickListener { chooseNetwork(NetworkMode.BOTH) }
         binding.bleSetup.setOnClickListener { BleSetup.show(this, BridgeSettings.network(this)) }
-        binding.socAaos.setOnClickListener { selectSources() }
-        binding.socBms.setOnClickListener { selectSources() }
         binding.avgAaos.setOnClickListener { selectSources() }
         binding.avgBms.setOnClickListener { selectSources() }
         binding.distanceOdo.setOnClickListener { selectSources() }
@@ -221,7 +219,7 @@ class MainActivity : AppCompatActivity() {
             2 -> getString(R.string.distance_precise)
             else -> "—"
         }
-        return getString(R.string.pi_active, channel, source(sources.soc, binding.socBms.isChecked),
+        return getString(R.string.pi_active, channel, source(sources.soc, prefersBms = false),
             source(sources.average, binding.avgBms.isChecked), distance)
     }
 
@@ -232,8 +230,7 @@ class MainActivity : AppCompatActivity() {
             BleSetup.show(this, network)
             return
         }
-        BridgeSettings.setDisplayOptions(this, network, BridgeSettings.socSource(this),
-            BridgeSettings.consumptionSource(this))
+        BridgeSettings.setDisplayOptions(this, network, BridgeSettings.consumptionSource(this))
         BridgeService.start(this)
         renderOptions()
     }
@@ -245,9 +242,8 @@ class MainActivity : AppCompatActivity() {
             BleSetup.show(this, mode)
             return
         }
-        val soc = if (binding.socBms.isChecked) "bms" else "aaos"
         val consumption = if (binding.avgBms.isChecked) "bms" else "aaos"
-        BridgeSettings.setDisplayOptions(this, mode, soc, consumption, binding.distancePrecise.isChecked)
+        BridgeSettings.setDisplayOptions(this, mode, consumption, binding.distancePrecise.isChecked)
         BridgeService.start(this)
     }
 
@@ -257,7 +253,6 @@ class MainActivity : AppCompatActivity() {
             NetworkMode.BOTH -> R.id.networkBoth
             NetworkMode.WIFI -> R.id.networkWifi
         })
-        binding.socSource.check(if (BridgeSettings.socSource(this) == "bms") R.id.socBms else R.id.socAaos)
         binding.distanceSource.check(if (BridgeSettings.preciseDistance(this)) R.id.distancePrecise else R.id.distanceOdo)
         binding.avgSource.check(if (BridgeSettings.consumptionSource(this) == "bms") R.id.avgBms else R.id.avgAaos)
         renderBleStatus()
@@ -357,7 +352,9 @@ class MainActivity : AppCompatActivity() {
                 val failure = withContext(Dispatchers.IO) {
                     try {
                         BridgeSettings.saveWifi(applicationContext, host, ssid, passphrase, keepPassword)
-                        wifiEvent("Companion profile committed · ${BridgeSettings.localWifiStatus(applicationContext)}")
+                        if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) {
+                            wifiEvent("Companion profile committed · ${BridgeSettings.localWifiStatus(applicationContext)}")
+                        }
                         null
                     } catch (_: GeneralSecurityException) {
                         wifiEvent("Companion save failed · credential unavailable")

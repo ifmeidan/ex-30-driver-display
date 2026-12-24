@@ -128,7 +128,7 @@ def test_charge_curve_uses_distinct_fresh_bms_readings_independent_of_gauge(disp
     model._last_charge_sample_t = 0
     shared.update(soc_source="bms", charge_power_kw=19.2)
     model._tick()
-    assert model.socPct == 31.762 and len(model.chargeHistory) == 1
+    assert model.socPct == 30.6 and len(model.chargeHistory) == 1
     shared.update(hv_soc=31.764, soc_source="aaos")
     model._tick()
     assert model.socPct == 30.6 and model.chargeHistory[-1] == [31.764, 19.2]

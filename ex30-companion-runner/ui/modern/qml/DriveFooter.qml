@@ -6,38 +6,6 @@ Item {
     height: 72
     // Measured from the top of this strip: 408 + 36 = 444 on the design canvas.
     readonly property int readingBaseline: 36
-    readonly property bool compareBms: vehicle.bmsComparison
-                                       && vehicle.bmsAvg66 >= 0 && vehicle.bmsAvg69 >= 0
-
-    component ComparisonColumn: Item {
-        id: column
-        required property string caption
-        required property string reading
-        property bool units: false
-        width: units ? 112 : 78
-        height: 48
-        Text {
-            width: parent.width
-            y: -16
-            horizontalAlignment: Text.AlignHCenter
-            text: column.caption
-            font.family: Theme.displayFont
-            font.pixelSize: 18
-            color: Theme.subtext
-        }
-        Text {
-            width: parent.width
-            y: footer.readingBaseline - baselineOffset
-            horizontalAlignment: Text.AlignHCenter
-            text: column.reading
-            font.family: Theme.displayFont
-            font.pixelSize: column.units ? 19 : 30
-            font.features: ({ "tnum": 1 })
-            minimumPixelSize: 15
-            fontSizeMode: Text.HorizontalFit
-            color: column.units ? Theme.subtext : Theme.text
-        }
-    }
 
     component Metric: Item {
         id: metric
@@ -117,18 +85,9 @@ Item {
         visible: !vehicle.isCharging
         anchors.right: divider.left
         anchors.rightMargin: 38
-        spacing: footer.compareBms ? 20 : 42
-        Row {
-            objectName: "bmsComparisonReadings"
-            visible: footer.compareBms
-            spacing: 10
-            ComparisonColumn { caption: "66 kWh"; reading: vehicle.bmsAvg66.toFixed(1) }
-            ComparisonColumn { caption: "69 kWh"; reading: vehicle.bmsAvg69.toFixed(1) }
-            ComparisonColumn { caption: "BMS"; reading: "kWh/100 km"; units: true }
-        }
+        spacing: 42
         Metric {
             objectName: "averageConsumption"
-            visible: !footer.compareBms
             // The BMS label occupies the icon's width at long trip distances.
             iconKind: (vehicle.consumptionUsesBms || vehicle.consumptionFallback) && vehicle.tripEfficiency >= 0 ? "" : "efficiency"
             unit: vehicle.consumptionUsesBms ? "kWh/100 km · BMS"

@@ -11,7 +11,6 @@ live connection state without any cross-thread Qt signalling.
 """
 
 import logging
-import os
 import time
 from datetime import datetime
 
@@ -70,15 +69,8 @@ _FIELDS = [
     # battery / environment
     ("socPct",       float, 0.0),
     ("socAvailable",   bool, False),
-    ("socUsesBms", bool, False),
-    ("socFallback", bool, False),
     ("consumptionUsesBms", bool, False),
     ("consumptionFallback", bool, False),
-    ("bmsComparison", bool, False),
-    ("bmsAvg66", float, -1.0),
-    ("bmsAvg69", float, -1.0),
-    ("bmsKwh66", float, -1.0),
-    ("bmsKwh69", float, -1.0),
     ("preciseDistance", bool, False),
     ("batteryTemp",  float, 0.0),
     ("batteryTempAvailable", bool, False),
@@ -135,7 +127,6 @@ class VehicleModel(_build_base()):
         super().__init__(parent)
         self._values = {name: default for name, _t, default in _FIELDS}
         self._shared = shared_data
-        self._compare_capacity = os.environ.get("EX30_TEST35") == "1"
         self.artwork = NavigationArtwork()
         self._last_navigation_display = None
         self._conn = conn_status
@@ -213,14 +204,9 @@ class VehicleModel(_build_base()):
                      and 0 <= now - d.odometer_at <= TEMPERATURE_MAX_AGE_S)
         fresh_bms = (obd == "connected" and d.hv_soc_at is not None
                      and 0 <= now - d.hv_soc_at <= BMS_MAX_GAP_S and 0 <= d.hv_soc <= 100)
-        use_bms_soc = d.soc_source == "bms" and fresh_bms
-        soc = d.hv_soc if use_bms_soc else d.soc
-        # A held gauge can outlive a TCP session. Never use that held value
-        # for trip accounting or as a fallback from BMS. Local simulations
-        # populate only the canonical percentage, without a nominal basis.
-        fresh_aaos_soc = (d.soc_known and not d.aaos_stale
-                          and (d.soc_aaos is not None or d.nominal_soc_pct is None))
-        soc_available = use_bms_soc or fresh_aaos_soc
+        # Only AAOS drives the gauge. Keep the raw BMS reading independent
+        # for the charge curve and the optional BMS consumption calculation.
+        soc_available = d.soc_known and not d.aaos_stale
 
         trip = self._trip.update(
             odometer=d.odometer,
@@ -235,7 +221,7 @@ class VehicleModel(_build_base()):
             aaos_stale=d.aaos_stale,
             pack_capacity_wh=d.pack_capacity_wh,
             usable_capacity_wh=d.current_pack_capacity_wh,
-            soc_available=fresh_aaos_soc,
+            soc_available=soc_available,
             aaos_energy_wh=d.soc_aaos,
             bms_soc=d.hv_soc if fresh_bms else None,
             bms_at=d.hv_soc_at,
@@ -280,10 +266,8 @@ class VehicleModel(_build_base()):
         self._set("blinkerLeft", bool(d.blinker_left))
         self._set("blinkerRight", bool(d.blinker_right))
 
+        self._set("socPct", float(d.soc))
         self._set("socAvailable", soc_available)
-        self._set("socPct", float(soc))
-        self._set("socUsesBms", use_bms_soc)
-        self._set("socFallback", d.soc_source == "bms" and not use_bms_soc and fresh_aaos_soc)
         fresh_battery = d.battery_temp_at is not None and now - d.battery_temp_at <= TEMPERATURE_MAX_AGE_S
         self._set("batteryTempAvailable", fresh_battery and obd == "connected")
         self._set("ambientTempAvailable", d.ambient_temp_known and (obd == "connected" or not d.aaos_stale))
@@ -314,24 +298,6 @@ class VehicleModel(_build_base()):
         def _f(v):
             return float(v) if v is not None else -1.0
 
-        comparison = {}
-        if self._compare_capacity:
-            # Same complete charge period and distance as the primary result.
-            # Neither hypothetical capacity feeds back into the tracker or range.
-            delta = trip.diagnostics["bms_delta_pct"] if trip.uses_bms else None
-            for capacity in (66, 69):
-                net = delta * capacity / 100.0 if delta is not None else None
-                avg = None
-                if net is not None and trip.bms_efficiency is not None and trip.bms_km:
-                    avg = max(0., net) * 100. / trip.bms_km
-                comparison[f"bms_{capacity}_net_kwh"] = net
-                comparison[f"bms_{capacity}_kwh_per_100km"] = avg
-                if not hold_trip:
-                    self._set(f"bmsKwh{capacity}", max(0., net) if net is not None else -1.)
-                    self._set(f"bmsAvg{capacity}", _f(avg))
-            if not hold_trip:
-                self._set("bmsComparison", delta is not None)
-
         if not hold_trip:
             self._set("preciseDistance", trip.diagnostics["distance_active"] == "precise")
             self._set("consumptionFallback", d.consumption_source == "bms" and active == "aaos")
@@ -345,21 +311,20 @@ class VehicleModel(_build_base()):
         # Numeric diagnostics only. Source fields describe preference vs. the
         # fallback actually rendered, so headless checks require no test page.
         metrics = {
-            "soc_source": d.soc_source,
+            "soc_source": "aaos",
             "consumption_source": d.consumption_source,
-            "soc_active": "bms" if use_bms_soc else "aaos" if soc_available else "none",
+            "soc_active": "aaos" if soc_available else "none",
             "consumption_active": active,
             "panel_gear": panel_gear,
             "trip_panel_hold": hold_trip,
             "charge_curve_points": len(history),
             "charge_curve_bms_pct": history[-1][0] if history else None,
-            "soc_pct": soc if soc_available else None,
+            "soc_pct": d.soc if soc_available else None,
             "aaos_kwh_per_100km": trip.aaos_efficiency,
             "bms_kwh_per_100km": trip.bms_efficiency,
             "bms_km": trip.bms_km,
             "partial": trip.partial,
             **trip.diagnostics,
-            **comparison,
         }
         if d.display_metrics != metrics:
             self._shared.update(display_metrics=metrics)

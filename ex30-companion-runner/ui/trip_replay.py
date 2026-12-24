@@ -12,7 +12,6 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from config.settings import DEFAULT_PACK_WH
 from shared.vehicle_data import BMS_MAX_GAP_S
 from ui.trip import TripTracker
 
@@ -73,7 +72,8 @@ def _inputs(row):
         aaos = {}
     wh = _number(aaos.get("remaining_wh"))
     nominal = _number(aaos.get("nominal_wh")) or None
-    pack = nominal or DEFAULT_PACK_WH
+    usable = _number(aaos.get("usable_wh")) or None
+    pack = nominal or usable
     kw = _number(aaos.get("kw"), -1e6)
     odo = row.get("dd01_km")
     # The same 60 s freshness limit as VehicleModel, without importing Qt.
@@ -86,8 +86,10 @@ def _inputs(row):
     port = row.get("plugged")
     return dict(
         odometer=odo, odometer_available=valid, aaos_stale=not fresh,
-        soc_available=wh is not None, soc=min(100., (wh or 0.) / pack * 100),
-        aaos_energy_wh=wh, pack_capacity_wh=pack, nominal_pack_capacity_wh=nominal,
+        soc_available=wh is not None and pack is not None,
+        soc=min(100., (wh or 0.) / pack * 100) if pack else 0.,
+        aaos_energy_wh=wh, pack_capacity_wh=nominal, nominal_pack_capacity_wh=nominal,
+        usable_capacity_wh=usable,
         bms_soc=soc, bms_at=(row["mono_ms"] - age) / 1000 if soc is not None else None,
         charge_port_connected=port if type(port) is bool else None,
         charge_power_kw=-kw if kw is not None else None, charge_state=aaos.get("charge_state"),

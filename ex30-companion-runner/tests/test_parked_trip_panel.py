@@ -81,21 +81,3 @@ def test_precise_distance_and_aaos_fallback_are_visible(parked_panel):
     model._set("consumptionFallback", False)
     model._set("preciseDistance", False)
     model._set("tripKm", 123456)
-
-
-def test_parked_capacity_comparison_fits_above_session(parked_panel):
-    app, panel, model, theme, family = parked_panel
-    theme.setProperty("displayFont", family)
-    for key, value in dict(bmsKwh66=2.79576, bmsKwh69=2.92284, bmsAvg66=16.173,
-                           bmsAvg69=16.908, bmsComparison=True).items():
-        model._set(key, value)
-    table = panel.findChild(QQuickItem, "parkedCapacityComparison")
-    app.processEvents()
-    assert table.isVisible() and table.parentItem().y() + table.y() + table.height() < 194
-    assert [[cell.property("text") for cell in row.childItems()] for row in table.childItems()] == [
-        ["Capacity", "Net kWh", "kWh/100 km"], ["66 kWh", "2.80", "16.2"], ["69 kWh", "2.92", "16.9"]]
-    for row in table.childItems():
-        assert row.width() <= panel.width()
-        assert all(not cell.property("truncated") for cell in row.childItems())
-    model._set("bmsComparison", False)
-    assert not table.isVisible()

@@ -1,4 +1,4 @@
-"""Two independent sources for the main percentage and average consumption."""
+"""An AAOS-only gauge with independent consumption and raw BMS readings."""
 
 import json
 import time
@@ -77,7 +77,7 @@ def test_no_integration_across_invalid_samples_or_plug_charge(pack):
     assert pair(25., 90).bms_energy.consumed_kwh == pytest.approx(.02)
 
 
-def test_model_selects_both_preferences_independently(tmp_path, monkeypatch):
+def test_model_keeps_aaos_gauge_independent_of_bms_average(tmp_path, monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")
     from PySide6.QtGui import QGuiApplication
@@ -95,26 +95,71 @@ def test_model_selects_both_preferences_independently(tmp_path, monkeypatch):
     shared.update(soc=35., hv_soc=36.306, odometer=14398,
                   bms_energy=BmsEnergy(now, .22, .02), soc_source="bms")
     model._tick()
-    assert model.socUsesBms and model.socPct == 36.306
+    assert model.socAvailable and model.socPct == 35.
     assert not model.consumptionUsesBms and model.tripEfficiency == pytest.approx(66.)
     shared.update(soc_source="aaos", consumption_source="bms")
     model._tick()
-    assert not model.socUsesBms and model.socPct == 35.
+    assert model.socAvailable and model.socPct == 35.
     assert model.consumptionUsesBms and model.tripEfficiency == pytest.approx(21.252)
     metrics = shared.snapshot().display_metrics
     assert metrics["bms_kwh_per_100km"] == pytest.approx(21.252)
     assert metrics["aaos_kwh_per_100km"] == pytest.approx(66.)
     shared.update(soc_source="bms", hv_soc_at=now - 12, bms_energy=BmsEnergy(now - 12, 22., .2))
     model._tick()
-    assert model.socPct == 35. and not model.socUsesBms
-    assert model.socFallback and model.consumptionFallback
+    assert model.socPct == 35. and model.socAvailable
+    assert model.consumptionFallback
     assert not model.consumptionUsesBms and model.tripEfficiency == pytest.approx(66.)
     metrics = shared.snapshot().display_metrics
-    assert metrics["soc_source"] == metrics["consumption_source"] == "bms"
+    assert metrics["soc_source"] == "aaos" and metrics["consumption_source"] == "bms"
     assert metrics["soc_active"] == metrics["consumption_active"] == "aaos"
     shared.update(aaos_stale=True)
     model._tick()
     assert not model.socAvailable and model.tripEfficiency == -1.
+    model.deleteLater()
+    app.processEvents()
+
+
+def test_ble_vehicle_capacity_drives_single_average_even_in_test_checkout(tmp_path, monkeypatch):
+    monkeypatch.setenv("EX30_TEST35", "1")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtGui import QGuiApplication
+    from aaos_bridge.receiver import AaosBridgeReceiver
+    from ui.modern.backend import ConnectionStatus, VehicleModel
+
+    app = QGuiApplication.instance() or QGuiApplication([])
+    shared = SharedVehicleData()
+    link = ConnectionStatus()
+    link.set_obd("connected")
+    model = VehicleModel(shared, link, trip_state_path=str(tmp_path / "trip.json"))
+    model._timer.stop()
+    receiver = AaosBridgeReceiver(shared, log_dir=str(tmp_path))
+    sample = dict(gear="P", charge_port_connected=False, display_prefs=3,
+                  current_pack_capacity_wh=50_000, soc_aaos=45_000)
+    shared.update(odometer=100, hv_soc=87.)
+    receiver.receive_ble(sample)
+    model._tick()
+    shared.update(odometer=102, hv_soc=86.5)
+    sample["soc_aaos"] = 44_600
+    receiver.receive_ble(sample)
+    model._tick()
+    assert model.socPct == pytest.approx(89.2)
+    assert model.consumptionFallback and model.tripEfficiency == 20.
+
+    # INFO_EV_BATTERY_CAPACITY arrives after the first BLE samples.
+    receiver.receive_ble(dict(sample, pack_capacity_wh=51_250))
+    model._tick()
+    assert model.socPct == pytest.approx(89.2) and model.consumptionUsesBms
+    assert model.tripKwhUsed == pytest.approx(.25625)
+    assert model.tripEfficiency == pytest.approx(12.8125)
+    metrics = shared.snapshot().display_metrics
+    assert metrics["soc_active"] == "aaos" and metrics["consumption_active"] == "bms"
+    assert metrics["bms_nominal_wh"] == 51_250
+    assert not any(k.startswith(("bms_66_", "bms_69_")) for k in metrics)
+    receiver.receive_ble(dict(gear="P", display_prefs=3, soc_aaos=44_600))
+    model._tick()
+    assert not model.socAvailable and model.consumptionUsesBms
+    assert model.tripEfficiency == pytest.approx(12.8125)
     model.deleteLater()
     app.processEvents()
 
@@ -141,6 +186,19 @@ def test_changing_source_changes_only_presentation(tmp_path):
     assert b.kwh_used == pytest.approx(.198) and b.regen_kwh == pytest.approx(.05)
     assert b.range_to_10_km == pytest.approx((.795 - .10) * 64 / .198)
     assert step(trip, 1001, 79.5, 80.7, consumption_source="aaos", regen_kwh=.05) == a
+
+
+def test_parked_aaos_percentage_step_keeps_bms_estimate_independent(tmp_path):
+    trip = TripTracker(str(tmp_path / "trip.json"))
+    step(trip, 100, 90, 87.6, aaos_energy_wh=58122)
+    before = step(trip, 125, 83, 80.598, aaos_energy_wh=53966.6, usable_capacity_wh=65020)
+    after = step(trip, 125, 82, 80.332, aaos_energy_wh=53316.4, usable_capacity_wh=65020)
+    assert before.km == after.km == 25
+    assert before.diagnostics["period_id"] == after.diagnostics["period_id"]
+    assert before.uses_bms and after.uses_bms
+    assert after.kwh_used - before.kwh_used == pytest.approx(.17556)
+    assert (after.diagnostics["aaos_net_kwh"] -
+            before.diagnostics["aaos_net_kwh"]) == pytest.approx(.6502)
 
 
 def test_unmeasured_capacity_never_uses_default_or_current_capacity(tmp_path):
@@ -206,6 +264,37 @@ def test_power_cycle_same_as_uninterrupted_with_park_and_driving(tmp_path):
     assert not charged.partial and charged.km == 0 and charged.regen_kwh == 0.
     assert charged.diagnostics["period_reason"] == "inferred_charge"
     assert charged.diagnostics["uncertain"]
+
+
+def test_build_40_upgrade_keeps_measured_capacity_and_trip_until_next_charge(tmp_path):
+    path = tmp_path / "trip.json"
+    # Charge period persisted by the comparison build, including its speed cursor.
+    path.write_text(json.dumps(dict(
+        version=2, period_id=2, period_reason="target_reached", start_odo=14397,
+        start_soc=88.06363636, start_wh=58122., last_wh=53966.6, last_odo=14423,
+        trip_regen_kwh=2.2, charge=dict(active=False, plugged=False),
+        bms=dict(start_odo=14397, start_soc=87.6, nominal_wh=66000,
+                 last_odo=14423, last_soc=80.598, partial=False),
+        distance=dict(km=25.1543102147, cursor=[2122656733, 57674, 25167564, 0],
+                      last_odo=26, gaps=1, reason="tracking"),
+    )))
+    tracker = TripTracker(str(path))
+    restored = step(tracker, 14423, 83., 80.598, nominal_pack_capacity_wh=None,
+                    pack_capacity_wh=None, usable_capacity_wh=65020, aaos_energy_wh=53966.6,
+                    distance_source="precise", distance_epoch=2122656733,
+                    distance_seq=57675, distance_mm=25167564, distance_gaps=0)
+    assert restored.diagnostics["period_restored"] and restored.diagnostics["period_id"] == 2
+    assert restored.km == pytest.approx(25.1543102147) and restored.regen_kwh == 2.2
+    assert restored.uses_bms and restored.kwh_used == pytest.approx(4.62132)
+    assert restored.efficiency_kwh_per_100km == pytest.approx(18.37188124)
+    step(tracker, 14423, 83., 80.598, charge_state=1, charge_port_connected=True)
+    step(tracker, 14423, 90., 87., nominal_pack_capacity_wh=None)
+    pending = step(tracker, 14424, 89., 86.5, nominal_pack_capacity_wh=None)
+    assert pending.diagnostics["period_id"] == 3 and not pending.uses_bms
+    assert pending.diagnostics["bms_nominal_wh"] is None
+    measured = step(tracker, 14424, 89., 86.5, nominal_pack_capacity_wh=51250)
+    assert measured.uses_bms and measured.kwh_used == pytest.approx(.25625)
+    assert measured.efficiency_kwh_per_100km == pytest.approx(25.625)
 
 
 def test_missing_odo_at_boot_does_not_mask_a_charge(tmp_path):

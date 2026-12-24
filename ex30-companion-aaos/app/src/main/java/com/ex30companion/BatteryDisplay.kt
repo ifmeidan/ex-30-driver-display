@@ -55,7 +55,6 @@ internal object BatteryDisplay {
         vehicle("power", VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE, 1_000_000.0, false)
         vehicle("target", PropertyCatalog.EV_CHARGE_PERCENT_LIMIT)
         vehicle("limit", PropertyCatalog.EV_CHARGE_CURRENT_DRAW_LIMIT)
-        obd["bms_soc"]?.toDoubleOrNull()?.takeIf { it in 0.0..100.0 }?.let { put("bms_soc", it) }
         for (item in BatteryMetric.obd) {
             val raw = obd[item.key]?.toDoubleOrNull() ?: continue
             if (raw.isFinite()) put(item.key, raw)
@@ -66,15 +65,5 @@ internal object BatteryDisplay {
         val remaining = values["remain"] ?: return null
         val capacity = values["usable"]?.takeIf { it > 0 } ?: values["nominal"]?.takeIf { it > 0 } ?: return null
         return (remaining / capacity * 100).coerceIn(0.0, 100.0)
-    }
-
-    data class Charge(val useBms: Boolean, val primary: Double?, val secondary: Double?)
-
-    // Match the Pi gauge. If the BMS sample has expired, label the fallback AAOS.
-    fun charge(values: Map<String, Double>, source: String): Charge {
-        val aaos = percent(values)
-        val bms = values["bms_soc"]
-        return if (source == "bms" && bms != null) Charge(true, bms, aaos)
-        else Charge(false, aaos, bms)
     }
 }

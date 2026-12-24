@@ -6,6 +6,13 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
+### Companion 1.0.19 (build 41) · internal candidate
+
+- Use the vehicle’s AAOS charge percentage on the dashboard and in the parked Battery overview. Ignore the former BMS gauge setting on upgrade. Keep the independent trip average and distance settings.
+- Estimate BMS trip energy from the first valid nominal capacity the vehicle reports for the charge period. Remove the field comparison and fixed pack assumptions. Keep the BMS charging curve, the saved trip and the ELM327 startup check.
+- Start every BLE session with the original 17 vehicle fields. Add preferences and trip counters only when the Pi reply indicates support. [Compatibility tests](ex30-companion-aaos/docs/release-41.md#upgrade-coverage)
+- Remove the connection timeline and manual distance test from signed releases. Keep normal connection status, automatic reconnection and the cumulative distance counter. [Internal test guide](TEST-41-TR.md)
+
 ### Pi follow-up for Companion 1.0.18
 
 - Verify echo suppression after slow ELM327 resets before polling the battery. Keep strict response checks for BMS measurements.
@@ -17,14 +24,14 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 - Restart the Wi-Fi search schedule at wake and Wi-Fi loss. Request scans at 20, 30, 60 and 120 seconds, then every 45 seconds while needed. Request balanced BLE discovery for the first three minutes unless power saver is on.
 - Move parked home actions to the top and put the two independent connection states on one line.
 - Keep distance and consumption on the same last-charge period. Show the effective source when a complete AAOS period replaces incomplete BMS data. Plot BMS charge percentage against AAOS charging power. Read EX30 time-to-target in minutes on the Pi.
-- Add an optional one-boot AP trial, disabled by default. [Upgrade and field checks](TEST-40-TR.md)
+- Add an optional one-boot AP trial, disabled by default. [Upgrade and field checks](https://github.com/ifmeidan/ex-30-driver-display/blob/b9aab3acd969c3d25a7a7e92722772a037c1c04d/TEST-40-TR.md)
 
 ### Companion 1.0.17 (build 39) · internal candidate
 
 - Monitor the saved Wi-Fi route silently at startup and on disconnect. Keep automatic scans at 30 seconds and then every 45 seconds when permitted. Reserve the Android device picker for **Connect now** in parked settings.
 - Transfer display ownership from BLE with the first valid Wi-Fi snapshot. Keep navigation on its own Wi-Fi path. Show current battery readings in parked car-host templates, with light and dark setup screens and live Pi source feedback.
 - Calculate BMS trip energy from DID 4801 charge change and the first real AAOS nominal capacity of the period. Keep the AAOS remaining Wh estimate separate. Persist both across restarts. Detect sustained charging separately from plug presence and label uncertain or partial periods in local diagnostics.
-- Add optional precise distance from timestamped raw AAOS speed with DD01 calibration. The odometer and AAOS estimates remain the defaults. Older peers retain their v1 packets. [Field checks and limitations](TEST-39-TR.md)
+- Add optional precise distance from timestamped raw AAOS speed with DD01 calibration. The odometer and AAOS estimates remain the defaults. Older peers retain their v1 packets. [Field checks and limitations](https://github.com/ifmeidan/ex-30-driver-display/blob/fc03ff2ecaf636c0bcd2c7751d0cd3adae5869ac/TEST-39-TR.md)
 
 ### Companion 1.0.16 (build 38) · internal candidate
 

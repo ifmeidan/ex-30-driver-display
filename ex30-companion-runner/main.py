@@ -42,7 +42,7 @@ logging.basicConfig(
 logger = logging.getLogger("main")
 
 
-def main() -> int:
+def _parse_args(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--no-drive-log", action="store_true",
                         help="Disable the per-drive CSV logger (default on)")
@@ -53,9 +53,15 @@ def main() -> int:
     parser.add_argument("--charge-time-unit", choices=("minutes", "seconds"), default="minutes",
                         help="Unit reported by the head unit for charging time (EX30 default: minutes)")
     parser.add_argument("--battery-lab", action="store_true", help=argparse.SUPPRESS)
+    # Builds 35–36 left this option in service overrides. The screen is retired.
+    parser.add_argument("--battery-screen", choices=("live", "test"), help=argparse.SUPPRESS)
     parser.add_argument("--ble-key", metavar="PATH",
                         help="Private Pi BLE key file for the optional GATT server")
-    args = parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def main() -> int:
+    args = _parse_args()
     from obd2.battery_lab import BatteryLab
     # Enable dashboard replies for negotiating companions. Only the terminal
     # field helper opts in to the extra local per-sample diagnostics.
@@ -67,12 +73,8 @@ def main() -> int:
 
     qt_app = QApplication(sys.argv)
 
-    # Shared data model — poller writes, UI reads. Seed pack_capacity_wh
-    # from settings so the Trip Log math has a real number even when AAOS
-    # is offline; the receiver overwrites with the static VHAL value once
-    # the first frame arrives.
+    # Capacity stays unknown until AAOS reports the vehicle's own values.
     shared_data = SharedVehicleData()
-    shared_data.update(pack_capacity_wh=settings.pack_capacity_wh)
 
     from ui.modern.app import ModernDisplayApp
     from ui.modern.backend import ConnectionStatus
@@ -113,7 +115,6 @@ def main() -> int:
 
     aaos_bridge = AaosBridgeReceiver(
         shared_data,
-        pack_capacity_wh=settings.pack_capacity_wh,
         nav_enabled=settings.aaos_nav_enabled,
         battery_snapshot=dashboard,
         charge_time_in_minutes=args.charge_time_unit == "minutes",

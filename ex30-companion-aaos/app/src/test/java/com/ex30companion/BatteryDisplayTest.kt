@@ -46,25 +46,17 @@ class BatteryDisplayTest {
             "cell_lo" to 3.641, "delta_mv" to 3.0), values)
     }
 
-    @Test fun sourceSelectionKeepsTheOtherChargeVisibleAndLabelsFallbacks() {
+    @Test fun bmsMeasurementsNeverReplaceOrChangeTheVehiclePercentage() {
         val vehicle = mapOf(
-            VehiclePropertyIds.EV_BATTERY_LEVEL to PropertySample(22890f),
-            PropertyCatalog.EV_CURRENT_BATTERY_CAPACITY to PropertySample(65400f),
+            VehiclePropertyIds.EV_BATTERY_LEVEL to PropertySample(55_182f),
+            PropertyCatalog.EV_CURRENT_BATTERY_CAPACITY to PropertySample(64_920f),
+            VehiclePropertyIds.INFO_EV_BATTERY_CAPACITY to PropertySample(66_000f),
         )
-        val values = BatteryDisplay.read(vehicle, mapOf("bms_soc" to "36.306"))
-        val aaos = BatteryDisplay.charge(values, "aaos")
-        assertFalse(aaos.useBms)
-        assertEquals(35.0, aaos.primary!!, 0.001)
-        assertEquals(36.306, aaos.secondary!!, 0.001)
-        val bms = BatteryDisplay.charge(values, "bms")
-        assertTrue(bms.useBms)
-        assertEquals(aaos.secondary, bms.primary)
-        assertEquals(aaos.primary, bms.secondary)
-        val fallback = BatteryDisplay.charge(values - "bms_soc", "bms")
-        assertFalse(fallback.useBms)
-        assertEquals(aaos.primary, fallback.primary)
-        assertNull(fallback.secondary)
-        assertNull(BatteryDisplay.charge(emptyMap(), "bms").primary)
-        assertEquals(0.0, BatteryDisplay.charge(mapOf("bms_soc" to 0.0), "bms").primary!!, 0.0)
+        val values = BatteryDisplay.read(vehicle, mapOf("bms_soc" to "83.204"))
+        assertEquals(85.0, BatteryDisplay.percent(values)!!, 0.001)
+        assertFalse(values.containsKey("bms_soc"))
+        assertEquals(values, BatteryDisplay.read(vehicle, emptyMap()))
+        assertNull(BatteryDisplay.percent(values - "remain"))
+        assertNull(BatteryDisplay.percent(mapOf("bms_soc" to 0.0)))
     }
 }

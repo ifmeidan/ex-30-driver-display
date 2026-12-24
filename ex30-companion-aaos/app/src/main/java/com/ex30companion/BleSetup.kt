@@ -53,8 +53,7 @@ class BleDialog : DialogFragment() {
         try {
             BridgeSettings.storeBleKey(context, key)
             val network = if (key == null) NetworkMode.WIFI else mode
-            BridgeSettings.setDisplayOptions(context, network, BridgeSettings.socSource(context),
-                BridgeSettings.consumptionSource(context))
+            BridgeSettings.setDisplayOptions(context, network, BridgeSettings.consumptionSource(context))
             BleSetup.state.value = if (network.usesBle) R.string.ble_idle else R.string.ble_off
             BridgeService.refreshBle(context)
             parentFragmentManager.setFragmentResult(BleSetup.CHANGED, Bundle())

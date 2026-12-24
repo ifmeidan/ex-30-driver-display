@@ -1,6 +1,6 @@
 # AAOS vehicle properties
 
-Companion 1.0.18 (build 40) checks permissions and the head unit’s configuration for each property independently. Available readings are mapped to the [bridge fields](../pi_bridge/protocol.md#field-map). Source selection for the gauge and trip calculations happens on the Pi.
+Companion 1.0.19 (build 41) checks permissions and the head unit’s configuration for each property independently. Available readings are mapped to the [bridge fields](../pi_bridge/protocol.md#field-map). Source selection for the gauge and trip calculations happens on the Pi.
 
 ## Original 13 properties
 

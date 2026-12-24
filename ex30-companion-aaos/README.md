@@ -2,6 +2,8 @@
 
 EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle properties over Wi-Fi, Bluetooth LE or both to the Raspberry Pi driver display. Optional Maps sharing uses Wi-Fi only. Testers install the app through the car’s Google Play closed testing track. [Driver display](../README.md) · [Setup](../SETUP.md) · [Version history](../CHANGELOG.md)
 
+**1.0.19 (41)** is a candidate for Internal testing. See the [test report and review checklist](docs/release-41.md) for the supported upgrade paths.
+
 ## What it does
 
 - Subscribes to up to 18 vehicle properties via `CarPropertyManager`. Readings include speed, remaining battery energy, power, range, gear, ignition, parking brake, charge port and charging state, ambient temperature, night mode, nominal and current usable capacity, charge target and estimated charge time. The catalog with
@@ -9,7 +11,7 @@ EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle 
   [`docs/properties.md`](docs/properties.md).
 - Sends TCP telemetry on port 7878 and authenticated BLE snapshots. Both use one raw vehicle speed counter. [Wire protocol](pi_bridge/protocol.md)
 - Watches Wi-Fi immediately and requests scans at 20, 30, 60 and 120 seconds after wake or Wi-Fi loss and then every 45 seconds, subject to Android limits. **Connect now** in parked settings requests a single manual connection. Android controls automatic association.
-- Check the BLE and Wi-Fi states side by side. Open **Battery** from the top bar in Park for charge, pack and cell readings. **Set up display** offers independent charge, consumption and distance choices, network setup and optional Maps sharing. [Maps setup](../SETUP.md#share-google-maps-navigation)
+- Check the BLE and Wi-Fi states side by side. Open **Battery** from the top bar in Park for charge, pack and cell readings. **Set up display** offers independent average consumption and distance choices, network setup and optional Maps sharing. The main battery percentage follows AAOS. [Maps setup](../SETUP.md#share-google-maps-navigation)
 - Suspends the bridge when the car sleeps and stays awake during charging so the Pi can render the charging screen.
 - **Read-only by construction**: no `setProperty` anywhere, enforced by
   a build-time source scan — see

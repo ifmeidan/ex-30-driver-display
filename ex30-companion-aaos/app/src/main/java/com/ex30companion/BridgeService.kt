@@ -63,9 +63,7 @@ class BridgeService : Service() {
         }
     }
 
-    private fun readDisplayPrefs() = displayPreferenceBits(
-        BridgeSettings.socSource(this), BridgeSettings.consumptionSource(this),
-    )
+    private fun readDisplayPrefs() = displayPreferenceBits(BridgeSettings.consumptionSource(this))
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         carService?.refreshPermissions()

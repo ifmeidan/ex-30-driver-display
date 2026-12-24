@@ -46,6 +46,22 @@ def left(item):
     return item.mapToScene(QPointF(0, 0)).x()
 
 
+@pytest.mark.parametrize("charging,hot", [(False, False), (True, False), (False, True)])
+def test_legacy_bms_preference_cannot_change_main_percentage(dashboard, charging, hot):
+    view, root, data, _ = dashboard
+    data.update(aaos_stale=False, gear="P", soc=83.6, hv_soc=80.2, soc_source="bms",
+                is_charging=charging, charge_port_connected=charging, battery_temp=70 if hot else 22)
+    view.model._tick()
+    QTest.qWait(450)
+    shown = [x.property("text") for x in visual_children(root) if x.isVisible()]
+    assert "BATTERY" in shown and "84" in shown
+    assert not any(value in shown for value in ("BATTERY · BMS", "80.2", "83.6", "66 kWh", "69 kWh"))
+    data.update(soc_known=False, hv_soc=80.1)
+    view.model._tick()
+    assert not view.model.socAvailable
+    assert data.snapshot().display_metrics["soc_active"] == "none"
+
+
 @pytest.mark.parametrize("bms", [False, True])
 def test_footer_keeps_gear_clear_and_aligns_readings_between_screens(dashboard, bms):
     view, root, data, _ = dashboard

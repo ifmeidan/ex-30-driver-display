@@ -2,6 +2,8 @@
 
 A Raspberry Pi drives an 8.8″ display behind the Volvo EX30’s steering wheel. It combines read-only OBD2 measurements with speed, range and gear from EX30 Companion on Android Automotive. Choose Wi-Fi, Bluetooth LE or both for vehicle and battery data. Optional Google Maps guidance uses Wi-Fi. [Setup guide](SETUP.md) · [Version history](CHANGELOG.md)
 
+**Internal candidate · 1.0.19 (41)** — [Field results, compatibility and review checklist](ex30-companion-aaos/docs/release-41.md) · [Türkçe test rehberi](TEST-41-TR.md). Features on this branch may be ahead of the closed testing track.
+
 ![Driving at 72 km/h with 68% battery and a right exit in 0.6 mi for Shoreline Blvd](ex30-companion-runner/docs/screenshots/v1.0.9/drive-day-freeway-exit.png)
 
 The 1920 × 480 drive screen puts the battery and range on the left, speed and gear in the center, and the current Maps instruction on the right. The 1.0.9 capture above pairs a real public-route notification from stock Google Maps on Android Automotive 15 with simulated vehicle readings. [Updated dashboard before and after](ex30-companion-runner/docs/dashboard_comparison/README.md) · [Live emulator comparison and six route examples](ex30-companion-runner/docs/navigation_display.md)
@@ -31,7 +33,7 @@ What the project set out to do, and where each item landed:
 | Scope item | Status |
 |---|---|
 | Speed, matching the car's own speedometer exactly | ✅ live (AAOS `PERF_VEHICLE_SPEED_DISPLAY`; AAOS-only — blanks to `–` if the cabin link drops) |
-| Battery SoC + range | Choose AAOS or BMS for charge. Range comes from AAOS. |
+| Battery SoC + range | AAOS supplies both readings. |
 | Live power / regen gauge (kW) | ✅ live (AAOS battery power; OBD2 HV V×I fallback) |
 | Brake-pressure gauge | ✅ live (OBD2, 4-channel multi-DID read) |
 | HV battery temperature | ✅ live (OBD2 BECM) |
@@ -89,7 +91,7 @@ Two independent data paths feed one shared model:
 |---|---|---|
 | Speed | AAOS `PERF_VEHICLE_SPEED_DISPLAY` | numeral blanks to `–` after three seconds without a fresh speed sample |
 | Power / regen gauge + session energy | AAOS battery power | OBD2 takes over automatically (HV V×I, polled in the background as a hot standby) |
-| SoC % | AAOS (default) or BMS `4801` | AAOS holds the last value. BMS stays available with fresh OBD data. |
+| SoC % | AAOS remaining energy and vehicle-reported capacity | Unavailable or expired charge readings show a dash. |
 | Average consumption | AAOS remaining energy or BMS SoC drop × AAOS nominal capacity | Both use DD01 by default, with optional calibrated raw-speed distance. [Calculation details](ex30-companion-runner/docs/pid_map.md) |
 | Range to 0% | AAOS | shown as a dash |
 | Gear, parking brake, ignition | AAOS | last value holds |
@@ -205,7 +207,7 @@ reverse-engineered into a data source:
 
 ## Getting the AAOS app
 
-EX30 Companion uses the **Google Play closed testing track**. The car app shows the Pi driver display’s connection state. While parked, choose **Set up display** to configure Wi-Fi, [Bluetooth LE](ex30-companion-runner/docs/battery_ble.md), Google Maps sharing and separate charge, consumption and distance sources. **Battery** on the home template shows live readings in Park. See the [build 40 internal test guide in Turkish](TEST-40-TR.md).
+EX30 Companion uses the **Google Play closed testing track**. The car app shows the Pi driver display’s connection state. While parked, choose **Set up display** to configure Wi-Fi, [Bluetooth LE](ex30-companion-runner/docs/battery_ble.md), Google Maps sharing and the average consumption and distance sources. The charge gauge follows AAOS. **Battery** on the home template shows live readings in Park. See the [build 41 internal test guide in Turkish](TEST-41-TR.md).
 
 To request access, open a repository issue or contact the maintainer. Enroll with the Google account used in the car, then open Google Play on the car’s screen and search for **EX30 Companion**. [Issues](https://github.com/ifmeidan/ex-30-driver-display/issues) · [Maintainer](https://github.com/ifmeidan)
 

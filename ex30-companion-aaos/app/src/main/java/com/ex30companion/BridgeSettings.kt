@@ -169,7 +169,6 @@ object BridgeSettings {
 
     private const val BLE_ALIAS = "ex30_ble_v1"
     private const val KEY_NETWORK = "telemetry_network"
-    private const val KEY_SOC_SOURCE = "soc_source"
     private const val KEY_CONSUMPTION_SOURCE = "consumption_source"
 
     fun network(context: Context): NetworkMode {
@@ -178,24 +177,20 @@ object BridgeSettings {
             settings.contains(BLE_ALIAS), settings.getBoolean("ble_only", false))
     }
 
-    private fun source(context: Context, key: String): String =
-        if (context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null) == "bms") "bms"
-        else "aaos"
-
-    fun socSource(context: Context) = source(context, KEY_SOC_SOURCE)
-    fun consumptionSource(context: Context) = source(context, KEY_CONSUMPTION_SOURCE)
+    fun consumptionSource(context: Context): String =
+        if (context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_CONSUMPTION_SOURCE, null) == "bms") "bms" else "aaos"
 
     fun preciseDistance(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("precise_distance", false)
 
-    fun setDisplayOptions(context: Context, network: NetworkMode, socSource: String, consumptionSource: String,
+    fun setDisplayOptions(context: Context, network: NetworkMode, consumptionSource: String,
                           precise: Boolean = preciseDistance(context)) {
         require(!network.usesBle || hasBleKey(context))
-        require(socSource == "aaos" || socSource == "bms")
         require(consumptionSource == "aaos" || consumptionSource == "bms")
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_NETWORK, network.wireName)
-            .putString(KEY_SOC_SOURCE, socSource)
+            .remove("soc_source") // Obsolete since build 41, ignored even before the first save.
             .putString(KEY_CONSUMPTION_SOURCE, consumptionSource)
             .putBoolean("precise_distance", precise)
             .remove("ble_only")

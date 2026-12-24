@@ -11,6 +11,33 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+/** Start with the 17 vehicle slots every Pi understands. One instance per GATT connection. */
+internal class BlePeer {
+    private var preferences = false
+    private var trip = false
+
+    fun payload(displayPrefs: Int, precise: Boolean): ByteArray =
+        BleProtocol.payload(if (preferences) displayPrefs else 0, trip, precise)
+
+    /** Called only after authenticating the battery response for this connection. */
+    fun observe(reply: JSONObject) {
+        if (reply.optInt("_trip") == 1) {
+            trip = true
+            preferences = true
+        } else if (!preferences) {
+            // Pi 35/36 supplied the raw 4801 alongside bms_soc and rejected an 18th
+            // slot. Pi 37/38 sent numeric readings only, before the _trip marker.
+            // Empty and auxiliary-only snapshots cannot distinguish those versions.
+            val soc = (reply.opt("bms_soc") as? Number)?.toDouble() ?: return
+            // A large legacy response can drop individual raw DIDs to fit the MTU.
+            if (soc in 0.0..100.0 && !reply.has("4801") &&
+                reply.keys().asSequence().all { reply.opt(it) is Number }) {
+                preferences = true
+            }
+        }
+    }
+}
+
 /** Pi GATT v1. Only the fixed numeric/enum telemetry schema travels over BLE. */
 internal class BleProtocol(key: ByteArray) {
     private val secret = SecretKeySpec(key, "AES")

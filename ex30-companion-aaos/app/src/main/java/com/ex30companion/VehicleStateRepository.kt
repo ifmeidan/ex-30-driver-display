@@ -1,6 +1,7 @@
 package com.ex30companion
 
 import android.car.VehiclePropertyIds.EV_CHARGE_PORT_CONNECTED
+import android.car.VehiclePropertyIds.INFO_EV_BATTERY_CAPACITY
 import com.ex30companion.PropertyCatalog.EV_CHARGE_PERCENT_LIMIT
 import com.ex30companion.PropertyCatalog.EV_CHARGE_TIME_REMAINING
 import com.ex30companion.PropertyCatalog.EV_CURRENT_BATTERY_CAPACITY
@@ -22,7 +23,7 @@ class PropertySample(val value: Any) {
 
 object VehicleStateRepository {
     private val meter = RawSpeedMeter()
-    internal val distanceCheck = DistanceCheck()
+    internal val distanceCheck by lazy { DistanceCheck() }
     private val samples = MutableStateFlow<Map<Int, PropertySample>>(emptyMap())
     val state = samples.asStateFlow()
 
@@ -52,7 +53,7 @@ object VehicleStateRepository {
                     (value as? Number)?.takeIf { it.toDouble() in -100.0..100.0 }
                 PropertyCatalog.EV_CHARGE_CURRENT_DRAW_LIMIT -> (value as? Float)?.takeIf { it in 0f..200f }
                 EV_CHARGE_PERCENT_LIMIT -> (value as? Float)?.takeIf { it in 0f..100f }
-                EV_CURRENT_BATTERY_CAPACITY -> (value as? Float)?.takeIf { it.isFinite() && it > 0f }
+                INFO_EV_BATTERY_CAPACITY, EV_CURRENT_BATTERY_CAPACITY -> (value as? Float)?.takeIf { it.isFinite() && it > 0f }
                 EV_CHARGE_TIME_REMAINING -> (value as? Int)?.takeIf {
                     it >= 0 && (it == 0 || current[EV_CHARGE_PORT_CONNECTED]?.value != false)
                 }

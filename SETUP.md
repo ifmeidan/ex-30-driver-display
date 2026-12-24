@@ -106,9 +106,7 @@ the `rfcomm-bind` service, builds the Python environment, and installs
 
 ## 4. Set up the WiFi bridge (one-time)
 
-The head unit and the Pi talk over the Pi's own WiFi access point — no
-internet involved, and the OBD link stays on Bluetooth so the radio is
-free:
+For Wi-Fi or **Both**, use the Pi's local access point. No internet connection is required. The independent Bluetooth OBD connection stays in place. If you only want vehicle and battery readings over Bluetooth LE, you can skip the access point. Google Maps guidance always needs Wi-Fi.
 
 ```bash
 AP_COUNTRY=<your-two-letter-code> AP_PASS=<your-passphrase> ./scripts/install_pi_ap.sh
@@ -212,6 +210,14 @@ For a host-only setup, leave the WiFi name empty and join the receiver's
 network in car Settings → Network → WiFi. Choose **Stay connected** if available and
 Android reports that it has no internet. Existing host-only setups and
 versions showing only a host field use this method.
+
+### Optional Bluetooth LE connection
+
+Follow the [Pi peripheral setup](ex30-companion-runner/docs/battery_ble.md#one-time-setup) once, including the BLE dependencies and the `--ble-key` argument. Keep the key private. This link is separate from the adapter pairing in step 3. In **Set up display**, select **Bluetooth LE** or **Both**, enter the Pi code and allow Nearby devices. Once a key is saved, **Bluetooth LE settings** lets you manage it. A saved key by itself does not activate the link. If the Pi runs the original Wi-Fi-only software, leave Companion on **Wi-Fi** until you upgrade the Pi.
+
+### Battery and trip settings
+
+The dashboard and parked Battery overview use AAOS charge. An older BMS gauge selection has no effect. Choose AAOS or BMS for **Average consumption**, then choose the odometer or **Precise distance**. Both selections keep the existing charge period. The BMS estimate requires a complete charge baseline, a current OBD reading and the nominal capacity from the car. [Trip calculations](ex30-companion-runner/docs/pid_map.md#charge-and-consumption)
 
 ### Share Google Maps navigation
 

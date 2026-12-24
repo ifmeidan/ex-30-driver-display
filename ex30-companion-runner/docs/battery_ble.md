@@ -11,7 +11,7 @@ venv/bin/python -m pip install -r requirements-ble.txt
 venv/bin/python -m aaos_bridge.ble_server --init "$HOME/.config/ex30/companion.key"
 ```
 
-Enter the 32 hex digits in Companion's Bluetooth settings while parked. Keep the key private. The command refuses to replace an existing file. The runner accepts an owner-only key file and never prints its contents at startup. To rotate the key, create another file, change the launch path and update Companion.
+While parked, open **Set up display** and select **Bluetooth LE** or **Both** to enter the 32 hex digits. Keep the key private. The command refuses to replace an existing file. The runner accepts an owner-only key file and never prints its contents at startup. To rotate the key, create another file, change the launch path and update Companion.
 
 Add these arguments to the existing runner invocation, keeping existing arguments such as `--aaos-nav`. Use the absolute key path belonging to the display user in a systemd service. Do not run a second copy against the same OBD adapter.
 
@@ -23,7 +23,7 @@ The standard service uses `cage -- /path/to/scripts/launch.sh`. The script forwa
 
 In **Both**, the Pi stages authenticated BLE snapshots while preferring fresh TCP vehicle readings. The [receiver](aaos_bridge.md#receiver) can switch to a valid standby snapshot immediately on TCP closure, or to newer BLE data after 0.5 s of stalled TCP telemetry. A handshake or heartbeat cannot take over from BLE. BLE vehicle snapshots expire three seconds after receipt. Companion prefers fresh BLE battery replies and falls back to Wi-Fi. Each reply expires after 4.5 seconds. **Bluetooth LE** keeps a separate navigation-only TCP connection when Maps sharing is enabled.
 
-The main gauge, average consumption and distance controls are independent. Changing them preserves the trip. [Source calculations and fallback rules](pid_map.md#independent-charge-and-consumption-choices)
+The main gauge follows AAOS. Changing the average consumption or distance option preserves the trip. [Source calculations and fallback rules](pid_map.md#charge-and-consumption)
 
 ## Check the link while parked
 
@@ -40,10 +40,16 @@ The request is a UTF-8 JSON array. Each accepted vehicle snapshot replaces the p
 | Slots | Meaning |
 |---|---|
 | 1–17 | Vehicle readings in [`VEHICLE_FIELDS` order](../aaos_bridge/telemetry.py), with `null` for unavailable fields. |
-| 18 | `display_prefs` from 0 to 3. Bit 0 selects BMS charge, bit 1 selects BMS consumption. Zero is omitted unless slot 19 follows. |
+| 18 | `display_prefs` is 0 for AAOS consumption or 2 for BMS consumption. Accept legacy 1 and 3 and ignore bit 0. Zero is omitted unless slot 19 follows. |
 | 19 | [Trip array](../../ex30-companion-aaos/pi_bridge/protocol.md#trip-and-speed-extensions) with the distance preference, charge state and cumulative speed counter. `speed_ns` travels only over TCP. |
 
-Builds 39 and 40 start every GATT connection with 17 or 18 slots. Only an authenticated battery reply containing `"_trip":1` enables slot 19 on the next write. The Pi accepts earlier snapshots and uses DD01 when the extension is absent. A receiver limited to the original 17 slots needs both source selectors set to AAOS. A 19-slot request requires both preferences and a complete, valid trip array.
+Build 41 starts every GATT connection with **17 slots**, even if BMS consumption or precise distance is selected. The client learns extensions from authenticated replies for that connection.
+
+- Pi 35–36 return the raw `4801` alongside numeric `bms_soc` and only accept 17 slots.
+- Pi 37–38 omit raw DIDs. A numeric-only reply with valid `bms_soc` and no `4801` lets the client send a nonzero preference in slot 18. Empty or auxiliary-only replies do not identify those peers.
+- Pi 39 and later advertise `"_trip":1`. This enables both the preference and a complete trip array on the next write. The Pi uses DD01 when the extension is absent.
+
+Builds 39–40 can send an 18th slot on their first write. For those clients paired with Pi 35–36, set both sources to AAOS or upgrade either endpoint. [Upgrade tests](../../ex30-companion-aaos/docs/release-41.md#upgrade-coverage)
 
 At MTU 247 the write has a 216-byte plaintext budget. Companion rounds selected numeric fields if needed, then omits the trip extension if it still cannot fit. The compressed battery reply is limited to 512 bytes including nonce and authentication tag. The runner’s `dashboard()` sends the same numeric readings and optional [`_active` source feedback](../../ex30-companion-aaos/pi_bridge/protocol.md#battery-source-feedback) over BLE and TCP. In BLE, both `_active` and `_trip` are at the root of the decoded reply. If space runs short, the encoder drops optional raw DID data when present, then `_active`, then `_trip` to preserve readings.
 

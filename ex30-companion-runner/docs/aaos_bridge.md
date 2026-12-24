@@ -1,6 +1,6 @@
 # AAOS Bridge
 
-Companion 1.0.18 (build 40) sends AAOS vehicle properties to the Pi by Wi-Fi TCP, [Bluetooth LE](battery_ble.md) or both. The [bridge protocol](../../ex30-companion-aaos/pi_bridge/protocol.md) describes schema 1 and includes example frames.
+Companion 1.0.19 (build 41) sends AAOS vehicle properties to the Pi by Wi-Fi TCP, [Bluetooth LE](battery_ble.md) or both. The [bridge protocol](../../ex30-companion-aaos/pi_bridge/protocol.md) describes schema 1 and includes example frames.
 
 ## Receiver
 
@@ -30,13 +30,13 @@ The original 13 readings have four nullable extensions for usable capacity, time
 | `battery_power_mw` | `charge_power_kw` | Divide by 1,000,000. Positive means charging or regen. |
 | `battery_power_mw` | `power_kw` | Negate and divide by 1,000,000. Positive means discharge. |
 
-AAOS charge uses usable capacity, then nominal capacity, then the configured fallback (66,000 Wh by default). For example, 41,665 Wh yields 65% with 64,100 Wh usable capacity and about 63% with 66,000 Wh nominal capacity. On the same TCP socket, unchanged capacity, plug and target settings can resume after silence. Charge percentage requires live energy and remaining time requires a fresh estimate.
+AAOS charge uses current usable capacity, falling back to nominal capacity reported by the car. Without either, the gauge stays blank. For example, 41,665 Wh yields 65% with 64,100 Wh usable capacity and about 63% with 66,000 Wh nominal capacity. On the same TCP socket, unchanged capacity, plug and target settings can resume after silence. Charge percentage requires live energy and remaining time requires a fresh estimate.
 
 ## Dashboard and OBD readings
 
 - Only calibrated speed drives the speedometer. Companion build 40 includes the current calibrated speed when available alongside raw speed on TCP. The Pi accepts each speed in the range −100 to 100 m/s. A stale vehicle feed blanks speed, car range and live charging power, pauses charge-curve sampling and switches the day/night theme to local time.
 - A live connected port enables the reported charge target and positive time estimate. The EX30 dashboard interprets a raw value of `126` as **2 h 6 min**. Logging and standby caches retain the wire value. Use `main.py --charge-time-unit seconds` for an emulator or a car reporting standard AAOS seconds. Zero, invalid or withdrawn values and unplugging clear the estimate. The [charge period rules](pid_map.md#charge-periods) determine when to reset the trip.
-- The driver can independently select AAOS or BMS for the charge gauge and trip average. DID `4801` supplies BMS charge. A BMS selection can fall back to live AAOS. Missing values show a dash. [Energy, range and distance calculations](pid_map.md#independent-charge-and-consumption-choices)
+- The main gauge always uses AAOS. For the trip average, the driver can choose AAOS or BMS. BMS uses DID `4801` and the nominal capacity reported by the vehicle. A missing BMS estimate can fall back to AAOS. Missing values show a dash. [Energy, range and distance calculations](pid_map.md#charge-and-consumption)
 - OBD polling continues for brakes, pack readings and odometer. While AAOS is fresh, the poller suppresses writes to shared AAOS power and session counters. When AAOS expires, OBD voltage and current can supply power and session energy. The OBD speed and VCFRONT `D901` dashboard percentage remain outside the polling lanes.
 
 ## Standalone / debugging

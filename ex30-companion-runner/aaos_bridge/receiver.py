@@ -26,7 +26,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Optional
 
-from config.settings import DEFAULT_PACK_WH
 from shared.vehicle_data import SharedVehicleData
 from aaos_bridge.clock_sync import ClockSyncer
 from aaos_bridge.navigation_display import NavigationDisplay
@@ -37,11 +36,11 @@ logger = logging.getLogger("aaos_bridge")
 # A new hello starts a fresh field subscription, independent of the previous session.
 UNKNOWN_LIVE_FIELDS = dict(speed_known=False, range_known=False, gear_known=False, charge_power_known=False)
 
-# Raw observations are scoped to one connection. The dashboard can hold its last
-# known SoC during an outage without combining the old energy and a new capacity.
+# Raw observations and their derived percentage are scoped to one connection.
 EMPTY_TRIP = dict(charge_state=None, distance_epoch=None, distance_seq=None,
                   distance_mm=None, distance_gaps=None)
-EMPTY_SESSION = dict(soc_aaos=None, nominal_pack_capacity_wh=None,
+EMPTY_SESSION = dict(soc_aaos=None, soc_known=False, nominal_soc_pct=None,
+                     pack_capacity_wh=None, nominal_pack_capacity_wh=None,
                      current_pack_capacity_wh=None, charge_port_connected=None,
                      charge_percent_limit_pct=None, charge_time_remaining_s=None,
                      charge_current_limit_a=None, speed_ns=None, **EMPTY_TRIP)
@@ -90,10 +89,10 @@ AAOS_COVERED_OBD_FIELDS = frozenset({
 
 
 def _display_settings(mask: object) -> dict[str, str]:
-    """Only the two display choices can be changed. No arbitrary attributes."""
+    """Ignore the retired BMS gauge bit from older schema 1 clients."""
     if type(mask) is not int or not 0 <= mask <= 3:
         return {}
-    return {"soc_source": "bms" if mask & 1 else "aaos",
+    return {"soc_source": "aaos",
             "consumption_source": "bms" if mask & 2 else "aaos"}
 
 
@@ -135,7 +134,11 @@ class _BleSample:
 
 
 class AaosBridgeReceiver:
-    """Threaded TCP receiver. Call start()/stop() from the main thread."""
+    """Threaded TCP receiver. Call start()/stop() from the main thread.
+
+    The deprecated pack_capacity_wh argument is accepted for old launchers
+    but ignored. Only the vehicle can supply a capacity reading.
+    """
 
     def __init__(
         self,
@@ -144,7 +147,7 @@ class AaosBridgeReceiver:
         port: int = DEFAULT_PORT,
         log_dir: str = "logs",
         stale_after_s: float = STALE_AFTER_S,
-        pack_capacity_wh: float = DEFAULT_PACK_WH,
+        pack_capacity_wh: Optional[float] = None,
         clock_syncer: Optional[ClockSyncer] = None,
         nav_enabled: bool = False,
         nav_stale_after_s: Optional[float] = None,
@@ -173,7 +176,6 @@ class AaosBridgeReceiver:
         self._port = port
         self._log_dir = log_dir
         self._stale_after_s = stale_after_s
-        self._fallback_pack_wh = _nonnegative_number(pack_capacity_wh) or DEFAULT_PACK_WH
         self._resume_battery: dict = {}
         self._clock_syncer = clock_syncer if clock_syncer is not None else ClockSyncer()
         self._nav_enabled = nav_enabled
@@ -681,8 +683,6 @@ class AaosBridgeReceiver:
             if "soc_aaos" in wire:
                 energy = _nonnegative_number(wire["soc_aaos"])
                 out["soc_aaos"] = energy
-                if energy is None:
-                    out["soc_known"] = False
             if "pack_capacity_wh" in wire:
                 nominal = _nonnegative_number(wire["pack_capacity_wh"]) or None
                 out["nominal_pack_capacity_wh"] = nominal
@@ -690,18 +690,16 @@ class AaosBridgeReceiver:
                 usable = _nonnegative_number(wire["current_pack_capacity_wh"]) or None
                 out["current_pack_capacity_wh"] = usable
 
-            nominal_basis = nominal or self._fallback_pack_wh
-            # Keep the nominal trip percentage paired with the nominal capacity
-            # used to compute it until this session supplies a real energy sample.
-            if energy is not None or old.nominal_soc_pct is None:
-                out["pack_capacity_wh"] = nominal_basis
-            elif "pack_capacity_wh" in wire:
-                out["pack_capacity_wh"] = old.pack_capacity_wh
-            if energy is not None:
-                out["soc"] = min(100.0, energy / (usable or nominal_basis) * 100)
-                # Trip baselines predating this feature use nominal capacity. A new
-                # usable-capacity estimate must not look like energy used or charged.
-                out["nominal_soc_pct"] = min(100.0, energy / nominal_basis * 100)
+            # The AAOS gauge prefers usable capacity. Legacy AAOS trip baselines
+            # are nominal percentages. BMS uses only nominal_pack_capacity_wh.
+            basis = usable or nominal
+            out["pack_capacity_wh"] = nominal
+            out["nominal_soc_pct"] = (min(100.0, energy / nominal * 100)
+                                      if energy is not None and nominal else None)
+            if energy is not None and basis:
+                out["soc"] = min(100.0, energy / basis * 100)
+            else:
+                out["soc_known"] = False
 
         if "charge_percent_limit_pct" in wire:
             limit = _nonnegative_number(wire["charge_percent_limit_pct"])
