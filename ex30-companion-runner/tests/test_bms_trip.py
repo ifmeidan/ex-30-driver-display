@@ -162,15 +162,25 @@ def test_mid_trip_upgrade_keeps_aaos_and_discards_integrals(tmp_path):
                                         "consumed": 18., "recovered": 1.}}))
     trip = TripTracker(str(path))
     first = step(trip, 600, 40, 41.)
-    assert first.partial and first.km == 0 and first.bms_efficiency is None
+    assert first.partial and first.km == 100 and first.bms_efficiency is None
+    assert first.bms_km == 0 and not first.uses_bms
+    assert first.kwh_used == pytest.approx(12.8)
     second = step(trip, 601, 40, 40.75)
-    assert second.km == 1 and second.bms_efficiency == pytest.approx(16.5)
+    assert second.km == 101 and second.bms_km == 1
+    assert second.bms_efficiency == pytest.approx(16.5)
     assert second.aaos_efficiency == pytest.approx(12.8 / 101 * 100)
+    assert second.efficiency_kwh_per_100km == second.aaos_efficiency
+    assert not second.uses_bms
+    trip.flush()
+    trip = TripTracker(str(path))
+    restored = step(trip, 601, 40, 40.75)
+    assert restored.efficiency_kwh_per_100km == second.aaos_efficiency
+    assert restored.km == 101 and restored.partial
     charged = step(trip, 601, 40, 40.7, charge_port_connected=True, charge_state=1)
     assert charged.bms_efficiency is None
     step(trip, 601, 80, 81.)
     after = step(trip, 602, 79.5, 80.7)
-    assert not after.partial and after.km == 1
+    assert after.uses_bms and not after.partial and after.km == 1
     assert after.bms_efficiency == pytest.approx(19.8)
     assert after.aaos_efficiency == pytest.approx(32.)
 
@@ -294,6 +304,47 @@ def test_cached_pre_unplug_sample_is_not_a_new_bms_baseline(tmp_path):
     assert step(t, 16, 74, 75.7, bms_at=14).bms_efficiency == pytest.approx(19.8)
 
 
+@pytest.mark.parametrize("delay,driving,full", [(1, False, True), (7, False, False),
+                                               (1, True, False)])
+def test_restart_at_target_when_first_obd_read_lags_unplug(
+        tmp_path, monkeypatch, delay, driving, full):
+    from ui import trip as module
+
+    now = 100.
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now))
+    path = str(tmp_path / "state")
+    start = TripTracker(path)
+    step(start, 14397, 30., 31., charge_port_connected=True, charge_state=1)
+    restart = TripTracker(path)
+    step(restart, 0, 90., None, odometer_available=False,
+         charge_port_connected=True, charge_state=2)
+    step(restart, 14397, 90., None)
+    now += delay
+    baseline = step(restart, 14397, 90., 91., driving=driving)
+    assert baseline.uses_bms is full
+    assert baseline.diagnostics["bms_partial"] is not full
+    moved = step(restart, 14407, 87., 88.)
+    assert moved.diagnostics["period_id"] == 2 and moved.km == 10
+    assert moved.efficiency_kwh_per_100km == pytest.approx(19.8 if full else 19.2)
+
+
+def test_restart_after_unplug_while_moving_before_first_odometer_tick(tmp_path):
+    path = str(tmp_path / "state")
+    tracker = TripTracker(path)
+    step(tracker, 210, 48, 49, charge_port_connected=True, charge_state=1,
+         distance_epoch=9, distance_seq=1, distance_mm=0, distance_gaps=0)
+    tracker.flush()
+    restart = TripTracker(path)
+    first = step(restart, 210, 79, 80, charge_port_connected=False, charge_state=0,
+                 driving=True, distance_epoch=9, distance_seq=2, distance_mm=500000, distance_gaps=0)
+    assert first.diagnostics["period_reason"] == "departure_after_gap"
+    assert first.diagnostics["uncertain"] and first.diagnostics["bms_partial"]
+    assert first.diagnostics["aaos_partial"]
+    later = step(restart, 220, 76, 77)
+    assert later.km == 10
+    assert later.efficiency_kwh_per_100km is None and later.kwh_used is None
+
+
 @pytest.mark.parametrize("driving,departure_odo", [(True, 210), (False, 220)])
 def test_charge_without_port_closes_on_positive_departure(tmp_path, driving, departure_odo):
     t = TripTracker(str(tmp_path / "state"))
@@ -307,7 +358,9 @@ def test_charge_without_port_closes_on_positive_departure(tmp_path, driving, dep
     assert first.diagnostics["period_id"] == 2
     later = step(t, departure_odo + 10, 76, 77, charge_port_connected=None, charge_state=3)
     assert later.bms_efficiency == pytest.approx(19.8)
-    assert later.aaos_efficiency == pytest.approx(19.2)
+    assert later.km == departure_odo + 10 - 210
+    assert later.aaos_efficiency is None and later.diagnostics["aaos_partial"]
+    assert later.efficiency_kwh_per_100km is None and later.kwh_used is None
     assert later.diagnostics["period_id"] == 2
 
 

@@ -28,6 +28,8 @@ def valid_field(name: str, value: object) -> bool:
         return type(value) is int and 0 <= value <= INT_MAX
     if type(value) not in (float, int) or not -2**31 <= value <= 2**31:
         return False
+    if name in ("speed_aaos", "speed_display_aaos"):
+        return -100 <= value <= 100  # same m/s range as the AAOS producer
     return math.isfinite(value)
 
 

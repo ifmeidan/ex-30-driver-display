@@ -7,7 +7,6 @@ Item {
     required property real footerTop
     property bool criticalHeat: false
     readonly property real gaugeOffset: 300
-    readonly property bool parked: vehicle.gearAvailable && vehicle.gear === "P"
 
     SocCluster {
         x: Theme.sideInset
@@ -73,7 +72,7 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: Theme.sideInset
         y: (screen.clockBottom + screen.footerTop - height) / 2
-        visible: !screen.criticalHeat && screen.parked
+        visible: !screen.criticalHeat && vehicle.parkedTripReady
     }
 
     Column {

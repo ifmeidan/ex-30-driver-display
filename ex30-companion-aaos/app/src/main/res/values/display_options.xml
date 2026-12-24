@@ -17,9 +17,7 @@
     <string name="ble_explanation">Enter the 32-character code from the Pi. No pairing in car settings is needed. Phone, music and call settings stay unchanged.</string>
     <string name="ble_code_hint">32 characters (0–9, A–F)</string>
     <string name="ble_forget">Forget code</string>
-    <string name="display_navigation">Navigation · Wi-Fi</string>
-    <string name="display_wifi">Pi display · Wi-Fi</string>
-    <string name="display_ble">Pi display · Bluetooth LE</string>
+    <string name="home_links" translatable="false">BLE\u00a0%1$s\u2003·\u2003Wi-Fi\u00a0%2$s</string>
     <string name="ble_key_needed">Enter the Pi code in display settings</string>
     <string name="ble_idle">Waiting for Pi</string>
     <string name="ble_off">Off</string>

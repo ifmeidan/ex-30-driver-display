@@ -1,14 +1,16 @@
 # AAOS Bridge
 
-Companion 1.0.17 (build 39) sends AAOS vehicle properties to the Pi by Wi-Fi TCP, [Bluetooth LE](battery_ble.md) or both. The [bridge protocol](../../ex30-companion-aaos/pi_bridge/protocol.md) describes schema 1 and includes example frames.
+Companion 1.0.18 (build 40) sends AAOS vehicle properties to the Pi by Wi-Fi TCP, [Bluetooth LE](battery_ble.md) or both. The [bridge protocol](../../ex30-companion-aaos/pi_bridge/protocol.md) describes schema 1 and includes example frames.
 
 ## Receiver
 
 `main.py` starts `AaosBridgeReceiver` on `0.0.0.0:7878`. The server handles one TCP connection at a time, replacing the previous socket on connect. Each newline-delimited UTF-8 JSON frame allows 4 KiB including the newline, or 192 KiB for navigation. The optional GATT service passes authenticated snapshots to the same receiver.
 
 - After a telemetry `hello`, Companion queues all available readings immediately. The Pi treats the first valid vehicle batch as full even from older senders. Later `full: true` batches and BLE snapshots also withdraw missing values. TCP deltas keep omitted fields. A JSON `null` withdraws an optional energy value.
-- Fresh TCP telemetry has priority. Only a valid vehicle reading can take over from BLE. A returning TCP stream can reuse its own retained fields on the same socket, with fresh readings required for speed, power and charge time. Each update publishes source, freshness and values together in `SharedVehicleData`.
-- TCP telemetry expires after 15 seconds of silence and BLE after three seconds. Navigation, a Maps-only socket and settings-only updates cannot renew vehicle readings. Navigation has its own 15-second timeout.
+- A socket, `hello`, heartbeat, preference change or Maps message cannot make vehicle data current. A new TCP connection must deliver valid vehicle readings to take ownership. While BLE leads, ordered TCP changes such as an unplug or gear change stay private to that socket until its counter catches up. Only that socket's own on-change values can resume on a later delta. Speed, power and the charge estimate need fresh readings. Each update publishes source, freshness and values together in `SharedVehicleData`.
+- Fresh TCP telemetry has priority. The receiver also keeps the latest authenticated BLE snapshot in memory. On TCP closure or replacement, an eligible snapshot takes over immediately. If an open socket stops progressing, a newer BLE sample can take over after 0.5 s of TCP silence. This allows about five raw speed samples at 10 Hz. The receiver checks both on arrival and on a 0.2 s watchdog. Single-source TCP readings expire after 15 s, BLE snapshots after 3 s from receipt. Navigation has an independent 15 s timeout.
+- The receiver rejects regressing distance counters from either transport and remembers four retired AAOS epochs. A frozen sequence cannot keep a speed live. The speed readout expires after 3 s without motion samples even if other vehicle readings continue. At a parked socket transition an older BLE counter cannot replace a newer TCP value. Only the Trip panel may remain visible for up to 1.25 s if both sources recently confirmed P and zero speed at the same distance.
+- The `AAOS vehicle TCP -> BLE` and `AAOS vehicle BLE -> TCP` log lines timestamp source transitions. `last_tcp_ms_ago` measures the age of the previous TCP reading and `ble_sample_ms_ago` the age of the BLE snapshot at the transition. These use the Pi's monotonic clock. A missing timestamp reads −1. Log timestamps describe receiver decisions, not display refresh times.
 - The receiver filters incoming fields against [`telemetry.py`](../aaos_bridge/telemetry.py). Accepted TCP telemetry and connection events go to `logs/aaos_bridge_YYYYMMDD.jsonl`. This log excludes `trip` and navigation. Enable `--battery-lab` for separate [trip diagnostics](pid_map.md#trip-diagnostics).
 - The `dashboard()` callback in `main.py` supplies numeric battery readings and optional [`_active` feedback](../../ex30-companion-aaos/pi_bridge/protocol.md#battery-source-feedback) to both transports. This reports the effective charge, consumption, distance and vehicle feed sources to Companion. A BLE battery reply can therefore identify TCP as the vehicle feed.
 
@@ -24,6 +26,7 @@ The original 13 readings have four nullable extensions for usable capacity, time
 | `ambient_temp_aaos` | `ambient_temp` | °C |
 | `gear` | `gear` | `UNKNOWN` clears the known flag |
 | `charge_port_connected` | `is_charging` | Plug presence controls the charging screen |
+| `charge_time_remaining_s` | `charge_time_remaining_s` | The EX30 dashboard converts raw minutes to seconds once, for both TCP and BLE. |
 | `battery_power_mw` | `charge_power_kw` | Divide by 1,000,000. Positive means charging or regen. |
 | `battery_power_mw` | `power_kw` | Negate and divide by 1,000,000. Positive means discharge. |
 
@@ -31,8 +34,8 @@ AAOS charge uses usable capacity, then nominal capacity, then the configured fal
 
 ## Dashboard and OBD readings
 
-- Only calibrated speed drives the speedometer. A stale vehicle feed blanks speed, car range and live charging power, pauses charge-curve sampling and switches the day/night theme to local time.
-- A live connected port enables the reported charge target and positive time estimate. Zero seconds clears the estimate. The [charge period rules](pid_map.md#charge-periods) determine when to reset the trip.
+- Only calibrated speed drives the speedometer. Companion build 40 includes the current calibrated speed when available alongside raw speed on TCP. The Pi accepts each speed in the range −100 to 100 m/s. A stale vehicle feed blanks speed, car range and live charging power, pauses charge-curve sampling and switches the day/night theme to local time.
+- A live connected port enables the reported charge target and positive time estimate. The EX30 dashboard interprets a raw value of `126` as **2 h 6 min**. Logging and standby caches retain the wire value. Use `main.py --charge-time-unit seconds` for an emulator or a car reporting standard AAOS seconds. Zero, invalid or withdrawn values and unplugging clear the estimate. The [charge period rules](pid_map.md#charge-periods) determine when to reset the trip.
 - The driver can independently select AAOS or BMS for the charge gauge and trip average. DID `4801` supplies BMS charge. A BMS selection can fall back to live AAOS. Missing values show a dash. [Energy, range and distance calculations](pid_map.md#independent-charge-and-consumption-choices)
 - OBD polling continues for brakes, pack readings and odometer. While AAOS is fresh, the poller suppresses writes to shared AAOS power and session counters. When AAOS expires, OBD voltage and current can supply power and session energy. The OBD speed and VCFRONT `D901` dashboard percentage remain outside the polling lanes.
 
@@ -42,8 +45,7 @@ AAOS charge uses usable capacity, then nominal capacity, then the configured fal
 python -m aaos_bridge.receiver --port 7878 --log-dir logs
 ```
 
-Prints a snapshot summary every 5s. Useful when bench-testing the
-Android sender without the full UI.
+Prints a snapshot summary every 5 s. The standalone receiver and Python API default to seconds for bench testing. Pass `--charge-time-unit minutes` or `charge_time_in_minutes=True` for EX30 readings.
 
 ### Google Maps notification forwarding (`nav` frames)
 
@@ -86,7 +88,7 @@ Install the optional helper with `bash scripts/install_clock_sync.sh`. The insta
 
 `scripts/install_pi_ap.sh` recreates the NetworkManager profile `ex30-pi-ap` on `wlan0`. It defaults to SSID `ex30-pi`, channel 6 on 2.4 GHz, WPA2-PSK, shared IPv4 at `192.168.4.1/24` and autoconnect priority 100. Set `AP_COUNTRY` and your own `AP_PASS` of at least eight characters. Use `AP_SSID` to override the name. Enabling the AP replaces any Wi-Fi client connection on that radio.
 
-Save the network in the car and enable auto-connect. In Companion, use **Save profile** to store the host and optional network name. A named profile checks SSID and security type. A blank name follows the Wi-Fi selected in car settings. In builds with targeted reconnection, an awake named profile watches for Android auto-join and schedules scans after 30 seconds and then every 45 seconds while disconnected. Only **Connect now** can open the manual connection picker while parked.
+Save the network in the car and enable auto-connect. In Companion, use **Save profile** to store the host and optional network name. A named profile checks SSID and security type. A blank name follows the Wi-Fi selected in car settings. In builds with targeted reconnection, an awake named profile watches for Android auto-join and schedules scans at 20, 30, 60 and 120 seconds after wake or Wi-Fi loss, then every 45 seconds while disconnected. Only **Connect now** can open the manual connection picker while parked.
 
 A usable Wi-Fi route triggers an immediate TCP attempt. Companion retries one second after an established session ends. Failed attempts back off for two seconds, then three, then five seconds while the same route is available.
 
@@ -96,5 +98,6 @@ From the runner directory, run the socket, transport, source selection and trip 
 
 ```sh
 python3 -m pytest -q tests/test_aaos_bridge.py tests/test_aaos_obd_priority.py tests/test_clock_sync.py \
-  tests/test_battery_bridge.py tests/test_ble_battery.py tests/test_bms_trip.py tests/test_trip_distance.py
+  tests/test_battery_bridge.py tests/test_ble_battery.py tests/test_bms_trip.py tests/test_trip_distance.py \
+  tests/test_charge_time_units.py tests/test_charge_telemetry.py tests/test_vehicle_handoff.py
 ```

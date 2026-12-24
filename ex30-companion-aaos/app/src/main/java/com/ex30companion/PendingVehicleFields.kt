@@ -1,5 +1,7 @@
 package com.ex30companion
 
+import android.car.VehiclePropertyIds.PERF_VEHICLE_SPEED
+import android.car.VehiclePropertyIds.PERF_VEHICLE_SPEED_DISPLAY
 import kotlinx.coroutines.channels.SendChannel
 
 /** Coalesces vehicle readings using the same baseline for live updates and reconnect snapshots. */
@@ -30,6 +32,12 @@ internal class PendingVehicleFields {
                 WireFieldMapper.map(id, sample.value)?.let { pending[id] = it }
             }
         }
+        // Re-confirm an unchanged cluster value when a raw sample brings TCP back
+        // after BLE handoff. Never synthesize the display value from raw speed.
+        if (PERF_VEHICLE_SPEED in pending) {
+            WireFieldMapper.map(PERF_VEHICLE_SPEED_DISPLAY, current[PERF_VEHICLE_SPEED_DISPLAY]?.value)
+                ?.let { pending[PERF_VEHICLE_SPEED_DISPLAY] = it }
+        }
         previous = current
     }
 
@@ -51,7 +59,7 @@ internal class PendingVehicleFields {
         val sample = TripSample.from(previous, precise)
         if (pending.isEmpty() && !(needsFull && lastTrip != null) && !prefsChanged && (lastTrip == sample || lastTrip == null)) return null
         lastTrip = sample
-        val speed = previous[android.car.VehiclePropertyIds.PERF_VEHICLE_SPEED]
+        val speed = previous[PERF_VEHICLE_SPEED]
         return Batch(fields = pending.values.associate { it.field to it.value }, full = needsFull,
             speedNs = speed?.timestampNs ?: 0L, trip = sample).also {
             pending.clear()

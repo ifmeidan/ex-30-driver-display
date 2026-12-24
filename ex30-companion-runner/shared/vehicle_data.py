@@ -86,6 +86,7 @@ class VehicleData:
                                            # back to True after >15s silence.
     aaos_last_msg_ts: float = 0.0          # epoch seconds, last frame received
     aaos_source: str = "none"              # receiver-owned metadata, never accepted on the wire
+    parked_transition_until: float = 0.0   # monotonic, parked Trip summary only
     speed_aaos: float = 0.0                # m/s (signed; negative = reverse)
     speed_ns: int | None = None            # VHAL raw speed measurement time, TCP only
     speed_display_aaos: float = 0.0        # m/s, dash-calibrated

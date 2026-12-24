@@ -54,7 +54,14 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
     private var observer: WifiObserver? = null
     private var awakeSince: Long? = null
     private var missingSince = 0L
-    private var firstProfileInWake = true
+    // Keep the original loss deadline when Android reports onLost and then
+    // disables the radio. Rebuilding the observer must not restart that clock.
+    private var lastScanAt: Long? = null
+    private var scanAnchor: Long? = null
+        set(value) {
+            field = value
+            lastScanAt = null
+        }
     private var recovery: PiReconnect? = null
     private var exact: PiRequest? = null
     private var stopFailureMonitor: (() -> Unit)? = null
@@ -119,8 +126,8 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
 
     fun setAwake(active: Boolean, userInitiated: Boolean = false) {
         if (active != (awakeSince != null)) {
-            firstProfileInWake = true
             awakeSince = if (active) SystemClock.elapsedRealtime() else null
+            scanAnchor = awakeSince
         }
         if (userInitiated) {
             log("Setup requested a connection refresh")
@@ -192,9 +199,10 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
         val host = if (awakeSince != null) BridgeSettings.host(context) else null
         if (profileRevision != BridgeSettings.profileRevision) {
             profileRevision = BridgeSettings.profileRevision
+            scanAnchor = null
         }
         if (host == null) {
-            if (awakeSince != null) firstProfileInWake = false
+            scanAnchor = null
             release(if (awakeSince == null) "bridge inactive" else "host cleared")
             state.value = Status.IDLE
             if (awakeSince != null) log("Wi-Fi idle · Pi host missing")
@@ -208,6 +216,7 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
             else -> null
         }
         if (waiting != null) {
+            if (scanAnchor == null && ssid != null) scanAnchor = SystemClock.elapsedRealtime()
             release("waiting for $waiting")
             if (state.value != waiting) log("Wi-Fi waiting · $waiting")
             state.value = waiting
@@ -242,12 +251,15 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
             holdWifi()
             if (BuildConfig.WIFI_TARGETED_RECONNECT && ssid != null) {
                 missingSince = SystemClock.elapsedRealtime()
-                val elapsed = if (firstProfileInWake) missingSince - checkNotNull(awakeSince) else 0L
-                firstProfileInWake = false
+                val anchor = scanAnchor ?: missingSince.also { scanAnchor = it }
+                val previousOffset = (lastScanAt ?: anchor) - anchor
                 recovery = PiReconnect(
                     schedule = { task, delay -> main.postDelayed(task, delay) },
                     remove = { task -> main.removeCallbacks(task) },
-                    scan = ::scanForPiIfNeeded,
+                    scan = {
+                        lastScanAt = SystemClock.elapsedRealtime()
+                        scanForPiIfNeeded()
+                    },
                     checkRoute = {
                         // Revisit verified callback state. A scan match alone is not a route.
                         holdWifi()
@@ -256,7 +268,7 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
                     request = { requestPi(callback, it) },
                     log = ::log,
                     nowMs = SystemClock::elapsedRealtime,
-                ).also { it.start((PiReconnect.FIRST_SCAN_MS - elapsed).coerceAtLeast(0L)) }
+                ).also { it.start(missingSince - anchor, previousOffset) }
             }
         } catch (_: SecurityException) {
             log("Network observer denied")
@@ -330,13 +342,21 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
         fun updateRoute() {
             val current = currentRoute.value?.network
             val network = candidates.select(current)
+            if (network == null && current != null) {
+                // Set the anchor before PiReconnect schedules its first slot. Closing
+                // the old route may take time and must not skew the retry clock.
+                missingSince = SystemClock.elapsedRealtime()
+                scanAnchor = missingSince
+            }
             recovery?.associationChanged(network != null)
-            if (network != null) scans?.cancel()
+            if (network != null) {
+                scanAnchor = null
+                scans?.cancel()
+            }
             if (network != null && network == current) return
             dropRoute()
             if (network == null) {
                 if (current != null) {
-                    missingSince = SystemClock.elapsedRealtime()
                     log("Pi Wi-Fi lost · resuming silent auto-join")
                     holdWifi()
                 }

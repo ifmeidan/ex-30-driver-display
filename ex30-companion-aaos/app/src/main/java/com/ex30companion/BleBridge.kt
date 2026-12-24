@@ -78,7 +78,16 @@ internal class BleBridge(
         }
     }
 
-    private fun status(id: Int) { BleSetup.state.value = id }
+    private var stopped = false
+
+    @Synchronized fun stop() {
+        stopped = true
+        BleSetup.state.value = R.string.ble_idle
+    }
+
+    @Synchronized private fun status(id: Int) {
+        if (!stopped) BleSetup.state.value = id
+    }
 
     private suspend fun maintain(trigger: String) {
         val timing = BleLinkTiming(
@@ -112,15 +121,14 @@ internal class BleBridge(
                 val protocol = BleProtocol(key)
                 status(R.string.ble_search)
                 stage = "scan"
-                val balanced = failures < 2 &&
-                    context.getSystemService(PowerManager::class.java)?.isPowerSaveMode != true
-                val device = scan(scanner, protocol.service, balanced)
+                val device = scan(scanner, protocol.service, timing)
                 status(R.string.ble_handshake)
                 stage = "GATT"
-                session(device, protocol) { mtu ->
+                session(device, protocol, timing) { mtu ->
                     timing.authenticated(mtu)
                     failures = 0
                 }
+                status(R.string.ble_permission)
                 "permission lost"
             } catch (_: TimeoutCancellationException) {
                 status(R.string.ble_retry)
@@ -157,7 +165,7 @@ internal class BleBridge(
 
     private class ScanFailed(val code: Int) : IOException()
 
-    private suspend fun scan(scanner: BluetoothLeScanner, uuid: UUID, initial: Boolean): BluetoothDevice {
+    private suspend fun scan(scanner: BluetoothLeScanner, uuid: UUID, timing: BleLinkTiming): BluetoothDevice {
         while (true) {
             val wait = scanBudget.reserve(SystemClock.elapsedRealtime())
             if (wait == 0L) break
@@ -174,12 +182,15 @@ internal class BleBridge(
             override fun onScanFailed(errorCode: Int) { result.close(ScanFailed(errorCode)) }
         }
         try {
-            val mode = if (initial) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER
+            val balanced = timing.startScan(
+                context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+            )
+            val mode = if (balanced) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_POWER
             scanner.startScan(
                 listOf(ScanFilter.Builder().setServiceUuid(id).build()),
                 ScanSettings.Builder().setScanMode(mode).build(), callback
             )
-            return withTimeout(8_000) { result.receive() }
+            return withTimeout(8_000) { result.receive() }.also { timing.matched() }
         } finally {
             runCatching { scanner.stopScan(callback) }
             result.cancel()
@@ -239,12 +250,13 @@ internal class BleBridge(
         return gatt.writeCharacteristic(data)
     }
 
-    private suspend fun session(device: BluetoothDevice, protocol: BleProtocol, connected: (Int) -> Unit) {
+    private suspend fun session(device: BluetoothDevice, protocol: BleProtocol, timing: BleLinkTiming, connected: (Int) -> Unit) {
         val events = Events()
         val gatt = device.connectGatt(context, false, events, BluetoothDevice.TRANSPORT_LE)
             ?: throw IOException("No GATT client")
         try {
             events.expect(Op.CONNECT)
+            timing.gattConnected()
             check(gatt.requestMtu(517))
             val mtu = events.expect(Op.MTU).mtu
             if (mtu < 247) throw MtuTooSmall()

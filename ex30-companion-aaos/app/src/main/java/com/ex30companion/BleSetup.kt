@@ -24,7 +24,6 @@ object BleSetup {
     val state = MutableStateFlow(R.string.ble_idle)
     fun allowed(c: Context) = permissions.all { c.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
     fun enabled(c: Context) = BridgeSettings.network(c).usesBle && BridgeSettings.hasBleKey(c)
-    fun only(c: Context) = BridgeSettings.network(c) == NetworkMode.BLE
     fun status(c: Context) = c.getString(when {
         !BridgeSettings.network(c).usesBle -> R.string.ble_off
         !BridgeSettings.hasBleKey(c) -> R.string.ble_key_needed

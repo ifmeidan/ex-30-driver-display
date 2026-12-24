@@ -69,6 +69,8 @@ class TripSampleTest {
             pending.enqueueState(queue, null, true)
             val delta = JSONObject(queue.receive())
             assertFalse(delta.has("full"))
+            assertEquals(10.0, delta.getJSONObject("fields").getDouble("speed_aaos"), 0.0)
+            assertEquals(20.0, delta.getJSONObject("fields").getDouble("speed_display_aaos"), 0.0)
             assertEquals(epochNs + 1_000_000_000L, delta.getLong("speed_ns"))
             assertEquals(10_000, delta.getJSONArray("trip").getInt(4) - start)
             assertEquals(17, JSONArray(String(BleProtocol.payload())).length())

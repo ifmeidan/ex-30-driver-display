@@ -290,3 +290,42 @@ def test_reconnect_does_not_cross_restart_or_clock_reset(tool, capsys, boundary)
     assert 'TCP first hello: not seen' in result
     assert 'BLE first OK: not seen' in result
     assert 'AAOS last stale: not seen' in result
+
+
+def test_transport_evidence_is_allowlisted_and_limited_to_current_run(tool, capsys):
+    tool.APP.write_text(
+        '2026-12-24 16:47:01,101 INFO: AAOS vehicle TCP -> BLE last_tcp_ms_ago=555 ble_sample_ms_ago=1\n'
+        '2026-12-24 16:47:02,100 INFO: Modern display initialized\n'
+        '2026-12-24 16:47:12,100 INFO: AAOS vehicle TCP -> BLE last_tcp_ms_ago=608 ble_sample_ms_ago=0 SECRET\n'
+        '2026-12-24 16:47:23,100 INFO: AAOS vehicle BLE -> TCP last_tcp_ms_ago=-1 ble_sample_ms_ago=70\n')
+    tool.reconnect()
+    text = capsys.readouterr().out
+    assert 'TCP -> BLE last_tcp_ms_ago=608 ble_sample_ms_ago=0' in text
+    assert 'BLE -> TCP last_tcp_ms_ago=-1 ble_sample_ms_ago=70' in text
+    assert '555' not in text and 'SECRET' not in text
+
+
+def test_periods_reads_legacy_and_test_baselines_without_echoing_unrelated_fields(tool, capsys):
+    state = {}
+    for folder, content in [(tool.old, dict(start_odo=50, secret="PRIVATE")),
+                            (tool.RUN, dict(period_id=2, start_odo=100,
+                                            bms=dict(start_odo=101, partial=True)))]:
+        path = folder / 'state/trip.json'
+        path.parent.mkdir()
+        state[path] = json.dumps(content)
+        path.write_text(state[path])
+    tool.DROP.write_text(tool.config(tool.old, False, True))
+    tool.periods()
+    output = capsys.readouterr().out
+    assert "original {'start_odo': 50}" in output and "test {'period_id': 2" in output
+    assert "'bms_start_odo': 101" in output and 'PRIVATE' not in output
+    assert all(path.read_text() == contents for path, contents in state.items())
+
+
+def test_periods_missing_or_invalid_state_is_never_replaced(tool, capsys):
+    path = tool.RUN / 'state/trip.json'
+    path.parent.mkdir()
+    path.write_text("broken")
+    tool.periods()
+    assert 'original no regular trip state' in capsys.readouterr().out
+    assert path.read_text() == 'broken' and not (tool.old / 'state').exists()

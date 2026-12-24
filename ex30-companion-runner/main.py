@@ -50,6 +50,8 @@ def main() -> int:
                         help="Disable parking standby (poll forever)")
     parser.add_argument("--aaos-nav", action="store_true",
                         help="Receive Google Maps notification display content (opt-in)")
+    parser.add_argument("--charge-time-unit", choices=("minutes", "seconds"), default="minutes",
+                        help="Unit reported by the head unit for charging time (EX30 default: minutes)")
     parser.add_argument("--battery-lab", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--ble-key", metavar="PATH",
                         help="Private Pi BLE key file for the optional GATT server")
@@ -114,6 +116,7 @@ def main() -> int:
         pack_capacity_wh=settings.pack_capacity_wh,
         nav_enabled=settings.aaos_nav_enabled,
         battery_snapshot=dashboard,
+        charge_time_in_minutes=args.charge_time_unit == "minutes",
     )
     aaos_bridge.start()
     logger.info("AAOS bridge receiver started on :7878")

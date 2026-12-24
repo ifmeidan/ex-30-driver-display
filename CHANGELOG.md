@@ -6,6 +6,14 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
+### Companion 1.0.18 (build 40) · internal candidate
+
+- Keep fresh authenticated BLE telemetry ready while TCP is active. Switch on socket close or when TCP stops advancing. Reject delayed updates that would roll back distance. Expire a frozen speed independently of the vehicle feed.
+- Restart the Wi-Fi search schedule at wake and Wi-Fi loss. Request scans at 20, 30, 60 and 120 seconds, then every 45 seconds while needed. Request balanced BLE discovery for the first three minutes unless power saver is on.
+- Move parked home actions to the top and put the two independent connection states on one line.
+- Keep distance and consumption on the same last-charge period. Show the effective source when a complete AAOS period replaces incomplete BMS data. Plot BMS charge percentage against AAOS charging power. Read EX30 time-to-target in minutes on the Pi.
+- Add an optional one-boot AP trial, disabled by default. [Upgrade and field checks](TEST-40-TR.md)
+
 ### Companion 1.0.17 (build 39) · internal candidate
 
 - Monitor the saved Wi-Fi route silently at startup and on disconnect. Keep automatic scans at 30 seconds and then every 45 seconds when permitted. Reserve the Android device picker for **Connect now** in parked settings.

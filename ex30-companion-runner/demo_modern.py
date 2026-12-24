@@ -91,7 +91,7 @@ PRESETS = {
         "range_m_aaos": 400_000.0,
     },
     7: {  # Charging — DC tapering
-        "is_charging": True, "soc": 49.3, "battery_temp": 32.0,
+        "is_charging": True, "soc": 49.3, "hv_soc": 49.3, "battery_temp": 32.0,
         "ambient_temp": 14.0, "odometer": 2632,
         "charge_power_kw": 48.5, "charge_port_connected": True,
         "charge_time_remaining_s": 4620, "charge_percent_limit_pct": 90.0,
@@ -102,7 +102,7 @@ PRESETS = {
         "blinker_left": False, "blinker_right": False,
     },
     8: {  # Charging — peak rate
-        "is_charging": True, "soc": 22.0, "battery_temp": 28.0,
+        "is_charging": True, "soc": 22.0, "hv_soc": 22.0, "battery_temp": 28.0,
         "ambient_temp": 18.0, "odometer": 2632,
         "charge_power_kw": 153.0, "charge_port_connected": True,
         "charge_time_remaining_s": 1440, "charge_percent_limit_pct": 80.0,
@@ -309,7 +309,7 @@ def tick_charge_sim(shared: SharedVehicleData):
         kw = 100.0 - (new_soc - 60) * 3.0
     else:
         kw = max(15.0, 40.0 - (new_soc - 80) * 1.25)
-    shared.update(soc=new_soc, charge_power_kw=kw)
+    shared.update(soc=new_soc, hv_soc=new_soc, charge_power_kw=kw)
 
 
 def main() -> int:

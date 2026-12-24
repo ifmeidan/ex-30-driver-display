@@ -1,6 +1,6 @@
 # AAOS ↔ Pi Bridge Protocol
 
-Companion **1.0.17 (build 39)** uses schema **1** over Wi-Fi TCP, [Bluetooth LE GATT](../../ex30-companion-runner/docs/battery_ble.md) or both. Only TCP carries Maps notifications. The build 39 extensions leave the original vehicle field names and BLE slot order intact.
+Companion **1.0.18 (build 40)** uses schema **1** over Wi-Fi TCP, [Bluetooth LE GATT](../../ex30-companion-runner/docs/battery_ble.md) or both. Only TCP carries Maps notifications. The build 39 extensions leave the original vehicle field names and BLE slot order intact.
 
 ## Transport selection
 
@@ -101,7 +101,9 @@ Earlier TCP receivers can ignore these top-level additions. The current receiver
 { "type": "heartbeat", "ts": 1714723205000 }
 ```
 
-The Pi marks TCP telemetry stale after 15 seconds of silence. BLE snapshots expire after three seconds. Navigation and settings-only updates cannot renew these timers. The dashboard shows a dash for speed, vehicle-reported range and live charging power, and pauses charge-curve sampling. Each field's behavior is documented in the [receiver guide](../../ex30-companion-runner/docs/aaos_bridge.md).
+Build 40 resends the available display speed alongside raw speed deltas. Only the timestamped raw value contributes to the cumulative distance.
+
+With both transports enabled, the Pi keeps the latest authenticated BLE snapshot in memory. A fresh eligible sample can take over on TCP closure or after 0.5 seconds without TCP progress. A frozen speed expires after three seconds. Other TCP telemetry expires after 15 seconds of silence. BLE snapshots expire after three seconds. Navigation and settings-only updates cannot renew these timers. The dashboard shows a dash for speed, vehicle-reported range and live charging power, and pauses charge-curve sampling. Each field's behavior is documented in the [receiver guide](../../ex30-companion-runner/docs/aaos_bridge.md).
 
 ### `nav` — the current Google Maps navigation notification
 
@@ -166,7 +168,7 @@ if it occurs. Fields without an OBD2 counterpart use the bare name.
 | `PARKING_BRAKE_ON` | `parking_brake` | bool | — |
 | `IGNITION_STATE` | `ignition_state` | string | `LOCK`, `OFF`, `ACC`, `ON`, `START`, `UNKNOWN` |
 | `EV_CURRENT_BATTERY_CAPACITY` | `current_pack_capacity_wh` | float or null | positive current usable capacity in Wh |
-| `EV_CHARGE_TIME_REMAINING` | `charge_time_remaining_s` | int or null | estimated seconds to the charge target while plugged in. Zero means no estimate |
+| `EV_CHARGE_TIME_REMAINING` | `charge_time_remaining_s` | int or null | Raw estimate while plugged in. The legacy name is retained. The EX30 runner converts minutes once on receipt. Use `--charge-time-unit seconds` for a sender reporting seconds. Zero means no estimate |
 | `EV_CHARGE_PERCENT_LIMIT` | `charge_percent_limit_pct` | float or null | user-selected charge target, from 0 to 100 inclusive |
 | `EV_CHARGE_CURRENT_DRAW_LIMIT` | `charge_current_limit_a` | float or null | configured current limit, 0–200 A |
 | `EV_CHARGE_PORT_CONNECTED` | `charge_port_connected` | bool | — |

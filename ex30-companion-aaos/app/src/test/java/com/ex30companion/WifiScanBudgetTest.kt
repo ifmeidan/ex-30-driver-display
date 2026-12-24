@@ -6,7 +6,8 @@ import org.junit.Test
 class WifiScanBudgetTest {
     @Test fun acceptsNormalCadenceAndGuardsAgainstRapidNetworkChanges() {
         val budget = WifiScanBudget()
-        for (n in 0..20) assertTrue(budget.reserve(30_000L + n * 45_000L, false))
+        val times = listOf(20_000L, 30_000L, 60_000L) + (0..20).map { 120_000L + it * 45_000L }
+        for (time in times) assertTrue(budget.reserve(time, false))
         val fast = WifiScanBudget()
         for (n in 0..3) assertTrue(fast.reserve(30_000L * n, false))
         assertFalse(fast.reserve(120_000L, false))

@@ -8,8 +8,8 @@ EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle 
   per-property status lives in
   [`docs/properties.md`](docs/properties.md).
 - Sends TCP telemetry on port 7878 and authenticated BLE snapshots. Both use one raw vehicle speed counter. [Wire protocol](pi_bridge/protocol.md)
-- Watches Wi-Fi immediately and requests scans after 30 seconds and then every 45 seconds, subject to Android limits. **Connect now** in parked settings requests a single manual connection. Android controls automatic association.
-- Open **Battery** on the car template in Park for charge, pack and cell readings. **Set up display** offers independent charge, consumption and distance choices, network setup and optional Maps sharing. [Maps setup](../SETUP.md#share-google-maps-navigation)
+- Watches Wi-Fi immediately and requests scans at 20, 30, 60 and 120 seconds after wake or Wi-Fi loss and then every 45 seconds, subject to Android limits. **Connect now** in parked settings requests a single manual connection. Android controls automatic association.
+- Check the BLE and Wi-Fi states side by side. Open **Battery** from the top bar in Park for charge, pack and cell readings. **Set up display** offers independent charge, consumption and distance choices, network setup and optional Maps sharing. [Maps setup](../SETUP.md#share-google-maps-navigation)
 - Suspends the bridge when the car sleeps and stays awake during charging so the Pi can render the charging screen.
 - **Read-only by construction**: no `setProperty` anywhere, enforced by
   a build-time source scan — see

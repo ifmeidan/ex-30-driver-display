@@ -68,7 +68,6 @@ Item {
 
     Caption {
         text: vehicle.consumptionFallback ? "SINCE LAST CHARGE · AAOS"
-              : vehicle.consumptionPartial ? "SINCE BMS START"
               : vehicle.consumptionUsesBms ? "SINCE LAST CHARGE · BMS" : "SINCE LAST CHARGE"
     }
     Column {

@@ -14,6 +14,7 @@ import time
 from dataclasses import asdict, dataclass, field
 
 from config.settings import DEFAULT_PACK_WH
+from shared.vehicle_data import BMS_MAX_GAP_S
 from ui.trip_distance import TripDistance
 
 logger = logging.getLogger(__name__)
@@ -142,8 +143,10 @@ class TripTracker:
         self._period_id = 1
         self._reason = "initial"
         self._uncertain = False
+        self._aaos_partial = False
         self._aaos_gap = self._bms_gap = True
         self._charging_bms_at = None
+        self._bms_ready_until = None
         self._restored = False
         self._load()
 
@@ -176,14 +179,19 @@ class TripTracker:
         if _valid(data.get("trip_regen_kwh")):
             self._trip_regen_kwh = data["trip_regen_kwh"]
         self._charge.active = data.get("was_charging") is True
+        self._aaos_partial = data.get("aaos_partial") is True
         if data.get("version") != _STATE_VERSION:
             self._reason = "migration"
             self._bms.partial = self._start_odo is not None
+            self._aaos_partial = (self._start_odo is not None and self._start_soc is None
+                                  and self._start_wh is None and not self._charge.active)
             return
         self._bms = _BmsTrip.restore(data.get("bms"))
         self._distance = TripDistance.restore(data.get("distance"))
         self._period_id = _odo(data.get("period_id")) or 1
         self._reason = data.get("period_reason", "restored")
+        if self._reason == "departure_after_gap":
+            self._aaos_partial = True
         self._uncertain = data.get("uncertain") is True
         try:
             charge = _Charge(**data["charge"])
@@ -199,6 +207,7 @@ class TripTracker:
         payload = {
             "version": _STATE_VERSION, "period_id": self._period_id,
             "period_reason": self._reason, "uncertain": self._uncertain,
+            "aaos_partial": self._aaos_partial,
             "start_odo": self._start_odo, "start_soc": self._start_soc,
             "start_wh": self._start_wh, "last_wh": self._last_wh,
             "trip_regen_kwh": self._trip_regen_kwh,
@@ -228,6 +237,8 @@ class TripTracker:
             self._period_id += 1
             self._uncertain = reason == "inferred_charge"
         self._reason = reason
+        self._aaos_partial = False
+        self._bms_ready_until = None
         self._start_odo, self._start_soc = odo, None
         self._start_wh = self._last_wh = None
         self._trip_regen_kwh = 0.
@@ -290,7 +301,6 @@ class TripTracker:
         changed = was_plugged != self._charge.plugged or was_active != active
         if aaos_stale and active:
             self._uncertain = True
-        pending_bms = False
         if active:
             if self._start_odo is None and odo is not None:
                 self._start_odo = odo
@@ -298,9 +308,12 @@ class TripTracker:
             self._charging_bms_at = bms_at
         elif self._charging_bms_at is not None and bms_at == self._charging_bms_at:
             bms_soc = None
-            pending_bms = True
         else:
             self._charging_bms_at = None
+        if was_plugged and started and not self._charge.plugged and self._bms.start_soc is None:
+            # AAOS can announce unplug before the next DID 4801 poll. Allow
+            # one freshness window for that first reading while stationary.
+            self._bms_ready_until = time.monotonic() + BMS_MAX_GAP_S
         # Session regen is independent of SoC delta. Do not count grid input.
         if not aaos_stale and not self._charge.plugged and _valid(regen_kwh):
             if self._session_regen_prev is not None and regen_kwh > self._session_regen_prev:
@@ -314,11 +327,16 @@ class TripTracker:
             # baseline. It does not create a second charge period.
             self._new_period(odo, "charging", resumed=started)
         elif was_active and not active:
-            self._start_odo = odo
+            # Preserve the last charge position if DD01 is temporarily missing
+            # or the first observation after charging is already down the road.
+            if self._start_odo is None:
+                self._start_odo = odo
             self._reason = "target_reached" if self._charge.finished else "unplugged"
-            if departed or moved:
+            # An explicit unplug can arrive after departure but before
+            # the next whole-kilometre DD01 tick.
+            if departed or moved or driving:
                 self._reason = "departure_after_gap"
-                self._uncertain = self._bms.partial = True
+                self._uncertain = self._aaos_partial = self._bms.partial = True
         elif not active and odo is not None:
             # Only a discontinuity permits an inferred charge. A climbing SoC
             # during uninterrupted driving must not reset a downhill trip.
@@ -337,6 +355,7 @@ class TripTracker:
                 if current - prior > .5 and not self._uncertain:
                     self._uncertain = changed = True
 
+        first_aaos = self._start_soc is None and self._start_wh is None
         if not active and odo is not None:
             # FULL can arrive before the final battery callbacks. Accept the
             # delayed higher readings through unplug, but retain any parked
@@ -376,6 +395,23 @@ class TripTracker:
 
         b = self._bms
         if not active:
+            # Movement may precede the first DD01 tick. Neither a late Wh
+            # reading nor late BMS SoC can cover kilometres already recorded.
+            travelled = bool(odo_km or self._distance.km > _DISTANCE_EPS_KM)
+            if first_aaos and travelled and not self._aaos_partial:
+                self._aaos_partial = changed = True
+            # A service restart can restore a charge in progress and see FULL
+            # before OBD is ready. Keep the baseline pending until a fresh
+            # reading, departure or the end of the short post-unplug window.
+            if b.start_soc is None and self._start_odo is not None and not b.partial:
+                if self._bms_ready_until is not None:
+                    late = driving or time.monotonic() >= self._bms_ready_until
+                elif self._charge.started and self._charge.finished:
+                    late = driving
+                else:
+                    late = bms_soc is None or odo is None
+                if travelled or late:
+                    b.partial = changed = True
             if (b.nominal_wh is None and not aaos_stale and _valid(nominal_pack_capacity_wh)
                     and nominal_pack_capacity_wh > 0):
                 b.nominal_wh = nominal_pack_capacity_wh
@@ -384,13 +420,10 @@ class TripTracker:
                 if b.start_soc is None:
                     b.start_odo, b.start_soc = odo, bms_soc
                     b.start_precise_km = self._distance.km if precise else odo_km
-                    b.partial = b.partial or odo != self._start_odo
+                    self._bms_ready_until = None
                     changed = True
                 b.last_soc, b.last_odo = bms_soc, odo
                 self._bms_gap = False
-            elif (not pending_bms and b.start_soc is None and self._start_odo is not None
-                  and not b.partial):
-                b.partial = changed = True
 
         if changed or time.monotonic() - self._last_save_t >= _SAVE_MIN_INTERVAL_S:
             self._save()
@@ -407,7 +440,8 @@ class TripTracker:
         aaos_net = aaos_avg = None
         if energy is not None and self._start_wh is not None:
             aaos_net = max(0., (self._start_wh - energy) / 1000.)
-            if km is not None and km + _DISTANCE_EPS_KM >= MIN_KM_FOR_EFFICIENCY and aaos_net > 0:
+            if (not self._aaos_partial and km is not None
+                    and km + _DISTANCE_EPS_KM >= MIN_KM_FOR_EFFICIENCY and aaos_net > 0):
                 aaos_avg = aaos_net * 100. / km
 
         b, d = self._bms, self._distance
@@ -423,7 +457,15 @@ class TripTracker:
                     # must not turn into a range projection or the UI sentinel.
                     bms_avg = max(0., bms_net) * 100. / bms_km
 
-        use_bms = source == "bms" and bms_net is not None
+        # Build 39 can restore a BMS baseline taken partway through the
+        # period. Retain that interval for diagnostics only. Both dashboard
+        # consumers must use the same charge-to-charge distance and energy.
+        partial = b.partial or (b.start_soc is not None and (
+            b.start_odo != self._start_odo or b.start_precise_km > _DISTANCE_EPS_KM))
+        use_bms = source == "bms" and not partial and bms_net is not None
+        displayed_net = None if self._aaos_partial else aaos_net
+        if use_bms:
+            displayed_net = max(0., bms_net)
         efficiency = bms_avg if use_bms else aaos_avg
         reserve = .10 * ((usable_capacity_wh / 1000.) if usable_capacity_wh else pack_kwh)
         above = energy / 1000. - reserve if energy is not None else 0.
@@ -438,19 +480,20 @@ class TripTracker:
             "distance_coverage_pct": max(0., 100. * (1. - d.fill_km / observed)) if observed > 0 else None,
             "distance_reason": reason, "period_id": self._period_id, "period_reason": self._reason,
             "charge_phase": self._charge.phase, "charge_evidence": self._charge.evidence,
-            "period_restored": self._restored, "bms_partial": b.partial,
+            "period_restored": self._restored, "bms_partial": partial,
+            "aaos_partial": self._aaos_partial,
             "distance_fill_km": d.fill_km, "distance_scale": d.scale,
             "bms_nominal_wh": b.nominal_wh, "bms_delta_pct": delta, "bms_net_kwh": bms_net,
             "aaos_net_kwh": aaos_net, "uncertain": self._uncertain,
         }
         return TripMetrics(
-            km=bms_km if use_bms else km,
-            kwh_used=max(0., bms_net) if use_bms else aaos_net,
+            km=km,
+            kwh_used=displayed_net,
             efficiency_kwh_per_100km=efficiency,
             range_to_10_km=range_to_10,
             range_to_0_km=range_m / 1000. if range_m > 0 else None,
             regen_kwh=self._trip_regen_kwh,
             aaos_efficiency=aaos_avg, bms_efficiency=bms_avg, bms_km=bms_km,
-            uses_bms=use_bms, partial=use_bms and b.partial,
+            uses_bms=use_bms, partial=source == "bms" and partial,
             diagnostics=diagnostics,
         )

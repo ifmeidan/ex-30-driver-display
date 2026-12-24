@@ -78,7 +78,8 @@ def test_loading_minimum_then_timeout(display):
 
 
 def test_charging_pauses_sampling_during_cabin_outage(display):
-    view, shared, _ = display
+    view, shared, links = display
+    links.set_obd("connected")
     model = view.model
     shared.update(aaos_stale=False, is_charging=True)
     model._tick()
@@ -87,30 +88,71 @@ def test_charging_pauses_sampling_during_cabin_outage(display):
     shared.update(soc=0.0, charge_power_kw=0.0)
     model._tick()
     assert model.socAvailable and model.chargePowerAvailable
+    assert not model.chargeHistory
+    shared.update(hv_soc=0.0)
+    model._tick()
     assert model.chargeHistory == [[0.0, 0.0]]
-    shared.update(soc=68.4, charge_power_kw=84.0)
+    shared.update(soc=68., hv_soc=68.4, charge_power_kw=84.0)
     model._last_charge_sample_t = 0
     model._tick()
     history = model.chargeHistory
     assert history[-1] == [68.4, 84.0]
-    shared.update(aaos_stale=True)
+    shared.update(aaos_stale=True, hv_soc=68.45)
     model._last_charge_sample_t = 0
     model._tick()
     assert model.isCharging and not model.aaosConnected
     assert not model.chargePowerAvailable
     assert model.chargeHistory == history
-    shared.update(aaos_stale=False, soc=68.5, charge_power_kw=82.0)
+    shared.update(aaos_stale=False, hv_soc=68.5, charge_power_kw=82.0)
     model._tick()
     assert model.chargeHistory == [*history, [68.5, 82.0]]
     # The readout is signed. A plugged-in pack discharging into accessories
     # contributes zero incoming power to the charging curve.
-    shared.update(charge_power_kw=-3)
+    shared.update(charge_power_kw=-3, hv_soc=68.5)
     model._last_charge_sample_t = 0
     model._tick()
     assert model.chargePowerKw == -3 and model.chargeHistory[-1] == [68.5, 0.0]
     shared.update(is_charging=False)
     model._tick()
-    assert not model.isCharging
+    assert not model.isCharging and not model.chargeHistory
+
+
+def test_charge_curve_uses_distinct_fresh_bms_readings_independent_of_gauge(display):
+    view, shared, links = display
+    model = view.model
+    links.set_obd("connected")
+    shared.update(aaos_stale=False, is_charging=True, charge_port_connected=True,
+                  charge_power_kw=19.60872, soc=30.6, hv_soc=31.762)
+    model._tick()
+    assert model.socPct == 30.6 and model.chargeHistory == [[31.762, 19.60872]]
+    model._last_charge_sample_t = 0
+    shared.update(soc_source="bms", charge_power_kw=19.2)
+    model._tick()
+    assert model.socPct == 31.762 and len(model.chargeHistory) == 1
+    shared.update(hv_soc=31.764, soc_source="aaos")
+    model._tick()
+    assert model.socPct == 30.6 and model.chargeHistory[-1] == [31.764, 19.2]
+    # Respect the sample interval even if the OBD adapter reports sooner.
+    shared.update(hv_soc=31.766)
+    model._tick()
+    assert len(model.chargeHistory) == 2
+    model._last_charge_sample_t = 0
+    shared.update(hv_soc_at=0)
+    model._tick()
+    links.set_obd("failed")
+    shared.update(hv_soc=31.768)
+    model._tick()
+    assert len(model.chargeHistory) == 2
+    assert shared.snapshot().display_metrics["charge_curve_bms_pct"] == 31.764
+    links.set_obd("connected")
+    shared.update(soc_known=False, hv_soc=31.77)
+    model._tick()
+    assert not model.socAvailable and model.chargeHistory[-1] == [31.77, 19.2]
+    shared.update(is_charging=False)
+    model._tick()
+    shared.update(is_charging=True)
+    model._tick()
+    assert not model.chargeHistory
 
 
 def test_charge_details_render_independently_and_hide_offline(display):
@@ -137,3 +179,19 @@ def test_charge_details_render_independently_and_hide_offline(display):
     shared.update(aaos_stale=True)
     view.model._tick()
     assert view.model.chargeTargetPct < 0 and view.model.chargeTimeRemainingS == 0
+
+
+def test_first_speed_after_loss_never_animates_from_previous_value(display):
+    view, shared, _ = display
+    root = view.rootObject()
+    root.setProperty("phase", "dash")
+    speed = root.findChild(QObject, "speedNumeral")
+    for before, after in [(90, 0), (70, 70), (0, 35)]:
+        shared.update(aaos_stale=False, speed=before, gear="D")
+        view.model._tick()
+        shared.update(aaos_stale=True, speed_known=False)
+        view.model._tick()
+        assert speed.property("text") == "–"
+        shared.update(aaos_stale=False, speed=after)
+        view.model._tick()
+        assert speed.property("text") == str(after)

@@ -1,19 +1,19 @@
 import QtQuick
 import EX30 1.0
 
-// Dominant center element: smoothed speed numerals, unit, gear row.
+// Dominant center element: live speed numerals, unit, gear row.
 Item {
     id: cluster
     width: 620
     height: 480
 
-    property real shownSpeed: vehicle.speed
-    Behavior on shownSpeed {
-        NumberAnimation { duration: 280; easing.type: Easing.OutCubic }
-    }
+    // A reconnect must show the current measurement on the first frame.
+    // Interpolating from a pre-loss speed briefly displays obsolete readings.
+    readonly property real shownSpeed: vehicle.speed
 
     Text {
         id: speedText
+        objectName: "speedNumeral"
         anchors.horizontalCenter: parent.horizontalCenter
         y: 20
         // Speed is AAOS-only (no OBD fallback lane) — a dead cabin link must

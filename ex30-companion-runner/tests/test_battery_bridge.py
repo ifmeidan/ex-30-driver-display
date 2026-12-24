@@ -123,9 +123,10 @@ def test_received_source_is_local_and_atomic_with_values(tmp_path, monkeypatch):
     receiver._process_line(b'{"type":"goodbye"}')
     receiver.receive_ble({"gear": "P", "aaos_source": "tcp"})
     assert [(s.aaos_source, s.gear) for s in writes] == [
-        ("tcp", ""), ("tcp", "D"), ("tcp", "D"), ("none", "D"), ("ble", "P"),
+        ("tcp", "D"), ("none", "D"), ("ble", "P"),
     ]
-    assert all(not s.aaos_stale and s.aaos_last_msg_ts > 0 for s in writes)
+    assert [s.aaos_stale for s in writes] == [False, True, False]
+    assert writes[0].aaos_last_msg_ts == writes[1].aaos_last_msg_ts > 0
 
 
 @pytest.mark.parametrize("mask,expected", [(0, ("aaos", "aaos")), (1, ("bms", "aaos")),
@@ -156,7 +157,12 @@ def test_independent_profile_settings_over_both_transports(tmp_path, mask, expec
             assert sources() == expected
         rec._process_line(b'{"type":"state","fields":{"gear":"P"},"display_prefs":3}')
         assert sources() == ("bms", "bms")
+        rec.receive_ble({"gear": "D", "display_prefs": 3 - mask})
         rec._process_line(b'{"type":"hello"}')
+        # Fresh standby BLE owns the display until a reading on this new subscription.
+        assert shared.get("aaos_source") == "ble"
+        assert sources() == ("bms" if (3 - mask) & 1 else "aaos", "bms" if (3 - mask) & 2 else "aaos")
+        rec._process_line(b'{"type":"state","fields":{"gear":"P"}}')
         assert sources() == ("aaos", "aaos")
 
 

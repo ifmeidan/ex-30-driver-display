@@ -85,9 +85,9 @@ Two independent data paths feed one shared model:
 
 ### Who provides what
 
-| Value on screen | Live source | If the AAOS bridge goes stale (15 s without a frame) |
+| Value on screen | Live source | If vehicle readings stop |
 |---|---|---|
-| Speed | AAOS `PERF_VEHICLE_SPEED_DISPLAY` | numeral blanks to `–` — no OBD2 fallback, deliberately (see below) |
+| Speed | AAOS `PERF_VEHICLE_SPEED_DISPLAY` | numeral blanks to `–` after three seconds without a fresh speed sample |
 | Power / regen gauge + session energy | AAOS battery power | OBD2 takes over automatically (HV V×I, polled in the background as a hot standby) |
 | SoC % | AAOS (default) or BMS `4801` | AAOS holds the last value. BMS stays available with fresh OBD data. |
 | Average consumption | AAOS remaining energy or BMS SoC drop × AAOS nominal capacity | Both use DD01 by default, with optional calibrated raw-speed distance. [Calculation details](ex30-companion-runner/docs/pid_map.md) |
@@ -97,7 +97,9 @@ Two independent data paths feed one shared model:
 | Ambient temperature | AAOS | last reading remains available while OBD is connected |
 | Brake gauge | OBD2 (4-channel multi-DID) | unaffected — always OBD2 |
 | HV battery temperature, odometer | OBD2 | measured independently. A disconnected OBD link or a temperature older than 60 seconds clears the temperature and its alert |
-| Charging screen | AAOS charge port, battery power, charge target and time remaining | holds the charging screen, blanks kW, hides the target and time, and pauses the curve |
+| Charging screen | AAOS charge port, power, target and EX30 time in minutes. The curve uses fresh BMS SoC | holds the charging screen, blanks kW, hides the target and time, and pauses the curve |
+
+With both links active, the Pi can switch to fresh authenticated BLE data when TCP closes or stalls. Other TCP telemetry expires after 15 seconds and BLE snapshots expire after 3 seconds. A partial BMS baseline can fall back to a complete AAOS period for the last-charge summary.
 
 While the bridge is fresh, the OBD2 poller suppresses its own writes for
 AAOS-covered fields so the two sources never fight over the same value.
@@ -203,7 +205,7 @@ reverse-engineered into a data source:
 
 ## Getting the AAOS app
 
-EX30 Companion uses the **Google Play closed testing track**. The car app shows the Pi driver display’s connection state. While parked, choose **Set up display** to configure Wi-Fi, [Bluetooth LE](ex30-companion-runner/docs/battery_ble.md), Google Maps sharing and separate charge, consumption and distance sources. **Battery** on the home template shows live readings in Park. See the [build 39 internal test guide in Turkish](TEST-39-TR.md).
+EX30 Companion uses the **Google Play closed testing track**. The car app shows the Pi driver display’s connection state. While parked, choose **Set up display** to configure Wi-Fi, [Bluetooth LE](ex30-companion-runner/docs/battery_ble.md), Google Maps sharing and separate charge, consumption and distance sources. **Battery** on the home template shows live readings in Park. See the [build 40 internal test guide in Turkish](TEST-40-TR.md).
 
 To request access, open a repository issue or contact the maintainer. Enroll with the Google account used in the car, then open Google Play on the car’s screen and search for **EX30 Companion**. [Issues](https://github.com/ifmeidan/ex-30-driver-display/issues) · [Maintainer](https://github.com/ifmeidan)
 

@@ -28,8 +28,8 @@ android {
         // requirement, satisfied via FOREGROUND_SERVICE_CONNECTED_DEVICE +
         // android:foregroundServiceType="connectedDevice" on BridgeService.
         targetSdk = 35
-        versionCode = 39
-        versionName = "1.0.17"
+        versionCode = 40
+        versionName = "1.0.18"
         buildConfigField("boolean", "WIFI_SCAN_DIAGNOSTICS", "true")
         buildConfigField("boolean", "WIFI_TARGETED_RECONNECT", "true")
     }

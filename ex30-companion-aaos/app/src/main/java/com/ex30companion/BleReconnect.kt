@@ -50,12 +50,54 @@ internal class BleLinkTiming(
     private var attemptAt = waitingSince
     private var connectedAt: Long? = null
     private var attempt = 0
+    private var discoverySince: Long? = null
+    private var scanAt: Long? = null
+    private var matchedAt: Long? = null
+    private var gattAt: Long? = null
+    private var requestedMode = ""
+
+    private companion object {
+        const val BALANCED_WINDOW_MS = 180_000L
+    }
 
     init { log("BLE $trigger · waiting for Pi") }
 
     fun begin() {
         attempt++
         attemptAt = now()
+        scanAt = null
+        matchedAt = null
+        gattAt = null
+        requestedMode = ""
+    }
+
+    // Called only after the process-wide scan budget grants a start. Radio
+    // startup waits don't spend discovery time. Failures never reset it.
+    fun startScan(powerSave: Boolean): Boolean {
+        val time = now()
+        scanAt = time
+        val start = discoverySince ?: time.also { discoverySince = it }
+        val balanced = !powerSave && time - start < BALANCED_WINDOW_MS
+        requestedMode = when {
+            balanced -> "BALANCED"
+            powerSave -> "LOW_POWER (power saver)"
+            else -> "LOW_POWER"
+        }
+        return balanced
+    }
+
+    fun matched() { matchedAt = now() }
+    fun gattConnected() { gattAt = now() }
+
+    // One entry per attempt keeps the internal log usable during long absences.
+    private fun phases(): String {
+        val start = scanAt ?: return ""
+        return buildString {
+            append(" · requested $requestedMode · scan +${start - waitingSince} ms")
+            val match = matchedAt ?: return@buildString
+            append(" · match in ${match - start} ms")
+            gattAt?.let { append(" · GATT connected in ${it - match} ms") }
+        }
     }
 
     fun authenticated(mtu: Int) {
@@ -64,7 +106,7 @@ internal class BleLinkTiming(
         connectedAt = time
         onConnected()
         log("BLE first authenticated two-way data · ${time - waitingSince} ms from $trigger · " +
-            "attempt $attempt in ${time - attemptAt} ms · MTU $mtu")
+            "attempt $attempt in ${time - attemptAt} ms · MTU $mtu${phases()}")
     }
 
     fun failed(reason: String, retryMs: Long) {
@@ -75,9 +117,11 @@ internal class BleLinkTiming(
             trigger = "link loss"
             waitingSince = time
             attempt = 0
+            discoverySince = null
             log("BLE link lost · $reason · connected ${time - established} ms · retry in $retryMs ms")
-        } else if (attempt <= 3 || attempt % 10 == 0 || retryMs >= BleScanBudget.WINDOW_MS) {
-            log("BLE attempt $attempt · $reason after ${time - attemptAt} ms · retry in $retryMs ms")
+        } else if (attempt <= 3 || attempt % 10 == 0 || retryMs >= BleScanBudget.WINDOW_MS ||
+            scanAt?.let { it - (discoverySince ?: it) < BALANCED_WINDOW_MS } == true) {
+            log("BLE attempt $attempt · $reason after ${time - attemptAt} ms · retry in $retryMs ms${phases()}")
         }
     }
 }

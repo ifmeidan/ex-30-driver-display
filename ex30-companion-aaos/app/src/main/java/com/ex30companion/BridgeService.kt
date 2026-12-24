@@ -113,6 +113,7 @@ class BridgeService : Service() {
         WifiDebugLog.sleep(this)
         parkedMonitor?.release()
         parkedMonitor = null
+        ble?.stop()
         scope.cancel()
         ble = null
         BatteryFeed.clearBle()

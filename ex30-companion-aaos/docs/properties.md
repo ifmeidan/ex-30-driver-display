@@ -1,6 +1,6 @@
 # AAOS vehicle properties
 
-Companion 1.0.17 (build 39) checks permissions and the head unit’s configuration for each property independently. Available readings are mapped to the [bridge fields](../pi_bridge/protocol.md#field-map). Source selection for the gauge and trip calculations happens on the Pi.
+Companion 1.0.18 (build 40) checks permissions and the head unit’s configuration for each property independently. Available readings are mapped to the [bridge fields](../pi_bridge/protocol.md#field-map). Source selection for the gauge and trip calculations happens on the Pi.
 
 ## Original 13 properties
 
@@ -20,7 +20,7 @@ Each uses `Car.PERMISSION_ENERGY`. The first four map to nullable fields. Charge
 | Property | Accepted readings and purpose |
 |---|---|
 | `EV_CURRENT_BATTERY_CAPACITY` | Positive usable Wh for the AAOS charge gauge. The BMS consumption calculation uses nominal capacity from `INFO_EV_BATTERY_CAPACITY`. |
-| `EV_CHARGE_TIME_REMAINING` | Seconds to target. Positive estimates are sent while connected. Zero means no estimate. |
+| `EV_CHARGE_TIME_REMAINING` | Raw time to target. The EX30 Pi runner interprets this as minutes. Positive estimates are sent while connected. Zero means no estimate. |
 | `EV_CHARGE_PERCENT_LIMIT` | Charge target from 0 to 100%. |
 | `EV_CHARGE_CURRENT_DRAW_LIMIT` | Configured limit from 0 to 200 A. |
 | `EV_CHARGE_STATE` | Integer 0–4, or unavailable. The Pi uses this separately from plug presence to identify charge periods. |

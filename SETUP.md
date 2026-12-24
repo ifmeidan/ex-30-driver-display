@@ -190,8 +190,8 @@ only returns after a power cycle.
    If the system opens a blank form, enter the network and security details there.
 
    Enable auto-connect for the saved Pi network if offered by your car. The app
-   watches the route immediately, then requests a scan after 30 seconds and every
-   45 seconds while disconnected. Android decides when to scan and join. If the
+   watches the route immediately, then requests scans at 20, 30, 60 and 120 seconds after wake or Wi-Fi loss
+   and every 45 seconds thereafter while disconnected. Android decides when to scan and join. If the
    car stays on another network, **Connect now** in parked settings requests
    one local connection. Cancelling the picker returns to silent monitoring.
    With the Pi network already available the app retries TCP directly.
@@ -242,7 +242,7 @@ Start guidance in Google Maps. The Pi drive screen shows the distance, road, ETA
 | The car joins a different network | Open the saved Pi network in car Wi-Fi settings and check **Auto-connect**. Select the Pi network manually if the head unit continues to prefer another saved network. |
 | Display blank | `journalctl -u driver-display -f`; HDMI ribbon seated? `display_auto_detect=0` present in `/boot/firmware/config.txt`? cage needs seatd — `systemctl status seatd` |
 | Clock wrong on the display | `./scripts/install_clock_sync.sh` run? Timezone set? It corrects within seconds of the first AAOS frame |
-| Speed shows `–` | The AAOS bridge is stale (15 s without frames) — speed is AAOS-only by design (see the README source table). Check the dashboard’s AAOS link status, the head unit’s Wi-Fi and Companion’s battery-optimization setting |
+| Speed shows `–` | Speed comes from AAOS and expires independently after three seconds without a new sample. Check the dashboard’s AAOS link status, the head unit’s Wi-Fi and Companion’s battery-optimization setting |
 | Values look stale | Only the power/regen gauge falls back to OBD2 when the bridge is stale; SoC retains its last reading, ambient remains available while OBD is connected, and the car’s range shows a dash. Brake, battery temp and odometer are always OBD2 |
 
 The Pi records connection events and vehicle telemetry in `logs/aaos_bridge_YYYYMMDD.jsonl`. The current Maps notification stays in memory and is excluded from Pi logs and drive CSVs.

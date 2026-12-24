@@ -141,9 +141,34 @@ def check():
     print('CHECK OK · layout and imports only')
 
 
+def periods():
+    """Compare saved baselines without editing, merging or exporting either store."""
+    original, _ = base()
+    for label, folder in [('original', original), ('test', RUN)]:
+        path = folder / 'state/trip.json'
+        if not path.is_file() or path.is_symlink():
+            print(label, 'no regular trip state')
+            continue
+        try:
+            state = json.loads(path.read_text())
+            bms = state.get('bms') or {}
+            summary = {k: state.get(k) for k in ('period_id', 'start_odo', 'start_soc')}
+            summary.update(bms_start_odo=bms.get('start_odo'), bms_start_soc=bms.get('start_soc'),
+                           bms_partial=bms.get('partial'))
+        except (OSError, ValueError, AttributeError):
+            print(label, 'unreadable trip state')
+            continue
+        print(label, {k: v for k, v in summary.items() if isinstance(v, (int, float))})
+
+
 def boot_events(lines):
     """Only fixed labels and kernel-relative times leave this parser."""
     milestones = {
+        'EX30 early AP trial requested': 'early AP requested',
+        'EX30 early AP trial skipped': 'early AP skipped',
+        'EX30 early AP trial busy': 'early AP already busy',
+        'EX30 early AP trial timeout': 'early AP readiness timeout',
+        'EX30 early AP trial failed': 'early AP failed',
         'Starting NetworkManager.service': 'NetworkManager starting',
         'Started NetworkManager.service': 'NetworkManager started',
         'Started wpa_supplicant.service': 'supplicant started',
@@ -194,7 +219,8 @@ def boot():
 
     journal = read('journalctl', '-b', '-q', '--no-pager', '-o', 'short-monotonic',
                    '-u', 'NetworkManager.service', '-u', 'wpa_supplicant.service', '-u', UNIT,
-                   r'--grep=NetworkManager.service|driver-display.service|wpa_supplicant.service|\(wlan0\)|wlan0: AP-ENABLED|'
+                   '-u', 'ex30-early-ap.service',
+                   r'--grep=EX30 early AP trial|NetworkManager.service|driver-display.service|wpa_supplicant.service|\(wlan0\)|wlan0: AP-ENABLED|'
                    'Modern display initialized|INFO: (listening on|hello v=|clock synced to)')
     times = boot_events(journal.splitlines())
     print('Current boot · first visible journal events in seconds since boot')
@@ -328,6 +354,7 @@ def start(ble):
 # Export only the field-test data, never the raw app, navigation or bridge logs.
 EVENTS = re.compile(
     r'TEST35_BLE challenges=\d+ writes_ok=\d+ reads=\d+ rejected=\d+ mtu=\d+'
+    r'|AAOS vehicle (?:TCP -> BLE|BLE -> TCP) last_tcp_ms_ago=-?\d+ ble_sample_ms_ago=-?\d+'
     r'|BLE battery service (?:advertising|unavailable(?: \([A-Za-z0-9_.]{1,70}\))?)'
     r'|Wi-Fi navigation only|BLE disabled|OBD2 polling started|ELM327 init failed|OBD connect attempt failed'
     r'|Modern display initialized|AAOS source marked stale|waking from standby|entering standby'
@@ -416,6 +443,8 @@ def reconnect():
               'next OK:', when(recovery, loss))
     if missing:
         print('BLE reporting gap:', when(missing[0]), 'to', when(missing[1]), '(unknown link state)')
+    for stamp, change in [(s, e) for s, e in rows if e.startswith('AAOS vehicle ')][-4:]:
+        print(when(stamp), change)
     print('AAOS last stale:', when(stale))
     if stale:
         print('First TCP hello after stale:', hello(stale))
@@ -501,7 +530,7 @@ def pack():
 
 def main(args):
     os.umask(0o077)
-    actions = {'check': check, 'boot': boot, 'prep': prep, 'key': show_key, 'start': lambda: start(True),
+    actions = {'check': check, 'boot': boot, 'periods': periods, 'prep': prep, 'key': show_key, 'start': lambda: start(True),
                'wifi': lambda: start(False),
                'restore': restore, 'pack': pack, 'reconnect': reconnect}
     if len(args) == 2 and args[0] == 'snap':
@@ -511,7 +540,7 @@ def main(args):
             select_drop()
         actions[args[0]]()
     else:
-        raise RuntimeError('pi35 {check|boot|prep|start|key|wifi|snap LABEL|reconnect|pack|restore}')
+        raise RuntimeError('pi35 {check|boot|periods|prep|start|key|wifi|snap LABEL|reconnect|pack|restore}')
 
 
 if __name__ == '__main__':

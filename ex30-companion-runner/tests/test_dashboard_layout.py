@@ -188,6 +188,131 @@ def test_repeated_ble_wifi_handoffs_keep_park_panel_speed_and_range(dashboard, t
     assert not parked.isVisible() and panel.isVisible()
 
 
+def test_parked_trip_survives_navigation_and_telemetry_switches(dashboard, tmp_path):
+    import json
+    import socket
+    from aaos_bridge.receiver import AaosBridgeReceiver
+    from PySide6.QtTest import QSignalSpy
+
+    view, root, data, _ = dashboard
+    bridge = AaosBridgeReceiver(data, log_dir=str(tmp_path), nav_enabled=True)
+    parked = root.findChild(QObject, "parkedTripPanel")
+    sample = dict(gear="P", speed_display_aaos=0, speed_aaos=0, soc_aaos=33_000,
+                  pack_capacity_wh=66_000, charge_port_connected=False)
+    data.update(odometer=14397, hv_soc=51.)
+    bridge.receive_ble(dict(sample, trip=[1, 0, 4, 1, 0, 0], display_prefs=2))
+    view.model._tick()
+    data.update(hv_soc=50.7)
+    bridge.receive_ble(dict(sample, trip=[1, 0, 4, 2, 660321, 0], display_prefs=2))
+    view.model._tick()
+    changes = QSignalSpy(parked.visibleChanged)
+
+    def check(channel):
+        view.model._tick()
+        assert data.snapshot().aaos_source == channel
+        assert data.snapshot().display_metrics["panel_gear"] == "P"
+        assert parked.isVisible() and changes.count() == 0
+        assert view.model.tripKm == pytest.approx(.660321)
+        assert view.model.tripKwhUsed == pytest.approx(.198)
+        assert view.model.consumptionUsesBms and view.model.tripEfficiency == -1.
+
+    for seq in range(3, 23, 2):
+        with socket.socket() as nav, socket.socket() as tcp:
+            bridge._activate_connection(nav, "local")
+            bridge._process_line(b'{"type":"hello","nav_only":true}', conn=nav)
+            check("ble")
+            bridge._activate_connection(tcp, "local")
+            bridge._process_line(b'{"type":"hello","display_prefs":2}', conn=tcp)
+            check("ble")
+            bridge._process_line(json.dumps(dict(type="state", fields=sample, full=True,
+                                                 trip=[1, 0, 4, seq, 660321, 0])).encode(), conn=tcp)
+            check("tcp")
+            bridge.receive_ble(dict(sample, trip=[1, 0, 4, seq+1, 660321, 0], display_prefs=2))
+            bridge._process_line(b'{"type":"goodbye"}', conn=tcp)
+            check("ble")
+    data.update(aaos_stale=True)
+    view.model._tick()
+    assert not parked.isVisible() and not view.model.speedAvailable
+    assert data.snapshot().display_metrics["panel_gear"] is None
+    assert changes.count() == 1
+
+
+@pytest.mark.parametrize("next_frame", ["P", "D", "timeout"])
+def test_only_parked_summary_is_held_when_standby_ble_is_one_sample_behind(
+        dashboard, tmp_path, monkeypatch, next_frame):
+    import json
+    import socket
+    from types import SimpleNamespace
+    from aaos_bridge.receiver import AaosBridgeReceiver
+    from PySide6.QtTest import QSignalSpy
+    from ui.modern import backend
+
+    view, root, data, _ = dashboard
+    model = view.model
+    parked = root.findChild(QObject, "parkedTripPanel")
+    bridge = AaosBridgeReceiver(data, log_dir=str(tmp_path))
+    fields = dict(gear="P", speed_display_aaos=0, speed_aaos=0, soc_aaos=33000,
+                  pack_capacity_wh=66000, charge_port_connected=False)
+    data.update(odometer=14397)
+    bridge.receive_ble(dict(fields, trip=[1, 0, 4, 1, 0, 0]))
+    model._tick()
+    fields["soc_aaos"] = 32750
+    bridge.receive_ble(dict(fields, trip=[1, 0, 4, 9, 660321, 0]))
+    with socket.socket() as tcp:
+        bridge._activate_connection(tcp, "local")
+        bridge._process_line(json.dumps(dict(type="state", fields=fields, full=True,
+                                             trip=[1, 0, 4, 10, 660321, 0])).encode(), conn=tcp)
+        model._tick()
+        assert model.tripKm == pytest.approx(.660321) and model.tripKwhUsed == .25
+        assert parked.isVisible() and model.gearAvailable and model.speedAvailable
+        changes = QSignalSpy(parked.visibleChanged)
+        bridge._process_line(b'{"type":"goodbye"}', conn=tcp)
+        model._tick()
+        deadline = data.snapshot().parked_transition_until
+        assert 0 < deadline - time.monotonic() <= 1.25
+        assert parked.isVisible() and changes.count() == 0
+        assert model.tripKm == pytest.approx(.660321) and model.tripKwhUsed == .25
+        assert not model.gearAvailable and not model.speedAvailable
+        assert not model.aaosConnected and data.snapshot().display_metrics["trip_panel_hold"]
+        if next_frame == "timeout":
+            monkeypatch.setattr(backend, "time", SimpleNamespace(monotonic=lambda: deadline))
+        else:
+            bridge.receive_ble(dict(fields, gear=next_frame, trip=[1, 0, 4, 11, 660321, 0]))
+        model._tick()
+        assert not data.snapshot().display_metrics["trip_panel_hold"]
+        if next_frame == "P":
+            assert changes.count() == 0 and parked.isVisible() and model.gearAvailable
+            assert model.tripKm == pytest.approx(.660321) and model.tripKwhUsed == .25
+        else:
+            assert changes.count() == 1 and not parked.isVisible()
+
+
+def test_partial_period_never_replaces_charge_distance_or_energy(dashboard):
+    view, root, data, _ = dashboard
+    parked = root.findChild(QObject, "parkedTripPanel")
+    data.update(gear="P", odometer=500, aaos_stale=False, soc=60., pack_capacity_wh=64_000,
+                nominal_pack_capacity_wh=66_000, consumption_source="bms")
+    view.model._tick()
+    data.update(odometer=600, soc=40., hv_soc=41.)
+    view.model._tick()
+    data.update(odometer=601, hv_soc=40.75)
+    view.model._tick()
+    assert parked.isVisible() and view.model.tripKm == 101.
+    assert view.model.consumptionFallback and not view.model.consumptionUsesBms
+    assert view.model.tripKwhUsed == pytest.approx(12.8)
+    assert view.model.tripEfficiency == pytest.approx(12.8 / 101 * 100)
+    assert any(row.property("text") == "SINCE LAST CHARGE · AAOS" for row in visual_children(parked))
+    metrics = data.snapshot().display_metrics
+    assert metrics["consumption_active"] == "aaos" and metrics["bms_partial"]
+    assert metrics["bms_km"] == 1 and metrics["bms_kwh_per_100km"] == pytest.approx(16.5)
+    data.update(soc_known=False)
+    view.model._tick()
+    assert view.model.tripKm == 101.
+    assert view.model.tripKwhUsed == view.model.tripEfficiency == -1.
+    assert not view.model.consumptionFallback
+    assert data.snapshot().display_metrics["consumption_active"] == "none"
+
+
 def test_drive_clears_passive_maps_labels_and_park_keeps_trip_totals(dashboard):
     import json
     from aaos_bridge.navigation_display import NavigationDisplay

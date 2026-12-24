@@ -14,9 +14,6 @@
     <string name="ble_explanation">Pi’nin 32 karakterli kodunu girin. Araç menüsünden eşleştirme gerekmez. Telefon, müzik ve arama ayarları değişmez.</string>
     <string name="ble_code_hint">32 karakter (0–9, A–F)</string>
     <string name="ble_forget">Kodu unut</string>
-    <string name="display_navigation">Navigasyon · Wi-Fi</string>
-    <string name="display_wifi">Pi ekranı · Wi-Fi</string>
-    <string name="display_ble">Pi ekranı · Bluetooth LE</string>
     <string name="ble_key_needed">Ekran ayarlarından Pi kodunu girin</string>
     <string name="ble_idle">Pi bekleniyor</string>
     <string name="ble_off">Kapalı</string>

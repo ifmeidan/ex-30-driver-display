@@ -12,8 +12,12 @@ class PiReconnectTest {
     private val attempts = mutableListOf<Pair<Long, PiAccessPoint?>>()
     private var result = true
     private val checks = mutableListOf<Long>()
-    private val loop = PiReconnect(
-        schedule = { task, delay -> pending.add(Task(now + delay, task)) },
+    private val loop = watcher()
+    private fun watcher() = PiReconnect(
+        schedule = { task, delay ->
+            assertTrue("negative scan delay", delay >= 0)
+            pending.add(Task(now + delay, task))
+        },
         remove = { task -> pending.removeIf { it.job === task } },
         scan = { scans.add(now) },
         checkRoute = { checks.add(now) },
@@ -23,10 +27,11 @@ class PiReconnectTest {
     )
 
     private fun to(at: Long) {
-        while (pending.isNotEmpty() && pending.first().at <= at) {
+        while (pending.isNotEmpty() && pending.peek().at <= at) {
             val task = pending.remove()
-            now = task.at
+            now = maxOf(now, task.at)
             task.job.run()
+            check(pending.isEmpty() || pending.peek().at > now) { "Scan rescheduled at a past deadline" }
         }
         now = at
     }
@@ -35,21 +40,51 @@ class PiReconnectTest {
 
     @Test fun wakeAndRepeatedScansNeverOpenAPicker() {
         loop.start()
-        loop.start(0)
-        to(250)
+        to(19_999)
+        loop.start()
+        assertTrue(scans.isEmpty())
         assertTrue(attempts.isEmpty())
+        to(20_000)
+        loop.found(ap())
         to(30_000)
         loop.found(ap())
-        to(75_000)
-        loop.found(ap())
-        to(195_000)
-        assertEquals(listOf(30_000L,75_000L,120_000L,165_000L), scans)
-        assertEquals(listOf(30_000L,75_000L), checks)
+        to(300_000)
+        assertEquals(listOf(20_000L, 30_000L, 60_000L, 120_000L, 165_000L, 210_000L, 255_000L, 300_000L), scans)
+        assertEquals(listOf(20_000L, 30_000L), checks)
         assertTrue(attempts.isEmpty())
         loop.associationChanged(true)
         assertTrue(pending.isEmpty())
         to(445_000)
-        assertEquals(4, scans.size)
+        assertEquals(8, scans.size)
+    }
+
+    @Test fun lateRegistrationUsesWakeTimeForAllDeadlines() {
+        to(1_007_500)
+        loop.start(elapsedMs = 7_500L)
+        to(1_019_999)
+        assertTrue(scans.isEmpty())
+        to(1_165_000)
+        assertEquals(listOf(1_020_000L, 1_030_000L, 1_060_000L, 1_120_000L, 1_165_000L), scans)
+    }
+
+    @Test fun overdueStartupScansOnlyOnceBeforeNextWakeDeadline() {
+        to(37_000)
+        loop.start(elapsedMs = 37_000L)
+        to(165_000)
+        assertEquals(listOf(37_000L, 60_000L, 120_000L, 165_000L), scans)
+        assertTrue(attempts.isEmpty())
+    }
+
+    @Test fun blockedHandlerCoalescesMissedDeadlinesWithoutShiftingTheSchedule() {
+        loop.start()
+        now = 60_000L // Dispatch the first callback exactly when the third was due.
+        to(120_000)
+        assertEquals(listOf(60_000L, 120_000L), scans)
+        now = 240_000L // Both 165 and 210 have passed by the next dispatch.
+        to(300_000)
+        assertEquals(listOf(60_000L, 120_000L, 240_000L, 255_000L, 300_000L), scans)
+        assertEquals(1, pending.size)
+        assertTrue(attempts.isEmpty())
     }
 
     @Test fun initialAutoJoinStopsScansAndLossRestartsOnlyDiscovery() {
@@ -60,9 +95,26 @@ class PiReconnectTest {
         assertFalse(loop.connectNow(true, true))
         assertTrue(scans.isEmpty())
         loop.associationChanged(false)
-        to(150_000)
+        to(92_000)
+        loop.associationChanged(false) // A repeated notification must not postpone the first scan.
+        to(285_000)
         assertTrue(attempts.isEmpty())
-        assertEquals(listOf(105_000L, 150_000L), scans)
+        assertEquals(listOf(95_000L, 105_000L, 135_000L, 195_000L, 240_000L, 285_000L), scans)
+    }
+
+    @Test fun rejoinInvalidatesQueuedCallbackAndNextLossStartsANewSchedule() {
+        loop.start()
+        to(122_000)
+        val stale = pending.single()
+        loop.associationChanged(true)
+        to(160_000)
+        loop.associationChanged(false)
+        to(165_000)
+        stale.job.run()
+        to(220_000)
+        assertEquals(listOf(20_000L, 30_000L, 60_000L, 120_000L, 180_000L, 190_000L, 220_000L), scans)
+        assertEquals(1, pending.size)
+        assertTrue(attempts.isEmpty())
     }
 
     @Test fun singleClickRequiresParkAndInteractiveDisplay() {
@@ -103,7 +155,7 @@ class PiReconnectTest {
         assertNull(attempts.last().second)
         to(195_000)
         assertEquals(1, attempts.size)
-        assertEquals(4, scans.size)
+        assertEquals(5, scans.size)
     }
 
     @Test fun disconnectRequiresNewClickInEitherCallbackOrder() {
@@ -115,10 +167,10 @@ class PiReconnectTest {
             if (observerFirst) loop.associationChanged(false) else loop.requestEnded()
             if (observerFirst) loop.requestEnded() else loop.associationChanged(false)
             to(lost + 75_000L)
-            assertEquals(listOf(lost + 30_000L, lost + 75_000L), scans.takeLast(2))
+            assertEquals(listOf(lost + 20_000L, lost + 30_000L, lost + 60_000L), scans.takeLast(3))
         }
         assertEquals(2, attempts.size)
-        assertEquals(4, scans.size)
+        assertEquals(6, scans.size)
     }
 
     @Test fun sleepingOrChangingProfileInvalidatesLateCallbacks() {
@@ -136,5 +188,34 @@ class PiReconnectTest {
         assertTrue(checks.isEmpty())
         assertTrue(attempts.isEmpty())
         assertTrue(pending.isEmpty())
+    }
+
+    @Test fun restoringObserverDoesNotRepeatTheFirstSlotOrExhaustQuota() {
+        loop.start()
+        to(21_000)
+        loop.stop()
+        to(23_500)
+        val resumed = watcher()
+        resumed.start(elapsedMs = now, lastScanOffsetMs = scans.last())
+        to(120_000)
+        assertEquals(listOf(20_000L, 30_000L, 60_000L, 120_000L), scans)
+        val guard = WifiScanBudget()
+        scans.forEach { assertTrue(guard.reserve(it, false)) }
+        resumed.associationChanged(true)
+        to(125_000)
+        resumed.associationChanged(false)
+        to(145_000)
+        assertEquals(145_000L, scans.last())
+    }
+
+    @Test fun restoreAfterMultipleMissedSlotsCatchesUpOnce() {
+        loop.start()
+        to(22_000)
+        loop.stop()
+        to(83_000)
+        val resumed = watcher()
+        resumed.start(elapsedMs = now, lastScanOffsetMs = scans.last())
+        to(165_000)
+        assertEquals(listOf(20_000L, 83_000L, 120_000L, 165_000L), scans)
     }
 }
