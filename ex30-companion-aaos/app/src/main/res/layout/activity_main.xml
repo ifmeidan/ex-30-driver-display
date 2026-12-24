@@ -11,8 +11,7 @@
             android:contentDescription="@string/battery_back" android:src="@drawable/battery_back" />
         <TextView style="@style/BatteryHeading" android:layout_width="0dp" android:layout_weight="1"
             android:text="@string/set_up_display" android:textSize="24sp" android:layout_marginBottom="0dp" />
-        <Button android:id="@+id/open_battery" style="@style/BatteryAction"
-            android:textColor="@color/battery_accent" android:text="@string/battery_title" />
+
     </LinearLayout>
     <View style="@style/SettingsDivider" />
     <ScrollView android:layout_width="match_parent" android:layout_height="0dp"
@@ -32,6 +31,9 @@
                     <RadioButton android:id="@+id/networkBoth" style="@style/DisplayChoice"
                         android:text="@string/option_both" />
                 </RadioGroup>
+                <TextView android:id="@+id/linkStatus" style="@style/BatteryLabel"
+                    android:layout_marginTop="12dp" android:textColor="@color/battery_accent"
+                    android:text="@string/battery_offline" />
                 <LinearLayout android:id="@+id/bleSetup" style="@style/SettingsRow"
                     android:layout_marginTop="8dp" android:visibility="gone">
                     <LinearLayout android:layout_width="0dp" android:layout_weight="1"
@@ -50,7 +52,11 @@
                     </LinearLayout>
                     <TextView style="@style/SettingsRowArrow" />
                 </LinearLayout>
-                <View style="@style/SettingsDivider" />
+                <Button android:id="@+id/wifi_connect_now" style="@style/BatteryAction"
+                    android:text="@string/wifi_connect_now" android:textColor="@color/battery_accent"
+                    android:visibility="gone" />
+            </LinearLayout>
+            <LinearLayout style="@style/BatterySection">
                 <androidx.appcompat.widget.SwitchCompat
                     android:id="@+id/nav_toggle"
                     android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -80,6 +86,19 @@
                 </RadioGroup>
                 <TextView style="@style/BatteryLabel" android:layout_marginTop="14dp"
                     android:text="@string/source_help" />
+                <TextView style="@style/BatteryLabel" android:layout_marginTop="18dp"
+                    android:text="@string/distance_source" android:labelFor="@id/distanceSource" />
+                <RadioGroup android:id="@+id/distanceSource" style="@style/DisplayChoices">
+                    <RadioButton android:id="@+id/distanceOdo" style="@style/DisplayChoice"
+                        android:text="@string/distance_odo" />
+                    <RadioButton android:id="@+id/distancePrecise" style="@style/DisplayChoice"
+                        android:layout_marginStart="8dp" android:text="@string/distance_precise" />
+                </RadioGroup>
+                <TextView android:id="@+id/activeSummary" style="@style/BatteryLabel"
+                    android:layout_marginTop="14dp" android:textColor="@color/battery_accent"
+                    android:visibility="gone" />
+                <TextView android:id="@+id/distanceNote" style="@style/BatteryLabel"
+                    android:layout_marginTop="12dp" android:text="@string/distance_help" />
             </LinearLayout>
         </LinearLayout>
     </ScrollView>

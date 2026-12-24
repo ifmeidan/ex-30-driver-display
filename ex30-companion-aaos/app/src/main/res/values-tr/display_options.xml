@@ -8,7 +8,6 @@
     <string name="source_average">Ortalama tüketim</string>
     <string name="option_aaos">Araç (AAOS)</string>
     <string name="option_bms">Batarya (BMS)</string>
-    <string name="source_help">Pi her iki ortalamayı da hesaplar. Kaynak değişikliği yolculuğu sıfırlamaz. BMS doluluğu araçtaki yüzdeden farklı olabilir.</string>
     <string name="ble_manage">Bluetooth LE ayarları</string>
     <string name="ble_save">Kaydet</string>
     <string name="ble_saved_off">Kapalı · Pi kodu kayıtlı</string>
@@ -33,4 +32,25 @@
     <string name="ble_ok">Bağlı · çift yönlü veri</string>
     <string name="ble_mtu">BLE paket boyutu yetersiz</string>
     <string name="ble_auth">Pi kodunu ve BLE sürümünü kontrol edin</string>
+    <string name="distance_source">Mesafe hesabı</string>
+    <string name="distance_odo">Kilometre sayacı</string>
+    <string name="distance_precise">Hassas mesafe</string>
+    <string name="distance_help">Hassas mesafe, araç hızını ve geçen süreyi kullanır. Pi, sonucu kilometre sayacıyla karşılaştırır.</string>
+    <string name="legacy_distance">Bu Pi sürümü hassas mesafeyi desteklemiyor. Kilometre sayacı kullanılıyor.</string>
+    <string name="energy_group">Şarj ve enerji</string>
+    <string name="link_readings">Pi bağlantısı</string>
+    <string name="power_flow">Güç yönü</string>
+    <string name="source_help">Pi iki ortalamayı da hesaplar. BMS tahmini, doluluk farkını aracın bildirdiği nominal kapasiteyle çarpar. Seçimler yolculuğu sıfırlamaz.</string>
+    <string name="pi_active">Pi · %1$s  |  Şarj · %2$s  |  Ortalama · %3$s  |  Mesafe · %4$s</string>
+    <string name="distance_check">Mesafe kontrolü</string>
+    <string name="distance_check_scope">Hız ve ölçüm zamanı yalnızca bu test için bellekte tutulur. 18.000 örnekte kayıt durur. Sonucu burada görmek için parkta tekrar açın. Temizlediğinizde veya uygulama işlemi sonlandığında örnekler silinir.</string>
+    <string name="distance_stats">%1$d örnek · %2$.1f m · %3$d kesinti · En uzun aralık %4$d ms</string>
+    <string name="distance_running">Mesafe kontrolü açık</string>
+    <string name="distance_done">Mesafe kontrolü tamamlandı</string>
+    <string name="distance_start">Başlat</string>
+    <string name="distance_clear">Durdur ve sil</string>
+    <string name="no_vehicle_data">Önce ekran ayarlarını ve araç izinlerini kontrol edin.</string>
+    <string name="battery_expired">OBD verisi güncel değil</string>
+    <string name="aaos_fallback">AAOS (yedek)</string>
+    <string name="odo_fallback">Sayaç (yedek)</string>
 </resources>

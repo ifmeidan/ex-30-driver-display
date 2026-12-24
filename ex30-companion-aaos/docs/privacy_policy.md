@@ -1,6 +1,6 @@
 # Privacy Policy — EX30 Companion
 
-**Last updated**: 23 December 2026
+**Last updated**: 24 December 2026
 
 EX30 Companion ("the app") is a free, open-source companion app for the
 Raspberry Pi EX30 driver display project. This policy describes what data the
@@ -25,7 +25,7 @@ and includes:
 - Parking brake state
 - Outside temperature, night-mode flag
 - EV battery level (state of charge), battery capacity, instantaneous charge
-  rate, range remaining, current usable capacity, charge target and time remaining where available
+  rate, charge state, range remaining, current usable capacity, charge target and time remaining where available
 - Charge-port connection state
 - Ignition state
 
@@ -49,7 +49,10 @@ Drivers upgrading from the token-only version must turn the switch on again to s
 
 The app forwards the subscribed property values and display source settings
 over Wi-Fi, Bluetooth LE or both, as selected by the driver. The Pi can
-return battery measurements for the parked dashboard.
+return battery measurements and the active display sources. A cumulative
+distance estimate based on vehicle speed, a random session number, sample
+and gap counts, charging state and distance preference accompany supported
+vehicle readings. The Wi-Fi stream can include the speed measurement time.
 The intended target is the user's own Raspberry Pi running the open-source
 [ex-30-driver-display](https://github.com/ifmeidan/ex-30-driver-display)
 software.
@@ -66,7 +69,7 @@ software.
   reporter or remote usage tracking.
 - Vehicle telemetry and Maps guidance are processed in memory.
 
-The paired Raspberry Pi can record local vehicle telemetry over time. Its drive CSV includes the car's reported nominal and current usable battery capacities and their difference. Unavailable readings are left empty.
+The paired Raspberry Pi can record local vehicle telemetry over time. Its drive CSV includes the car's reported nominal and current usable battery capacities and their difference. Unavailable readings are left empty. The Pi saves current trip baselines and distance calibration locally. A separate Pi field-test option can record bounded diagnostic samples and export them to a local ZIP. The driver controls those files on the Pi.
 
 ## What the app does **not** do
 
@@ -87,12 +90,12 @@ purpose stated:
 | `android.car.permission.CAR_POWERTRAIN` | Read gear position, parking brake and ignition. |
 | `android.car.permission.CAR_EXTERIOR_ENVIRONMENT` | Read outside temperature, night mode. |
 | `android.car.permission.CAR_ENERGY_PORTS` | Read charge-port connection state. |
-| `android.car.permission.CAR_ENERGY` | Read remaining energy, usable capacity, charge rate, range, charge target and time remaining. |
+| `android.car.permission.CAR_ENERGY` | Read remaining energy, usable capacity, charge state and rate, range, charge target and time remaining. |
 | `android.car.permission.CAR_SPEED` | Read vehicle speed. |
-| `android.car.permission.CAR_INFO` | Read nominal battery capacity for capacity history and fallback SoC. |
+| `android.car.permission.CAR_INFO` | Read nominal battery capacity for BMS estimates and fallback SoC. |
 | `android.permission.INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` | Check whether WiFi is enabled and open the bridge socket on WiFi to the user's local receiver. |
 | `android.permission.CHANGE_NETWORK_STATE` | Keep a Wi-Fi network available for the bridge. |
-| `android.permission.CHANGE_WIFI_STATE` | Ask Android to connect to the configured Pi network. If missing, request scans starting at 30 seconds and then every 45 seconds while awake. Compare the network name and security locally and use matching access point addresses in memory. |
+| `android.permission.CHANGE_WIFI_STATE` | Request a local connection on a manual tap while parked. If missing, request scans starting at 30 seconds and then every 45 seconds while awake. Compare the network name and security locally and use matching access point addresses in memory. |
 | `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `ACCESS_BACKGROUND_LOCATION` *(optional, named Wi-Fi profiles)* | Android requires precise location access for the scan request and the connected network name. Companion compares that name with the configured Pi network, including while the activity is closed. It does not request geographic coordinates. |
 | `android.permission.FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `POST_NOTIFICATIONS` | Keep the bridge running while the app is in the background; show an ongoing notification so the user can see and stop it. |
 | `android.permission.RECEIVE_BOOT_COMPLETED` | Restart the bridge automatically when the head unit boots, so the display works without opening the app each trip. |
@@ -110,12 +113,17 @@ and saving removes the app's copy. Clearing app storage or uninstalling the
 app removes its local settings. To remove the system's saved network, choose
 **Forget** in the head unit's Wi-Fi settings.
 
-The app stores the selected transport and display sources locally. The
+The app stores the selected transport, distance mode, last car network save result and display sources locally. The
 optional Pi code is encrypted using Android Keystore and can be removed
 using **Forget code**. Local connection diagnostics keep up to 240 recent
 events including timing, signal strength, setup results and failure status.
 The diagnostic history excludes network names, addresses, codes, passwords,
 vehicle measurements and navigation content. Clearing app storage deletes it.
+
+For internal testing the optional **Distance check** holds up to 18,000
+raw speed samples and their measurement times in memory after the driver taps
+**Start**. The buffer is separate from the local connection log. It is cleared
+by **Stop and delete** or when the app process ends.
 
 The app keeps vehicle telemetry and navigation cues in memory for forwarding
 to the user-configured receiver. The app does not record navigation history. Clearing app storage or uninstalling also removes local field history saved by older versions.

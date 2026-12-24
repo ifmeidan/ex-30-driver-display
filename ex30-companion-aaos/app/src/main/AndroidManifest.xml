@@ -93,12 +93,6 @@
             android:label="@string/set_up_display"
             android:theme="@style/Theme.Ex30Companion.Main" />
 
-        <activity
-            android:name=".BatteryActivity"
-            android:exported="false"
-            android:label="@string/battery_title"
-            android:theme="@style/Theme.Ex30Companion.Battery" />
-
         <!-- The car host renders the display status and gates the parked setup action. -->
         <activity
             android:name="androidx.car.app.activity.CarAppActivity"

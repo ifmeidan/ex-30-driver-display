@@ -65,7 +65,8 @@ Item {
         y: 77
         width: 445
         height: 286
-        visible: !screen.criticalHeat && !screen.parked
+        visible: !screen.criticalHeat && vehicle.gearAvailable
+                 && (vehicle.gear === "D" || vehicle.gear === "R" || vehicle.gear === "N")
     }
 
     TripPanel {

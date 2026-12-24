@@ -28,6 +28,7 @@ from config.settings import DEFAULT_PACK_WH
 from shared.vehicle_data import SharedVehicleData
 from aaos_bridge.clock_sync import ClockSyncer
 from aaos_bridge.navigation_display import NavigationDisplay
+from aaos_bridge.telemetry import VEHICLE_FIELDS, trip_values, valid_field
 
 logger = logging.getLogger("aaos_bridge")
 
@@ -36,10 +37,12 @@ UNKNOWN_LIVE_FIELDS = dict(speed_known=False, range_known=False, gear_known=Fals
 
 # Raw observations are scoped to one connection. The dashboard can hold its last
 # known SoC during an outage without combining the old energy and a new capacity.
-EMPTY_BATTERY_SESSION = dict(soc_aaos=None, nominal_pack_capacity_wh=None,
-                             current_pack_capacity_wh=None, charge_port_connected=None,
-                             charge_percent_limit_pct=None, charge_time_remaining_s=None,
-                             charge_current_limit_a=None)
+EMPTY_TRIP = dict(charge_state=None, distance_epoch=None, distance_seq=None,
+                  distance_mm=None, distance_gaps=None)
+EMPTY_SESSION = dict(soc_aaos=None, nominal_pack_capacity_wh=None,
+                     current_pack_capacity_wh=None, charge_port_connected=None,
+                     charge_percent_limit_pct=None, charge_time_remaining_s=None,
+                     charge_current_limit_a=None, speed_ns=None, **EMPTY_TRIP)
 
 # Only these four settings can survive a silence on the same ordered socket.
 # An estimate of remaining time and a past energy sample must be read again.
@@ -54,25 +57,7 @@ BATTERY_WIRE_FIELDS = BATTERY_SETTINGS.keys() | {"soc_aaos", "charge_time_remain
 # Whitelist of wire field names the protocol allows in `state.fields`. Anything
 # outside this set is dropped with a warning — the Pi must not let a future
 # schema bump silently set arbitrary attributes on VehicleData via setattr.
-WIRE_FIELDS = frozenset({
-    "speed_aaos",
-    "speed_display_aaos",
-    "soc_aaos",
-    "battery_power_mw",
-    "range_m_aaos",
-    "gear",
-    "gear_selected",
-    "parking_brake",
-    "ignition_state",
-    "charge_port_connected",
-    "ambient_temp_aaos",
-    "night_mode",
-    "pack_capacity_wh",
-    "current_pack_capacity_wh",
-    "charge_time_remaining_s",
-    "charge_percent_limit_pct",
-    "charge_current_limit_a",
-})
+WIRE_FIELDS = frozenset(VEHICLE_FIELDS)
 
 DEFAULT_PORT = 7878
 MAX_LINE_BYTES = 4096
@@ -135,6 +120,8 @@ class AaosBridgeReceiver:
         self._battery_snapshot = battery_snapshot
         self._last_ble: float | None = None
         self._last_tcp: float | None = None
+        self._tcp_preferences: dict[str, str] = {}
+        self._tcp_fields: dict = {}  # v1 on-change values for this socket only
         self._nav_only = False
         self._host = host
         self._port = port
@@ -223,11 +210,13 @@ class AaosBridgeReceiver:
             # Wait for hello before assigning the telemetry channel. A Maps-only
             # TCP connection must never disturb an ongoing BLE session.
             self._last_tcp = None
+            self._tcp_preferences.clear()
+            self._tcp_fields.clear()
             self._nav_only = False
             self._resume_battery.clear()
             if self._last_ble is None:
                 self._last_power_ts = None
-                self._shared.update(**EMPTY_BATTERY_SESSION)
+                self._shared.update(**EMPTY_SESSION)
             self._clear_nav()
         if prev is not None:
             logger.info("dropping previous connection in favor of %s", addr)
@@ -281,7 +270,7 @@ class AaosBridgeReceiver:
                     self._nav_only = False
                     self._resume_battery.clear()
                     if self._last_ble is None:
-                        self._shared.update(aaos_source="none", **EMPTY_BATTERY_SESSION)
+                        self._shared.update(aaos_source="none", **EMPTY_SESSION)
                     self._clear_nav()
             logger.info("disconnected: %s", addr)
 
@@ -292,8 +281,11 @@ class AaosBridgeReceiver:
                 if self._active is not conn or self._nav_only:
                     return
             try:
-                frame = dict(type="battery", v=1, fields=self._battery_snapshot())
+                frame = dict(type="battery", v=1, _trip=1, fields=self._battery_snapshot())
                 payload = json.dumps(frame, separators=(",", ":"), allow_nan=False).encode()
+                if len(payload) > 2048:
+                    del frame["_trip"]
+                    payload = json.dumps(frame, separators=(",", ":"), allow_nan=False).encode()
                 if len(payload) <= 2048:
                     conn.sendall(payload + b"\n")
             except (OSError, ValueError, TypeError):
@@ -311,7 +303,7 @@ class AaosBridgeReceiver:
             if (self._active is not None and self._last_tcp is not None
                     and time.monotonic() - self._last_tcp <= self._stale_after_s):
                 return
-            clean = {k: v for k, v in fields.items() if k in WIRE_FIELDS}
+            clean = {k: v for k, v in fields.items() if k in WIRE_FIELDS and valid_field(k, v)}
             if not clean:
                 return
             now = time.monotonic()
@@ -319,28 +311,35 @@ class AaosBridgeReceiver:
                 self._last_power_ts = None
                 self._resume_battery.clear()
             self._last_ble = now
-            # Missing values in a full snapshot must withdraw the prior samples,
-            # especially Park and charge state when a VHAL permission is revoked.
-            for key in ("soc_aaos", "pack_capacity_wh", "current_pack_capacity_wh",
-                        "charge_percent_limit_pct", "charge_time_remaining_s",
-                        "charge_current_limit_a", "charge_port_connected"):
-                clean.setdefault(key, None)
-            current = self._canonical_aliases(clean)
-            update = {"gear_selected": "", "ignition_state": "", "speed_aaos": 0.0,
-                      "parking_brake": False, **clean, **current,
-                      **_display_settings(fields.get("display_prefs", 0))}
-            # SharedVehicleData marks present samples known. Only override missing ones.
-            for field, flag in (("gear", "gear_known"), ("speed", "speed_known"),
-                                ("soc", "soc_known"), ("range_m_aaos", "range_known"),
-                                ("charge_power_kw", "charge_power_known"),
-                                ("ambient_temp", "ambient_temp_known")):
-                if field not in update:
-                    update[flag] = False
-            if "battery_power_mw" not in clean:
-                self._last_power_ts = None
-                update.update(battery_power_mw=0.0, power_kw=0.0, throttle_pct=0.0, regen_pct=0.0)
+            update = self._full_update(clean, trip_values(fields.get("trip")))
+            update.update(_display_settings(fields.get("display_prefs", 0)))
             self._shared.update(**update, aaos_stale=False, aaos_last_msg_ts=time.time(),
                                 aaos_source="ble")
+
+    def _full_update(self, clean: dict, trip: dict | None) -> dict:
+        # A complete subscription withdraws missing samples, e.g. after a VHAL
+        # permission change. Never combine new energy with the old capacity.
+        for key in BATTERY_WIRE_FIELDS | {"charge_current_limit_a"}:
+            clean.setdefault(key, None)
+        clean.update(trip or dict(distance_source="odo", **EMPTY_TRIP))
+        update = {"gear_selected": "", "ignition_state": "", "speed_aaos": 0.0,
+                  "speed_display_aaos": 0.0, "speed_ns": None, "night_mode": False,
+                  "parking_brake": False, **clean, **self._canonical_aliases(clean)}
+        # SharedVehicleData marks present samples known. Override missing ones
+        # in this same write. Drop the old range too, as the trip estimator
+        # uses the numeric value directly when telemetry is fresh.
+        for field, flag in (("gear", "gear_known"), ("speed", "speed_known"),
+                            ("soc", "soc_known"), ("range_m_aaos", "range_known"),
+                            ("charge_power_kw", "charge_power_known"),
+                            ("ambient_temp", "ambient_temp_known")):
+            if field not in update:
+                update[flag] = False
+        update.setdefault("range_m_aaos", 0.0)
+        update.setdefault("gear", "")
+        if "battery_power_mw" not in clean:
+            self._last_power_ts = None
+            update.update(battery_power_mw=0.0, power_kw=0.0, throttle_pct=0.0, regen_pct=0.0)
+        return update
 
     # --- frame handling ---------------------------------------------------
 
@@ -382,37 +381,11 @@ class AaosBridgeReceiver:
                 if kind == "goodbye":
                     self._clear_nav(conn)
                 return
-            if self._last_ble is not None:
-                # A heartbeat cannot make old BLE observations fresh.
-                if kind not in ("hello", "state"):
-                    return
-                self._last_ble = None
-                self._last_power_ts = None
-            self._last_tcp = time.monotonic()
-            # Sync the wall-clock from `ts` before marking the session fresh so the freshness
-            # timestamp is recorded against the (possibly just-corrected) clock.
-            # Otherwise a 9h jump forward would make the very next stale-loop tick
-            # mark the source stale immediately.
-            self._clock_syncer.consider(msg.get("ts"))
-            self._log_jsonl(msg)
-            reset = EMPTY_BATTERY_SESSION if kind in ("hello", "goodbye") else {}
-            if reset:
-                self._resume_battery.clear()
-            # Stamp transport, freshness and values together. A reader must
-            # never see the new transport attached to the previous frame.
-            if kind == "state":
-                update = self._state_update(msg)
-                if update:
-                    update["aaos_source"] = "tcp"
-            else:
-                update = dict(reset, aaos_source="none" if kind == "goodbye" else "tcp")
-                if kind == "hello":
-                    update.update(UNKNOWN_LIVE_FIELDS)
-            if kind == "hello" or (kind == "state" and "display_prefs" in msg):
-                update.update(_display_settings(msg.get("display_prefs", 0)))
-            self._shared.update(aaos_stale=False, aaos_last_msg_ts=time.time(), **update)
-
             if kind == "hello":
+                self._last_tcp = None
+                self._tcp_fields.clear()
+                self._tcp_preferences = _display_settings(msg.get("display_prefs", 0))
+                self._resume_battery.clear()
                 self._clear_nav(conn)
                 subs = msg.get("fields_subscribed")
                 logger.info(
@@ -424,7 +397,36 @@ class AaosBridgeReceiver:
             elif kind == "goodbye":
                 self._clear_nav(conn)
                 logger.info("goodbye reason=%s", msg.get("reason"))
-            # heartbeat: nothing to do beyond freshness, already handled.
+            if self._last_ble is not None and kind != "state":
+                # Keep even an expired BLE owner until TCP actually supplies
+                # vehicle data. A hello cannot renew BLE's three-second lease.
+                if kind == "hello":
+                    self._log_jsonl(msg)
+                return
+            if kind == "state":
+                update = self._state_update(msg)
+                if not update:
+                    return
+            elif kind == "hello":
+                self._last_tcp = None
+                update = dict(EMPTY_SESSION, aaos_source="tcp", **UNKNOWN_LIVE_FIELDS,
+                              **self._tcp_preferences)
+            elif kind == "goodbye":
+                self._last_tcp = None
+                self._resume_battery.clear()
+                update = dict(EMPTY_SESSION, aaos_source="none")
+            else:
+                if self._last_tcp is not None:
+                    self._last_tcp = time.monotonic()
+                update = dict(aaos_source="tcp")
+            # Sync the wall-clock from `ts` before marking the session fresh so the freshness
+            # timestamp is recorded against the (possibly just-corrected) clock.
+            # Otherwise a 9h jump forward would make the very next stale-loop tick
+            # mark the source stale immediately.
+            self._clock_syncer.consider(msg.get("ts"))
+            self._log_jsonl(msg)
+            # Publish ownership, freshness, readings and validity atomically.
+            self._shared.update(aaos_stale=False, aaos_last_msg_ts=time.time(), **update)
 
     def _apply_nav(self, msg: dict, document: str, conn: Optional[socket.socket] = None) -> None:
         active = msg.get("active")
@@ -455,10 +457,64 @@ class AaosBridgeReceiver:
         if not isinstance(fields, dict):
             logger.warning("state without fields dict, dropping")
             return {}
-        clean = {k: v for k, v in fields.items() if k in WIRE_FIELDS}
         unknown = set(fields) - WIRE_FIELDS
         if unknown:
             logger.warning("dropping unknown wire fields: %s", sorted(unknown))
+        clean = {k: v for k, v in fields.items() if k in WIRE_FIELDS and valid_field(k, v)}
+        first = self._last_tcp is None
+        resume = not first and self._last_ble is not None
+        full = first or msg.get("full") is True
+        prefs = _display_settings(msg.get("display_prefs"))
+        self._tcp_preferences.update(prefs)
+        for key in BATTERY_WIRE_FIELDS | {"charge_current_limit_a"}:
+            if key in fields and key not in clean:
+                self._tcp_fields.pop(key, None)
+        if (full or resume) and not clean:
+            if not first and not fields and msg.get("full") is True:
+                # A seeded socket may withdraw its very last property. A
+                # withdrawal can never take ownership or renew the BLE lease.
+                self._tcp_fields.clear()
+                if not resume:
+                    self._shared.update(**self._full_update({}, None))
+            return {}
+        trip = trip_values(msg.get("trip"))
+        if full:
+            self._tcp_fields.clear()
+        self._tcp_fields.update(clean)
+        if resume and not full:
+            # A paused TCP stream may return with just a speed delta. Restore
+            # its own ordered fields, never a blend of two producers. A past
+            # speed, power or time estimate must not revive on an unrelated delta.
+            latched = {"gear", "gear_selected", "parking_brake", "ignition_state",
+                       "night_mode", "ambient_temp_aaos", "soc_aaos", "range_m_aaos",
+                       "charge_current_limit_a"} | BATTERY_SETTINGS.keys()
+            clean = {k: v for k, v in self._tcp_fields.items() if k in latched} | clean
+        if full or resume:
+            self._last_ble = None
+            self._last_power_ts = None
+            self._resume_battery.clear()
+            update = self._full_update(clean, trip)
+            update.update(self._tcp_preferences)
+        else:
+            # Null/unavailable optionals withdraw just those readings, unlike
+            # omitted keys in a delta, which remain valid on this connection.
+            for key in BATTERY_WIRE_FIELDS | {"charge_current_limit_a"}:
+                if key in fields:
+                    clean.setdefault(key, None)
+            update = self._delta_update(clean | (trip or {}))
+            update.update(prefs)
+            if not clean:
+                if update and not self._shared.get("aaos_stale"):
+                    self._shared.update(**update)
+                return {}
+        if "speed_aaos" in clean:
+            ns = msg.get("speed_ns")
+            update["speed_ns"] = ns if type(ns) is int and 0 < ns < 2**63 else None
+        self._last_tcp = time.monotonic()
+        update["aaos_source"] = "tcp"
+        return update
+
+    def _delta_update(self, clean: dict) -> dict:
         if self._resume_battery and clean.keys() & BATTERY_WIRE_FIELDS:
             # The same TCP connection delivers ordered changes. Its static or
             # on-change settings may never be resent after a silent interval.
@@ -471,6 +527,8 @@ class AaosBridgeReceiver:
         conversion, so the UI sees a single source of truth when AAOS is
         fresh. Anything not covered here stays in the `_aaos` namespace only."""
         out: dict = {}
+        if wire.get("gear") == "UNKNOWN":
+            out["gear_known"] = False
 
         if {"soc_aaos", "pack_capacity_wh", "current_pack_capacity_wh"}.intersection(wire):
             old = self._shared.snapshot()
@@ -569,8 +627,13 @@ class AaosBridgeReceiver:
                     dt_h = (now - self._last_power_ts) / 3600.0
                     if power_kw > 0:
                         self._consumed_kwh += power_kw * dt_h
-                    else:
-                        self._regen_kwh += -power_kw * dt_h
+                    elif power_kw < 0:
+                        # Incoming grid energy is not recovered driving energy.
+                        # On a delta, an omitted port/state still applies.
+                        plugged = wire.get("charge_port_connected", self._shared.get("charge_port_connected"))
+                        charge = wire.get("charge_state", self._shared.get("charge_state"))
+                        if not plugged and charge != 1:
+                            self._regen_kwh += -power_kw * dt_h
                 self._last_power_ts = now
                 out["consumed_kwh"] = self._consumed_kwh
                 out["regen_kwh"] = self._regen_kwh
@@ -581,6 +644,9 @@ class AaosBridgeReceiver:
     # --- jsonl logger -----------------------------------------------------
 
     def _log_jsonl(self, msg: dict) -> None:
+        # Session tokens are only needed in memory for distance accounting.
+        if "trip" in msg:
+            msg = {k: v for k, v in msg.items() if k != "trip"}
         path = os.path.join(
             self._log_dir, f"aaos_bridge_{datetime.now().strftime('%Y%m%d')}.jsonl"
         )
@@ -606,7 +672,7 @@ class AaosBridgeReceiver:
                                 wire: value for wire, attr in BATTERY_SETTINGS.items()
                                 if (value := getattr(last_battery, attr)) is not None
                             }
-                        self._shared.update(aaos_stale=True, aaos_source="none", **EMPTY_BATTERY_SESSION)
+                        self._shared.update(aaos_stale=True, aaos_source="none", **EMPTY_SESSION)
                         self._last_power_ts = None
                         if not self._nav_only:
                             self._clear_nav()

@@ -1,16 +1,25 @@
 # AAOS ↔ Pi Bridge Protocol
 
-**Navigation format**: complete Maps notification presentations in Companion 1.0.9. The vehicle telemetry `hello.schema_version` remains `1`.
-Companion 1.0.15 can use Wi-Fi TCP, [Bluetooth LE GATT](../../ex30-companion-runner/docs/battery_ble.md) or both. The Pi returns battery measurements when requested. Only TCP carries Maps notifications.
+Companion **1.0.17 (build 39)** uses schema **1** over Wi-Fi TCP, [Bluetooth LE GATT](../../ex30-companion-runner/docs/battery_ble.md) or both. Only TCP carries Maps notifications. The build 39 extensions leave the original vehicle field names and BLE slot order intact.
 
-### Telemetry and battery settings in build 37
+## Transport selection
 
-- On TCP, a telemetry `hello` with `battery_return: 1` opts into newline-delimited Pi responses of the form `{"type":"battery","v":1,"fields":{"bms_soc":36.31}}` about once per second. Only numeric values go to Companion. Missing readings expire.
-- For BLE telemetry with Maps enabled, the separate TCP connection sends `nav_only: true` in its hello, an empty subscription list and no battery request. Only Maps and connection maintenance use that socket. TCP heartbeats on it cannot refresh vehicle data.
-- `display_prefs` is a top-level integer in telemetry hello and when changed in state, even with an empty fields object. Bit 0 selects BMS charge and bit 1 selects BMS average consumption. Zero selects AAOS for both. On BLE this is optional array element 18 after the original 17 fields. The sender omits it for zero.
-- In Both mode the Pi takes fresh TCP telemetry first, and the AAOS battery dashboard uses a fresh BLE return first. Each endpoint can use the other active link when its preferred source is stale.
+- **Wi-Fi** carries vehicle telemetry and battery replies. A telemetry `hello` with `battery_return: 1` requests a snapshot about once per second. A typical response is `{"type":"battery","v":1,"_trip":1,"fields":{"bms_soc":36.31,"_active":[2,1,2,1]}}`. The optional `_trip` flag advertises trip support. Companion displays only recognized numeric readings in range.
+- **Bluetooth LE** carries full vehicle snapshots and battery replies. When Maps sharing is on, a separate TCP `hello` sets `nav_only: true`, leaves `fields_subscribed` empty and omits battery and display options. That socket cannot refresh vehicle data.
+- **Both** gives fresh TCP vehicle data priority on the Pi. A new connection needs a valid vehicle field in a `state` before taking over from BLE. A `hello`, heartbeat or settings change alone leaves BLE in control. On the head unit, each battery reply replaces that link’s previous snapshot. Companion prefers BLE and falls back to Wi-Fi. Replies expire after 4.5 seconds.
 
----
+### Battery source feedback
+
+The runner’s `dashboard()` supplies the same numeric battery readings and optional `_active` array on both links. TCP places `_active` inside `fields`, with `_trip` at the frame root. BLE places both at the root of the decoded reply. The four integers report the Pi’s active sources in order. Zero means unavailable in any position.
+
+| Position | 1 | 2 |
+|---|---|---|
+| Main charge gauge | AAOS | BMS |
+| Average consumption | AAOS | BMS |
+| Distance | Odometer | Precise |
+| Pi vehicle feed | TCP | BLE |
+
+For example, `[2,1,2,1]` reports BMS charge, AAOS consumption, precise distance and TCP telemetry. A BLE battery reply can report TCP as the active vehicle feed. Companion hides the source summary for missing or malformed feedback. The driver’s saved preferences remain unchanged.
 
 ## Connection
 
@@ -18,12 +27,12 @@ Companion 1.0.15 can use Wi-Fi TCP, [Bluetooth LE GATT](../../ex30-companion-run
 - The AAOS app uses the configured Wi-Fi network for its Pi connection.
 - One connection at a time. Server drops the previous connection if a new one
   arrives.
-- When a usable Wi-Fi route appears, the awake bridge tries the receiver immediately. After an established session closes, it retries after one second. From build 38, failed TCP attempts back off for 2, 3 and then 5 seconds, continuing at that interval while the route is available. A route change starts a fresh attempt.
+- When a usable Wi-Fi route appears, the awake bridge tries the receiver immediately. After an established session closes, it retries after one second. Failed TCP attempts back off for 2, 3 and then 5 seconds, continuing at that interval while the route is available. A route change starts a fresh attempt.
 - The car shows **Connected** after TCP connects and the `hello` write succeeds. The Pi sends no application-level acknowledgment. The bridge watches for socket closure and requests a 15-second TCP timeout on unacknowledged data so it can also detect a silent link failure. Head units that reject this option use their platform TCP timeout.
 
 ## Framing
 
-Frames are UTF-8 JSON objects terminated by a newline. Including that newline, a navigation frame can use up to 192 KiB. The limit for other frames is 4 KiB.
+Frames are UTF-8 JSON objects terminated by a newline. Including that newline, a navigation frame can use up to 192 KiB. Other frames from Companion allow 4 KiB including the newline. Pi battery replies allow 2,048 bytes before the newline.
 
 ## Backpressure
 
@@ -37,45 +46,54 @@ Each TCP session queues up to 192 telemetry and heartbeat frames. When the queue
 {
   "type": "hello",
   "ts": 1714723200000,
-  "app_version": "1.0.9",
+  "app_version": "1.0.17",
   "schema_version": 1,
-  "fields_subscribed": ["speed_aaos", "soc_aaos", "gear"]
+  "battery_return": 1,
+  "display_prefs": 0,
+  "fields_subscribed": ["speed_aaos", "speed_display_aaos", "soc_aaos", "gear", "charge_port_connected"]
 }
 ```
 
 `fields_subscribed` lists properties with an available, mappable vehicle sample at the time of the handshake. A property can first appear later in a `state` frame, including after the driver grants vehicle access.
 
-VIN/make/model are not included — the v1 cut does not include
-`CAR_IDENTIFICATION` and adding it just for `hello` is out of scope.
+The sender omits VIN, make and model. `display_prefs` is an integer from 0 to 3. Bit 0 selects BMS for the main charge gauge and bit 1 selects BMS for average consumption. Zero selects AAOS for both. A change sends the new value at the top level of a `state`, including an explicit zero.
 
 ### `state` — property update batch
 
-Emitted on every 33 ms tick that has at least one field changed since the last
-`state` frame. Coalesces multiple updates within the tick window: the latest
-value per field wins. A display preference change also triggers a state frame. If nothing changed in the tick, no `state` is sent.
+After `hello`, Companion immediately queues available vehicle data ahead of heartbeats and gives it priority over navigation for the first 33 ms. The first snapshot has `full: true`. If no fields are available yet, the snapshot waits for data. The Wi-Fi log measures the first nonempty vehicle write from writer startup.
+
+Later batches coalesce to the latest sample per field every 33 ms. A new raw speed timestamp counts even at constant speed. A preference or trip change can produce an empty `fields` object.
 
 ```json
 {
   "type": "state",
   "ts": 1714723200123,
   "src": "aaos",
+  "full": true,
+  "speed_ns": 4123456789000,
+  "trip": [1, 3, 71354, 205, 128400, 0],
   "fields": {
     "speed_aaos": 13.4,
     "speed_display_aaos": 13.0,
-    "soc_aaos": 72.5,
+    "soc_aaos": 47850,
     "gear": "D",
-    "gear_selected": "D",
-    "parking_brake": false,
-    "ignition_state": "ON",
     "charge_port_connected": false
   }
 }
 ```
 
-The `"src": "aaos"` tag is mandatory. Pi receiver uses it to distinguish from
-OBD2-sourced updates and to log into `aaos_bridge_YYYYMMDD.jsonl` separately.
+Companion tags batches with `"src":"aaos"`. The Pi treats the first valid vehicle batch on a socket as a complete snapshot even when an older sender omits `full`. A full snapshot withdraws missing readings. A later delta keeps omitted readings on that socket. When returning from BLE on an existing socket, TCP can restore its own retained settings and readings. Speed, power and remaining charge time require fresh samples.
 
-The sender stages all available values after `hello`. Later batches carry changes and the first reading after a property becomes available again. The Pi keeps the last value for fields omitted from a batch. If a previously available `charge_time_remaining_s`, `charge_percent_limit_pct` or `current_pack_capacity_wh` becomes unavailable, a delta explicitly carries JSON `null` for that field. A new connection begins with a fresh snapshot of the available properties, including unchanged values. No fields are required to run a receiver from an earlier release.
+Losing a regular vehicle property triggers another full snapshot. A delta can explicitly withdraw `current_pack_capacity_wh`, `charge_time_remaining_s`, `charge_percent_limit_pct` or `charge_current_limit_a` with JSON `null`. After the last property disappears, an empty full snapshot clears the seeded TCP readings.
+
+### Trip and speed extensions
+
+Earlier TCP receivers can ignore these top-level additions. The current receiver uses the odometer when a full snapshot lacks a valid `trip`. The [BLE exchange](../../ex30-companion-runner/docs/battery_ble.md#wire-format) negotiates the same trip array.
+
+- `speed_ns` accompanies `speed_aaos` on TCP when a positive VHAL sample timestamp is available. It measures monotonic nanoseconds on the head unit. Wall-clock synchronization uses `ts` in epoch milliseconds.
+- `trip` is `[precise, charge, epoch, seq, mm, gaps]`. The first integer selects odometer (0, default) or precise distance (1). `charge` carries `EV_CHARGE_STATE` as unknown (0), charging (1), full (2), stopped (3), error (4) or `null` if unavailable. Plug presence remains separate.
+- The last four slots are either all `null` or all nonnegative 32-bit signed integers. A positive random `epoch` identifies the accumulator. Each accepted sample advances `seq`. The cumulative millimetres `mm` and interruption count `gaps` are shared across TCP and BLE.
+- Companion integrates absolute raw speed between VHAL samples, splitting reversals at zero. It ignores duplicate or older positive timestamps. Missing or invalid speed, missing timing or an interval over two seconds breaks continuity. The Pi uses counter differences and [checks distance against DD01](../../ex30-companion-runner/docs/pid_map.md#distance-and-calibration).
 
 ### `heartbeat` — when nothing changed for 5s
 
@@ -83,13 +101,13 @@ The sender stages all available values after `hello`. Later batches carry change
 { "type": "heartbeat", "ts": 1714723205000 }
 ```
 
-After 15 seconds without an accepted telemetry or connection frame, the Pi marks the AAOS vehicle feed stale. The dashboard shows a dash for speed, vehicle-reported range and live charging power, and pauses charge-curve sampling. Each field's behavior is documented in the [receiver guide](../../ex30-companion-runner/docs/aaos_bridge.md).
+The Pi marks TCP telemetry stale after 15 seconds of silence. BLE snapshots expire after three seconds. Navigation and settings-only updates cannot renew these timers. The dashboard shows a dash for speed, vehicle-reported range and live charging power, and pauses charge-curve sampling. Each field's behavior is documented in the [receiver guide](../../ex30-companion-runner/docs/aaos_bridge.md).
 
 ### `nav` — the current Google Maps navigation notification
 
-The driver chooses a local Pi host, turns on **Google Maps navigation** and grants Android Notification Access. The Pi receiver enables this feature with `--aaos-nav`. Pair Companion 1.0.9 with the matching Pi runner. The switch authorizes sending notification content to that host, including road and destination names, distance, ETA and imagery. Upgrading from token-only directions requires a fresh opt-in.
+The driver chooses a local Pi host, turns on **Google Maps navigation** and grants Android Notification Access. The Pi receiver enables this feature with `--aaos-nav`. Complete notification presentations were introduced in Companion 1.0.9. The switch authorizes sending notification content to that host, including road and destination names, distance, ETA and imagery. Upgrading from token-only directions requires a fresh opt-in.
 
-Each active frame replaces the previous presentation in its entirety. Field names preserve where each value appeared in the Android notification. For example, if the posted title is a distance and the route summary is in subtext, the receiver gets both original strings:
+Each active frame replaces the previous presentation in its entirety. Field names preserve where each value appeared in the Android notification. This example carries the distance in the title and the route summary in subtext.
 
 ```json
 {"type":"nav","src":"aaos","ts":1714723202500,"active":true,"notification":{"title":"0.8 mi","text":"Exit 399 Shoreline Blvd","subText":"4 min · 1.6 mi · 1:12 PM ETA"}}
@@ -106,8 +124,7 @@ Each active frame replaces the previous presentation in its entirety. Field name
 - The Qt drive screen displays the available distance, road, summary and guidance artwork. Selecting P shows trip and session statistics. [Dashboard examples](../../ex30-companion-runner/docs/navigation_display.md)
 - Read the presentation on the Pi with `shared.navigation_display()`. It returns `None` when inactive. Otherwise `.as_dict()` returns a detached copy of the notification. Pi bridge JSONL, diagnostics and drive CSV exclude the notification.
 
-
-To rerun the local protocol tests, run `python3 -m pytest tests/test_aaos_bridge.py` from `ex30-companion-runner` and `./gradlew :app:testDebugUnitTest` from `ex30-companion-aaos`. With an AAOS emulator connected, `./gradlew :app:connectedDebugAndroidTest` also exercises Android notification text, accessibility labels and bitmap capture. The receiver tests use real TCP sockets, compare text and image bytes and check the receiver logs and drive CSV for notification content.
+Run `python3 -m pytest tests/test_aaos_bridge.py tests/test_battery_bridge.py tests/test_ble_battery.py` from `ex30-companion-runner` and `./gradlew :app:testDebugUnitTest` from `ex30-companion-aaos`. With an AAOS emulator connected, `./gradlew :app:connectedDebugAndroidTest` also exercises Android notification text, accessibility labels and bitmap capture. The receiver tests use real TCP sockets, compare text and image bytes and check the receiver logs and drive CSV for notification content.
 
 ### `goodbye` — clean disconnect (best effort)
 
@@ -121,34 +138,17 @@ The sender uses `app_destroyed`, `parked_ignition_ACC`, `parked_ignition_OFF`, `
 
 ## Parked mode
 
-The bridge goes quiet when the driver leaves, so the app never holds WiFi
-or CPU awake for a locked car — and so the Pi's OBD polling (which the Pi
-stops on the same signal) can't keep the vehicle network awake.
+On the tested EX30, unlocking produced ignition `ON` and locking produced `ACC` before the head unit suspended. Companion parks the bridge on `ACC`, `OFF`, `LOCK` or screen-off. A connected charge port takes precedence and keeps the bridge active while the head unit allows it.
 
-EX30 retail VHAL ignition semantics: `ON` = car unlocked/opened, `ACC` = car locked but the
-vehicle network still awake, `OFF`/`LOCK` = never delivered before the
-head unit suspends. So ACC is the "driver left" edge.
+On entering parked mode, Companion allows a final ignition update, attempts `goodbye`, closes TCP and releases its Wi-Fi request. For a screen-off transition it first attempts a synthetic `ignition_state: "OFF"` on telemetry sockets. Only ignition and charge-port subscriptions remain. Transient readings and optional energy samples are cleared.
 
-Enter parked when ignition ∈ {ACC, OFF, LOCK}, or — backup, VHAL-glitch
-insurance — when the head-unit display turns off with no ignition change
-(in that case the app first synthesizes a `state` frame with
-`ignition_state: "OFF"` so the Pi still gets an explicit signal).
-Exception: while `charge_port_connected` is true the bridge stays up so
-the Pi can render the charging screen.
-
-On entering parked, in order: flush the final ignition `state` frame,
-send `goodbye` with a `parked_*` reason, close the socket, release the
-WiFi network request, and unsubscribe every VHAL property except
-IGNITION_STATE and EV_CHARGE_PORT_CONNECTED.
-
-Ignition ON/START, screen on, or charge-port connection can wake the bridge.
-On wake the bridge requests Wi-Fi and resumes monitoring the configured route. Once the receiver accepts a connection, the bridge sends `hello` and a fresh snapshot.
+Once awake, Companion resumes the selected transports. A new telemetry socket starts with `hello` and a fresh snapshot.
 
 ---
 
 ## Field map
 
-Companion discovers each property's configuration on the running head unit. Three energy properties are optional extensions to schema 1. Older senders omit them and an older receiver can ignore them. [Vehicle properties](../docs/properties.md)
+Companion discovers each property's configuration on the running head unit. Four optional energy fields extend the original 13. Charge state travels separately in `trip`. [Vehicle properties](../docs/properties.md)
 
 The `_aaos` suffix is appended to fields where OBD2 is also a source on the Pi
 side, so the Pi can keep both streams distinct and the UI can show divergence
@@ -158,27 +158,23 @@ if it occurs. Fields without an OBD2 counterpart use the bare name.
 |---|---|---|---|
 | `PERF_VEHICLE_SPEED` | `speed_aaos` | float | m/s, signed (negative = reverse) |
 | `PERF_VEHICLE_SPEED_DISPLAY` | `speed_display_aaos` | float | m/s, calibrated to dash speedo |
-| `EV_BATTERY_LEVEL` | `soc_aaos` | float | Wh; Pi converts to % using pack capacity |
-| `EV_BATTERY_INSTANTANEOUS_CHARGE_RATE` | `battery_power_mw` | float | mW, sign-flipped from VHAL: positive = charging/regen, negative = discharging |
+| `EV_BATTERY_LEVEL` | `soc_aaos` | float | remaining energy in Wh |
+| `EV_BATTERY_INSTANTANEOUS_CHARGE_RATE` | `battery_power_mw` | float | mW, inverted from the tested EX30 VHAL. Positive indicates charging or regen, negative indicates discharge |
 | `RANGE_REMAINING` | `range_m_aaos` | float | meters |
 | `CURRENT_GEAR` | `gear` | string | `P`, `R`, `N`, `D`, or `UNKNOWN` |
 | `GEAR_SELECTION` | `gear_selected` | string | `P`, `R`, `N`, `D`, or `UNKNOWN` |
 | `PARKING_BRAKE_ON` | `parking_brake` | bool | — |
 | `IGNITION_STATE` | `ignition_state` | string | `LOCK`, `OFF`, `ACC`, `ON`, `START`, `UNKNOWN` |
 | `EV_CURRENT_BATTERY_CAPACITY` | `current_pack_capacity_wh` | float or null | positive current usable capacity in Wh |
-| `EV_CHARGE_TIME_REMAINING` | `charge_time_remaining_s` | int or null | estimated seconds to the charge target while plugged in; zero means no estimate |
+| `EV_CHARGE_TIME_REMAINING` | `charge_time_remaining_s` | int or null | estimated seconds to the charge target while plugged in. Zero means no estimate |
 | `EV_CHARGE_PERCENT_LIMIT` | `charge_percent_limit_pct` | float or null | user-selected charge target, from 0 to 100 inclusive |
+| `EV_CHARGE_CURRENT_DRAW_LIMIT` | `charge_current_limit_a` | float or null | configured current limit, 0–200 A |
 | `EV_CHARGE_PORT_CONNECTED` | `charge_port_connected` | bool | — |
 | `ENV_OUTSIDE_TEMPERATURE` | `ambient_temp_aaos` | float | °C |
 | `NIGHT_MODE` | `night_mode` | bool | — |
-| `INFO_EV_BATTERY_CAPACITY` | `pack_capacity_wh` | float | Wh, **STATIC** — sent in the first `state` after each connect, never resent unless the head unit reboots into a different car |
+| `INFO_EV_BATTERY_CAPACITY` | `pack_capacity_wh` | float | nominal Wh, included in full snapshots when available |
 
-Enums come over the wire as strings (the AOSP enum constant name without
-prefix), not the int. Easier to debug, no version drift if AOSP renumbers.
-`UNKNOWN` covers any int value the AAOS build emits that the app doesn't have
-a name for (forward-compatible — Pi doesn't crash on a future enum addition).
-
-`soc_aaos` carries the remaining energy in Wh. The sender retains `pack_capacity_wh` as the nominal capacity, sampled from the static property and included after each connect. For a head unit exposing current usable capacity, the Pi divides the remaining energy by `current_pack_capacity_wh`. It falls back to the nominal capacity when usable capacity is unavailable.
+Gear and ignition use string names. Unrecognized values map to `UNKNOWN`. The speedometer uses only `speed_display_aaos`. The Pi calculates AAOS charge percentage from `soc_aaos` in Wh divided by usable capacity, then nominal capacity or its configured fallback. [Charge and consumption calculations](../../ex30-companion-runner/docs/pid_map.md#independent-charge-and-consumption-choices)
 
 Charge duration and the user's configured charge target are independent. A sender can report either. The sender publishes a positive duration once the port is connected and withdraws it on unplug. A valid zero charge target is distinct from an unavailable target. The Pi clears session data on disconnect, and the sender stages the latest readings again after each handshake.
 
@@ -186,23 +182,11 @@ Charge duration and the user's configured charge target are independent. A sende
 
 ## Pi receiver responsibilities
 
-- Bind TCP server on `0.0.0.0:7878`.
-- One connection at a time; on new connect, drop old.
-- Per-line JSON parse; bad lines dropped with `WARNING` log.
-- Dispatch supported frame types. Apply allowlisted vehicle fields from the `state.fields` object. Validate the navigation source, active flag and notification fields before publishing a navigation update.
-- Write accepted vehicle telemetry and connection events to
-  `logs/aaos_bridge_YYYYMMDD.jsonl`. Keep navigation entirely in memory.
-- `state.fields` → `SharedVehicleData.update(**fields)`. The Pi side is
-  responsible for mapping the wire field names onto its internal schema; this
-  protocol does not require Pi-side suffix stripping.
-- Set `vehicle_data.aaos_stale = True` after 15 seconds without a vehicle telemetry or connection frame. The navigation timeout runs independently.
+The receiver validates vehicle fields against the [shared schema](../../ex30-companion-runner/aaos_bridge/telemetry.py) and publishes readings, validity and source together. It logs accepted TCP telemetry and connection events to `logs/aaos_bridge_YYYYMMDD.jsonl`, omitting `trip` and navigation. The separate optional [battery diagnostics](../../ex30-companion-runner/docs/pid_map.md#trip-diagnostics) include the counter and charge state.
 
 ## Pi-side wall-clock sync (informative)
 
-The Pi has no RTC battery and is offline outside the car, so it relies on
-frame `ts` (epoch ms, `System.currentTimeMillis` on the sender) to discipline
-its own system clock. The sender doesn't need to do anything special — just
-keep emitting wall-clock `ts` in every frame. The receiver uses the timestamps from vehicle and connection frames for clock sync. [Pi clock implementation](../../ex30-companion-runner/docs/aaos_bridge.md#wall-clock-sync)
+The Pi uses the wall-clock `ts` in accepted TCP vehicle and connection frames to correct its clock. Navigation and BLE snapshots do not supply clock updates. [Pi clock implementation](../../ex30-companion-runner/docs/aaos_bridge.md#wall-clock-sync)
 
 ## Security notes
 
@@ -210,14 +194,4 @@ The bridge uses **plain TCP** over the user's local Wi-Fi network. With Nav
 enabled, this connection also carries road names, ETA and notification images.
 Set your own Pi access-point passphrase during installation.
 
-Implemented:
-
-- App-side host validation: the app refuses to connect to anything that
-  isn't a private-range (RFC1918) or loopback address — checked in
-  `BridgeClient` before every connect (see `docs/safety_warranty.md`).
-
-Deferred until a future release:
-
-- TLS with cert pinning. Cert is generated on the Pi at first boot, fingerprint
-  shown on the Pi's display, user enters it once in the AAOS app's pairing screen.
-- Replay protection: monotonic `ts` enforced on receiver.
+Companion resolves the host on the selected route and accepts only site-local or loopback addresses. TCP has no TLS or replay protection. The [BLE link](../../ex30-companion-runner/docs/battery_ble.md#wire-format) authenticates each exchange.

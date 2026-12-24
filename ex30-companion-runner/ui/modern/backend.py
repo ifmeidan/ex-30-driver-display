@@ -69,8 +69,11 @@ _FIELDS = [
     ("socPct",       float, 0.0),
     ("socAvailable",   bool, False),
     ("socUsesBms", bool, False),
+    ("socFallback", bool, False),
     ("consumptionUsesBms", bool, False),
     ("consumptionPartial", bool, False),
+    ("consumptionFallback", bool, False),
+    ("preciseDistance", bool, False),
     ("bmsTrackedKm", float, -1.0),
     ("batteryTemp",  float, 0.0),
     ("batteryTempAvailable", bool, False),
@@ -199,31 +202,40 @@ class VehicleModel(_build_base()):
         obd = self._conn.obd() if self._conn else "idle"
         fresh_odo = (d.odometer_known and d.odometer_at is not None
                      and 0 <= now - d.odometer_at <= TEMPERATURE_MAX_AGE_S)
-        bms = d.bms_energy
-        if (obd != "connected" or not fresh_odo
-                or (bms is not None and not 0 <= now - bms.at <= BMS_MAX_GAP_S)):
-            bms = None
-        use_bms_soc = (d.soc_source == "bms" and obd == "connected"
-                       and d.hv_soc_at is not None and 0 <= now - d.hv_soc_at <= BMS_MAX_GAP_S)
+        fresh_bms = (obd == "connected" and d.hv_soc_at is not None
+                     and 0 <= now - d.hv_soc_at <= BMS_MAX_GAP_S and 0 <= d.hv_soc <= 100)
+        use_bms_soc = d.soc_source == "bms" and fresh_bms
         soc = d.hv_soc if use_bms_soc else d.soc
         # A held gauge can outlive a TCP session. Never use that held value
         # for trip accounting or as a fallback from BMS. Local simulations
         # populate only the canonical percentage, without a nominal basis.
         fresh_aaos_soc = (d.soc_known and not d.aaos_stale
                           and (d.soc_aaos is not None or d.nominal_soc_pct is None))
-        soc_available = use_bms_soc or (fresh_aaos_soc if d.soc_source == "bms" else d.soc_known)
+        soc_available = use_bms_soc or fresh_aaos_soc
 
         trip = self._trip.update(
             odometer=d.odometer,
             soc=d.nominal_soc_pct if d.nominal_soc_pct is not None else d.soc,
             regen_kwh=d.regen_kwh,
-            is_charging=d.is_charging,
+            driving=(d.gear_known and d.gear in ("D", "R", "N")
+                     and d.speed_known and abs(d.speed_aaos) > .5),
+            charge_port_connected=d.charge_port_connected,
+            charge_state=d.charge_state,
+            charge_power_kw=d.charge_power_kw if d.charge_power_known else None,
             range_m_aaos=d.range_m_aaos,
             aaos_stale=d.aaos_stale,
             pack_capacity_wh=d.pack_capacity_wh,
             usable_capacity_wh=d.current_pack_capacity_wh,
             soc_available=fresh_aaos_soc,
-            bms_energy=bms,
+            aaos_energy_wh=d.soc_aaos,
+            bms_soc=d.hv_soc if fresh_bms else None,
+            bms_at=d.hv_soc_at,
+            nominal_pack_capacity_wh=d.nominal_pack_capacity_wh,
+            distance_source=d.distance_source,
+            distance_epoch=d.distance_epoch,
+            distance_seq=d.distance_seq,
+            distance_mm=d.distance_mm,
+            distance_gaps=d.distance_gaps,
             consumption_source=d.consumption_source,
             odometer_available=fresh_odo,
         )
@@ -249,6 +261,7 @@ class VehicleModel(_build_base()):
         self._set("socAvailable", soc_available)
         self._set("socPct", float(soc))
         self._set("socUsesBms", use_bms_soc)
+        self._set("socFallback", d.soc_source == "bms" and not use_bms_soc and fresh_aaos_soc)
         fresh_battery = d.battery_temp_at is not None and now - d.battery_temp_at <= TEMPERATURE_MAX_AGE_S
         self._set("batteryTempAvailable", fresh_battery and obd == "connected")
         self._set("ambientTempAvailable", d.ambient_temp_known and (obd == "connected" or not d.aaos_stale))
@@ -272,8 +285,10 @@ class VehicleModel(_build_base()):
         if len(old) != len(history) or (history and old and old[-1] != list(history[-1])):
             self._set("chargeHistory", [[float(s), float(k)] for s, k in history])
 
-        self._set("consumedKwh", bms.consumed_kwh if trip.uses_bms else float(d.consumed_kwh))
-        self._set("regenKwh", bms.recovered_kwh if trip.uses_bms else float(d.regen_kwh))
+        self._set("consumedKwh", float(d.consumed_kwh))
+        self._set("regenKwh", float(d.regen_kwh))
+        self._set("preciseDistance", trip.diagnostics["distance_active"] == "precise")
+        self._set("consumptionFallback", d.consumption_source == "bms" and not trip.uses_bms and fresh_aaos_soc)
         self._set("consumptionUsesBms", trip.uses_bms)
         self._set("consumptionPartial", trip.partial)
         self._set("bmsTrackedKm", trip.bms_km if trip.bms_km is not None else -1.0)
@@ -290,6 +305,7 @@ class VehicleModel(_build_base()):
             "bms_kwh_per_100km": trip.bms_efficiency,
             "bms_km": trip.bms_km,
             "partial": trip.partial,
+            **trip.diagnostics,
         }
         if d.display_metrics != metrics:
             self._shared.update(display_metrics=metrics)

@@ -19,10 +19,18 @@ object BridgeSettings {
     private const val KEY_HOST = "pi_host"
     private const val KEY_SSID = "pi_ssid"
     private const val KEY_PASSPHRASE = "pi_wpa2_encrypted"
+    private const val KEY_CAR_SAVE = "pi_last_car_save"
+    internal fun lastCarSave(context: Context): WifiSaveResult? {
+        val result = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CAR_SAVE, null)
+        return WifiSaveResult.entries.firstOrNull { it.name == result }
+    }
+    internal fun recordCarSave(context: Context, result: WifiSaveResult?) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_CAR_SAVE, result?.name).apply()
+    }
     // A new password for the same SSID must invalidate an outstanding Android request.
     @Volatile var profileRevision = 0L
         private set
-    // Keep the system save/permission UI separate from automatic Pi consent.
+    // Do not overlap the system save/permission UI with a manual picker.
     // The lease lives only in this process and self-expires if an OEM never returns.
     @Volatile private var setupUntil = 0L
     internal fun beginWifiSetup(): Long {
@@ -100,8 +108,10 @@ object BridgeSettings {
         }
         val name = ssid.ifEmpty { null }
         val address = host.trim().ifEmpty { null }
+        val changed = previous[KEY_SSID] != name || previous[KEY_PASSPHRASE] != encrypted
         try {
             val written = prefs.edit()
+                .apply { if (changed) remove(KEY_CAR_SAVE) }
                 .putString(KEY_HOST, address)
                 .putString(KEY_SSID, name)
                 .putString(KEY_PASSPHRASE, encrypted)
@@ -112,15 +122,15 @@ object BridgeSettings {
                 readBack?.passphrase == expectedPassword)
         } catch (failure: Exception) {
             // Even an unsuccessful commit may have updated the in-memory map.
-            // Restore only these three keys, preserving transport and BLE changes.
+            // Restore only Wi-Fi keys, preserving transport and BLE changes.
             val editor = prefs.edit()
-            for (key in listOf(KEY_HOST, KEY_SSID, KEY_PASSPHRASE)) {
+            for (key in listOf(KEY_HOST, KEY_SSID, KEY_PASSPHRASE, KEY_CAR_SAVE)) {
                 editor.putString(key, previous[key] as? String)
             }
             editor.apply()
             throw failure
         }
-        if (previous[KEY_SSID] != name || previous[KEY_PASSPHRASE] != encrypted) profileRevision++
+        if (changed) profileRevision++
     }
 
     @WorkerThread
@@ -175,7 +185,11 @@ object BridgeSettings {
     fun socSource(context: Context) = source(context, KEY_SOC_SOURCE)
     fun consumptionSource(context: Context) = source(context, KEY_CONSUMPTION_SOURCE)
 
-    fun setDisplayOptions(context: Context, network: NetworkMode, socSource: String, consumptionSource: String) {
+    fun preciseDistance(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("precise_distance", false)
+
+    fun setDisplayOptions(context: Context, network: NetworkMode, socSource: String, consumptionSource: String,
+                          precise: Boolean = preciseDistance(context)) {
         require(!network.usesBle || hasBleKey(context))
         require(socSource == "aaos" || socSource == "bms")
         require(consumptionSource == "aaos" || consumptionSource == "bms")
@@ -183,6 +197,7 @@ object BridgeSettings {
             .putString(KEY_NETWORK, network.wireName)
             .putString(KEY_SOC_SOURCE, socSource)
             .putString(KEY_CONSUMPTION_SOURCE, consumptionSource)
+            .putBoolean("precise_distance", precise)
             .remove("ble_only")
             .apply()
     }

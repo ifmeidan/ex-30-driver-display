@@ -17,6 +17,7 @@ object PropertyCatalog {
     )
 
     // Stable VHAL IDs; some supported head units predate these Car SDK constants.
+    const val EV_CHARGE_STATE = 0x11400f41
     const val EV_CHARGE_PERCENT_LIMIT = 0x11600f40
     const val EV_CHARGE_TIME_REMAINING = 0x11400f43
     const val EV_CURRENT_BATTERY_CAPACITY = 0x1160030d
@@ -43,6 +44,7 @@ object PropertyCatalog {
 
         // --- Dangerous tier -----------------------------------------------
         Entry(VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE, Car.PERMISSION_ENERGY),
+        Entry(EV_CHARGE_STATE, Car.PERMISSION_ENERGY),
         Entry(VehiclePropertyIds.EV_BATTERY_LEVEL, Car.PERMISSION_ENERGY),
         Entry(VehiclePropertyIds.PERF_VEHICLE_SPEED, Car.PERMISSION_SPEED),
         Entry(VehiclePropertyIds.PERF_VEHICLE_SPEED_DISPLAY, Car.PERMISSION_SPEED),

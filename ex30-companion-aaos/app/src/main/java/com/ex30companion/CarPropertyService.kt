@@ -49,7 +49,7 @@ class CarPropertyService(private val context: Context) {
             if (entry.propertyId in KEEP_WHILE_PARKED) continue
             if (nowParked) {
                 try { mgr.unregisterCallback(callback, entry.propertyId) } catch (_: Throwable) {}
-                if (entry.propertyId in PropertyCatalog.optionalEnergyFields) {
+                if (entry.propertyId in PropertyCatalog.optionalEnergyFields || entry.propertyId in TRANSIENT_FIELDS) {
                     VehicleStateRepository.updateFromVehicle(entry.propertyId, null)
                 }
             } else {
@@ -73,6 +73,7 @@ class CarPropertyService(private val context: Context) {
         car = null
         manager = null
         waitingForPermission.clear()
+        TRANSIENT_FIELDS.forEach { VehicleStateRepository.updateFromVehicle(it, null) }
         VehicleStateRepository.updateFromVehicle(android.car.VehiclePropertyIds.EV_CHARGE_PORT_CONNECTED, null)
         PropertyCatalog.optionalEnergyFields.keys.forEach { VehicleStateRepository.updateFromVehicle(it, null) }
     }
@@ -129,7 +130,7 @@ class CarPropertyService(private val context: Context) {
         override fun onChangeEvent(value: CarPropertyValue<*>) {
             if (manager == null || (parked && value.propertyId !in KEEP_WHILE_PARKED)) return
             val sample = if (value.status == CarPropertyValue.STATUS_AVAILABLE) value.value else null
-            VehicleStateRepository.updateFromVehicle(value.propertyId, sample)
+            VehicleStateRepository.updateFromVehicle(value.propertyId, sample, value.timestamp)
         }
 
         override fun onErrorEvent(propId: Int, zone: Int) {
@@ -139,6 +140,16 @@ class CarPropertyService(private val context: Context) {
     }
 
     companion object {
+        private val TRANSIENT_FIELDS = setOf(
+            android.car.VehiclePropertyIds.PERF_VEHICLE_SPEED,
+            android.car.VehiclePropertyIds.PERF_VEHICLE_SPEED_DISPLAY,
+            android.car.VehiclePropertyIds.CURRENT_GEAR,
+            android.car.VehiclePropertyIds.GEAR_SELECTION,
+            android.car.VehiclePropertyIds.RANGE_REMAINING,
+            android.car.VehiclePropertyIds.EV_BATTERY_LEVEL,
+            android.car.VehiclePropertyIds.EV_BATTERY_INSTANTANEOUS_CHARGE_RATE,
+            PropertyCatalog.EV_CHARGE_STATE,
+        )
         // Subscriptions that survive parked mode: the exit conditions.
         private val KEEP_WHILE_PARKED = setOf(
             android.car.VehiclePropertyIds.IGNITION_STATE,

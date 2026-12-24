@@ -349,6 +349,7 @@ def reconnect():
         print('First TCP hello after stale:', hello(stale))
         print('First BLE OK after stale:', when(next((t for t in good if t >= stale), None), stale))
     print('Pi clock only. Stale is a timeout, not reboot time. Socket close may be an old connection.')
+    print('A gap starts somewhere between reports. A successful window may include pre-loss samples.')
     print('BLE OK = writes + reads in one ~5s window. Logs cannot confirm UI delivery or current state.')
 
 
@@ -398,6 +399,8 @@ def snap(phase):
         print('AAOS', row.get('aaos', {}))
         if row.get('display'):
             print('DISPLAY', row['display'])
+        if 'dd01_km' in row:
+            print('DD01 km', row['dd01_km'], 'age ms', row.get('dd01_age_ms'))
         print('OBD', {k: v for k, v in row.get('values', {}).items() if isinstance(v, (int, float))})
         samples = [x for x in data if now - 60000 <= x['mono_ms'] <= now and 'read' in x]
         print('Last 60s OK', dict(collections.Counter(x['read'] for x in samples if x.get('ok'))))

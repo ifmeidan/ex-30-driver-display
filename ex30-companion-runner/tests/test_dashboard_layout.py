@@ -127,18 +127,65 @@ def test_temperature_levels_and_unknown_or_zero_readings(dashboard):
     assert not dash.property("heatElevated") and not view.model.batteryTempAvailable
 
 
-def test_only_a_confirmed_park_reading_replaces_the_navigation_panel(dashboard):
+def test_unknown_gear_does_not_switch_park_to_navigation(dashboard):
     view, root, data, _ = dashboard
     panel = root.findChild(QObject, "navigationPanel")
+    parked = root.findChild(QObject, "parkedTripPanel")
+    gears = next(c for c in visual_children(root) if c.property("activeIdx") is not None)
     data.update(aaos_stale=False, gear="P")
     view.model._tick()
-    assert not panel.isVisible()
+    assert not panel.isVisible() and parked.isVisible()
+    assert gears.property("activeIdx") == 0
     data.update(gear_known=False)
     view.model._tick()
-    assert view.model.gear == "P" and panel.isVisible()
-    data.update(gear="P")
+    assert view.model.gear == "P" and not panel.isVisible() and not parked.isVisible()
+    assert gears.property("activeIdx") == -1
+    data.update(gear="UNKNOWN")
     view.model._tick()
-    assert not panel.isVisible()
+    assert not panel.isVisible() and not parked.isVisible()
+    for gear in ("D", "N", "R"):
+        data.update(gear=gear)
+        view.model._tick()
+        assert panel.isVisible() and not parked.isVisible()
+    data.update(aaos_stale=True)
+    view.model._tick()
+    assert not panel.isVisible() and not parked.isVisible()
+    assert gears.property("activeIdx") == -1
+
+
+def test_repeated_ble_wifi_handoffs_keep_park_panel_speed_and_range(dashboard, tmp_path):
+    import json
+    import socket
+    from aaos_bridge.receiver import AaosBridgeReceiver
+
+    view, root, data, _ = dashboard
+    bridge = AaosBridgeReceiver(data, log_dir=str(tmp_path))
+    panel = root.findChild(QObject, "navigationPanel")
+    parked = root.findChild(QObject, "parkedTripPanel")
+    sample = {"gear": "P", "speed_display_aaos": 0, "range_m_aaos": 118000}
+
+    def check():
+        view.model._tick()
+        assert view.model.gearAvailable and view.model.gear == "P"
+        assert view.model.speedAvailable and view.model.speed == 0
+        assert view.model.rangeKm == 118
+        assert parked.isVisible() and not panel.isVisible()
+
+    for _ in range(3):
+        bridge.receive_ble(sample)
+        check()
+        with socket.socket() as tcp:
+            bridge._activate_connection(tcp, "local")
+            bridge._process_line(b'{"type":"hello","schema_version":1}', conn=tcp)
+            check()
+            bridge._process_line(json.dumps({"type": "state", "full": True,
+                                             "fields": sample}).encode(), conn=tcp)
+            check()
+            bridge._process_line(b'{"type":"goodbye"}', conn=tcp)
+            check()
+    bridge.receive_ble(dict(sample, gear="D"))
+    view.model._tick()
+    assert not parked.isVisible() and panel.isVisible()
 
 
 def test_drive_clears_passive_maps_labels_and_park_keeps_trip_totals(dashboard):

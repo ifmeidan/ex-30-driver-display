@@ -6,6 +6,13 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
+### Companion 1.0.17 (build 39) · internal candidate
+
+- Monitor the saved Wi-Fi route silently at startup and on disconnect. Keep automatic scans at 30 seconds and then every 45 seconds when permitted. Reserve the Android device picker for **Connect now** in parked settings.
+- Transfer display ownership from BLE with the first valid Wi-Fi snapshot. Keep navigation on its own Wi-Fi path. Show current battery readings in parked car-host templates, with light and dark setup screens and live Pi source feedback.
+- Calculate BMS trip energy from DID 4801 charge change and the first real AAOS nominal capacity of the period. Keep the AAOS remaining Wh estimate separate. Persist both across restarts. Detect sustained charging separately from plug presence and label uncertain or partial periods in local diagnostics.
+- Add optional precise distance from timestamped raw AAOS speed with DD01 calibration. The odometer and AAOS estimates remain the defaults. Older peers retain their v1 packets. [Field checks and limitations](TEST-39-TR.md)
+
 ### Companion 1.0.16 (build 38) · internal candidate
 
 - Request the saved Pi network on startup and link loss. While disconnected, schedule an app scan at 30 seconds and every 45 seconds after that, subject to Android throttling. Keep the current request alive during scans.

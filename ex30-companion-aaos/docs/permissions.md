@@ -51,16 +51,15 @@ constants used in `properties.md`; the snippet mirrors the app's actual
 | `CAR_EXTERIOR_ENVIRONMENT` | Normal | install | outside temp, night mode |
 | `CAR_ENERGY_PORTS` | Normal | install | charge-port connection |
 | `CAR_INFO` | Normal | install | battery pack capacity |
-| `CAR_ENERGY` | Dangerous | runtime | remaining energy, current usable capacity, charge rate, range, charge target and time remaining |
+| `CAR_ENERGY` | Dangerous | runtime | remaining energy, current usable capacity, charge rate and state, range, charge target and time remaining |
 | `CAR_SPEED` | Dangerous | runtime | speed (raw + display-calibrated) |
 
 ## Wi-Fi setup and SSID access
 
-During setup the driver saves the named network in Android. The system can
-then auto-join it on subsequent drives. The awake bridge monitors Wi-Fi and
-checks the joined SSID and security type before using a named profile. Once
-Wi-Fi is available, it automatically retries the receiver connection as needed.
-Android may show a network selection dialog during reconnection.
+**Save profile** stores Companion's receiver settings. **Add to car Wi-Fi**
+also asks Android to save a network. The last Android result, the profile
+and the current Pi connection are displayed separately. Android decides
+when to auto-join a saved network.
 
 Android classifies the SSID as location-sensitive. A named profile requires
 device Location and precise location access, including background access for
@@ -72,27 +71,20 @@ Android handles the scan results and selects a saved network to join.
 Host-only setups use the Wi-Fi selected by the driver and need no location
 grant. If the radio is off, the driver can enable it in car settings.
 
-### Reconnection and local diagnostics (build 38)
+### Reconnection and local diagnostics (build 39)
 
-The foreground service holds a generic Wi-Fi request without an internet
-requirement. A named profile also gets one targeted local request when
-the service wakes or the route drops. The first check gives the observer
-250 ms to report an existing route. It can use the saved SSID and security
-settings before the first scan. A fresh match adds its access point address
-to the request. A verified AP can be reused in memory. An unfamiliar target
-waits for Park and an active screen. The app defers new picker requests
-while the system Wi-Fi setup flow is active.
+When required, the awake service immediately holds a generic Wi-Fi request
+without an internet requirement and observes available routes. A named profile
+requires an SSID and security match. The first scheduled scan is due at 30
+seconds, then every 45 seconds while disconnected. Android can throttle or
+reject scans. System scan results also trigger route checks. The receiver
+connection retries directly on a verified Wi-Fi network.
 
-The first scheduled scan is due at 30 seconds, then every 45 seconds while
-disconnected. Android can throttle or reject a scan. The app listens for
-system scans as well. A scan never replaces a pending selection or an
-active request. After an unavailable request, retries wait 10, 20 and then
-45 seconds. A new AP match can bring the next attempt forward after a
-10-second minimum wait. Android may ask again for consent. Each request
-has 90 seconds for selection and association. After the requested network
-becomes available, allow 10 seconds to verify its route. A matching route
-can carry TCP traffic even if Android never validates internet access.
-An unrelated or failed request does not revoke a working route.
+Only **Connect now** in visible settings while parked can open a targeted
+local-only request. The manual request has a 90-second timeout. An unavailable
+result does not identify the user's choice. No scan, background retry, wake
+or diagnostics refresh initiates another selection dialog. The system may
+list the temporary connection separately from its saved profile.
 
 Wi-Fi and BLE diagnostics retain the latest 240 events locally. Events
 separate the Companion profile write and read-back, vehicle save result,
@@ -100,6 +92,11 @@ Android association, internet validation and local TCP hello. An empty
 save result leaves persistence unconfirmed. On Android 14 and above a
 local-only failure callback can give an additional reason. Neither network
 names, addresses, credentials nor vehicle measurements enter this timeline.
+
+The optional internal distance check keeps up to 18,000 timestamped raw
+speed samples in RAM after **Start**. It shows aggregate distance, gap count
+and the longest interval. **Stop and delete** or process exit clears it.
+The check does not add the samples to the persistent event log.
 
 The two times at the top refer to the first TCP hello and the first
 authenticated BLE exchange after the same service startup or wake.

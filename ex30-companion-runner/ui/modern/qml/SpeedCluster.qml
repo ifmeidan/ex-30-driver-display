@@ -48,7 +48,7 @@ Item {
         height: 56
 
         readonly property var order: ["P", "R", "N", "D"]
-        readonly property int activeIdx: order.indexOf(vehicle.gear)
+        readonly property int activeIdx: vehicle.gearAvailable ? order.indexOf(vehicle.gear) : -1
 
         Row {
             id: gears

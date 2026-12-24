@@ -162,26 +162,38 @@ value per cycle and waits at least 0.5 seconds between extras.
 
 ### Independent charge and consumption choices
 
-The AAOS percentage uses the current usable capacity when available. Its
-trip baseline stays on the nominal basis to preserve existing trips. Choosing
-BMS charge changes the gauge only. If the BMS charge sample expires or OBD
-disconnects, the display can fall back to a live AAOS reading.
+Build 39 tracks AAOS and BMS consumption in parallel. Changing the charge gauge, average consumption or distance setting keeps the current trip. Both source selectors default to AAOS.
 
-The Pi maintains both consumption estimates simultaneously. AAOS uses
-the change in remaining energy since charging. BMS integrates voltage ×
-current with trapezoids, accounts for regeneration and skips intervals
-when plugged in. Voltage and current must arrive within 1.25 s of each
-other. Intervals across a missing pair or a gap longer than 6 s are
-excluded. For both sources, the estimate in kWh/100 km uses net kWh
-divided by the measured odometer distance, multiplied by 100. It needs at
-least 1 km. A BMS preference falls back to AAOS when power data expires.
+| Source | Main charge gauge | Energy used since charging |
+|---|---|---|
+| AAOS | Remaining Wh divided by usable capacity, with nominal capacity then the configured pack size as fallbacks | Starting Wh minus current Wh, divided by 1,000 for kWh. Older percentage baselines use the nominal scale. |
+| BMS | DID `4801` in percent | Starting minus current `4801` in percentage points, multiplied by the period’s first valid `INFO_EV_BATTERY_CAPACITY` in Wh and divided by 100,000 for kWh. |
 
-Each charge resets both baselines. If tracking starts partway through an
-existing trip or the odometer advances during a gap, the BMS calculation
-uses only the distance since tracking resumed. The parked panel labels
-that shorter interval. The persisted BMS totals survive a Pi restart at
-the same odometer. Changing the selected source does not reset tracking.
+BMS needs a connected OBD adapter and a valid charge sample at most six seconds old. Its energy estimate also needs the car’s nominal capacity and valid trip distance. Usable capacity and the configured default cannot supply that nominal reading. Each BMS selection falls back independently to live AAOS data. Unavailable values show a dash.
 
-When terminal diagnostics are enabled, the `display` object in
-`logs/battery_lab.jsonl` records requested and effective sources, displayed
-charge, `aaos_kwh_per_100km`, `bms_kwh_per_100km`, `bms_km` and `partial`.
+Average consumption is `100 × net kWh / tracked km` after at least 1 km. If BMS tracking begins late, its distance starts with its own baseline and the panel marks it partial. A 0.3 percentage point drop on a 66,000 Wh pack gives 0.198 kWh, or 19.8 kWh/100 km over 1 km. A net gain leaves the signed BMS result in diagnostics and displays zero energy used. AAOS needs positive consumption for an average. The projection to 10% requires positive consumption and AAOS energy above the reserve. The car supplies the range to empty.
+
+**Migration from build 38.** That build used integrated voltage and current for the BMS average. Build 39 retains the AAOS baseline, discards the old BMS integrals and starts a partial BMS interval on an existing trip. The Pi persists both baselines and distance tracking in `state/trip.json`. Session draw and regeneration remain separate power counters. Grid input is excluded from regeneration.
+
+### Charge periods
+
+- The charging screen follows the plug. A waiting plug alone preserves the trip. A reported charging state starts a new period. If the port reading is missing, charging or full can establish plug presence.
+- With unknown or unavailable charge state, a connected plug needs observed positive charging power and a rise since plug-in of at least 0.5% of pack energy or 0.05 BMS percentage points.
+- Pauses and top-ups at the same plug stay in one period. Full or unplug ends active charging. The tracker accepts delayed higher readings while stationary and waits for a new BMS sample after charging. Missing telemetry alone cannot signal unplug. Departure during a gap can leave the new baseline uncertain and partial.
+- After a data gap or restart, a rise of at least five percentage points in either source over at most 3 km can indicate a missed charge. The tracker marks that reset `inferred_charge` and `uncertain`. Continuous downhill regeneration preserves the period.
+
+### Distance and calibration
+
+**Odometer** is the default. Both modes need a valid, nondecreasing DD01 reading at most 60 seconds old. Without it, distance and averages wait. **Precise distance** uses the [AAOS cumulative counter](../../ex30-companion-aaos/pi_bridge/protocol.md#trip-and-speed-extensions) for both averages. The speedometer continues to use dash-calibrated speed.
+
+One counter history covers both transports. Duplicate and delayed samples add no distance. Missing packets can be covered by a later sample from the same uninterrupted counter. A missing counter falls back to DD01. A late start, changed epoch, speed gap or drift over 1.5 km restarts calibration and fills only the positive shortfall against DD01. The next consistent interval can resume precise tracking.
+
+The first odometer change anchors calibration. At subsequent changes at least 10 km apart, the Pi compares DD01 distance with raw integrated speed distance. If they differ by at most 1.5 km and measured distance is positive, the scale moves 25% toward their ratio (DD01 divided by measured distance). The scale applies to increments and leaves past totals and the vehicle odometer untouched. These settings still need road validation.
+
+### Trip diagnostics
+
+With `--battery-lab`, inspect `logs/battery_lab.jsonl` and its rotated `.1` file. The optional fields below depend on available samples.
+
+- `dd01_km` and `dd01_age_ms` describe the absolute odometer. `aaos` includes energy, capacity, charge state, raw speed, TCP-only `speed_ns` and counter values `epoch`, `seq`, `mm`, `gaps`.
+- In `display`, compare `soc_source`, `consumption_source` and `distance_source` with their `*_active` values. Check `aaos_kwh_per_100km`, `bms_kwh_per_100km`, `bms_nominal_wh`, `bms_delta_pct`, `bms_net_kwh`, `bms_km` and `bms_partial`.
+- For resets, check `period_id`, `period_reason`, `period_restored`, `charge_phase`, `charge_evidence` and `uncertain`. For calibration, compare `odo_km` and `precise_km` with `distance_reason`, `distance_gaps`, `distance_fill_km`, `distance_coverage_pct`, `distance_scale` and `distance_correction_km`.

@@ -50,6 +50,7 @@ import kotlin.concurrent.withLock
  */
 class BridgeClient(
     private val context: Context,
+    private val wifi: BridgeWifi,
     private val port: Int = 7878,
     private val appVersion: String = BuildConfig.VERSION_NAME,
     private val parkedState: kotlinx.coroutines.flow.StateFlow<ParkedModeMonitor.State>? = null,
@@ -69,7 +70,6 @@ class BridgeClient(
     private val socketRef = AtomicReference<Socket?>(null)
     private var started = false
     @Volatile private var lastTelemetrySentMs: Long = 0L
-    private val wifi = BridgeWifi(context, ::closeSocketQuietly)
 
     fun start(reconnect: Boolean) {
         val parked = parkedState?.value?.parked == true
@@ -95,12 +95,14 @@ class BridgeClient(
         scope.launch { observeParked(parked) }
     }
 
-    fun stop() {
+    fun stop(keepWifi: Boolean = false) {
         // Detach the last socket before releasing the request. The shutdown
         // writer owns it until the best-effort goodbye has been sent.
         val lastSocket = socketRef.getAndSet(null)
         scope.cancel()
-        if (started) wifi.stop()
+        if (started) {
+            if (keepWifi) wifi.changeSocketRole() else wifi.stop()
+        }
         if (lastSocket != null) {
             CoroutineScope(Dispatchers.IO).launch {
                 finishSocket(lastSocket, "app_destroyed")
@@ -193,7 +195,7 @@ class BridgeClient(
             delay(TICK_MS)
             val prefs = displayPrefsProvider()
             // A source selection must reach the Pi even when every VHAL field is unchanged.
-            vehicleFields.enqueueState(sendQueue, prefs.takeIf { it != sentPrefs })
+            vehicleFields.enqueueState(sendQueue, prefs.takeIf { it != sentPrefs }, BridgeSettings.preciseDistance(context))
             sentPrefs = prefs
         }
     }
@@ -317,11 +319,13 @@ class BridgeClient(
         // A fresh queue and baseline for each socket prevent an earlier connection's
         // buffered capacities or charge estimates from preceding the current snapshot.
         val sendQueue = Channel<String>(capacity = QUEUE_CAPACITY)
+        val fields = if (wifiTelemetry) PendingVehicleFields() else null
+        // Seed the first snapshot immediately, ahead of navigation art and heartbeat.
+        fields?.stageLatest(resendAll = true)
+        fields?.enqueueState(sendQueue, null, BridgeSettings.preciseDistance(context))
         val telemetry = launch {
             launch { runHeartbeat(sendQueue) }
-            if (wifiTelemetry) {
-                val fields = PendingVehicleFields()
-                fields.stageLatest(resendAll = true)
+            if (fields != null) {
                 launch { VehicleStateRepository.state.collect { fields.stageLatest() } }
                 runCoalescer(fields, sendQueue, helloPrefs)
             }
@@ -385,8 +389,11 @@ class BridgeClient(
 
     private suspend fun runWriter(socket: Socket, sendQueue: Channel<String>) = withContext(Dispatchers.IO) {
         val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
+        var firstState = wifiTelemetry
+        val startMs = SystemClock.elapsedRealtime()
         while (true) {
-            val navLine = navPublisher.pollLine()
+            val navLine = if (firstState && SystemClock.elapsedRealtime() - startMs < TICK_MS)
+                null else navPublisher.pollLine()
             if (navLine != null) {
                 if (socketRef.get() !== socket) return@withContext
                 writeLock.withLock {
@@ -412,6 +419,10 @@ class BridgeClient(
                 writer.flush()
             }
             lastTelemetrySentMs = SystemClock.elapsedRealtime()
+            if (firstState && (JSONObject(line).optJSONObject("fields")?.length() ?: 0) > 0) {
+                firstState = false
+                WifiDebugLog.record(context, "Pi TCP first vehicle data sent · ${lastTelemetrySentMs - startMs} ms from writer start")
+            }
         }
     }
 
@@ -443,7 +454,7 @@ class BridgeClient(
             writeLine(socket, goodbye.toString())
         }
 
-    private fun closeSocketQuietly() {
+    internal fun closeSocketQuietly() {
         val s = socketRef.getAndSet(null) ?: return
         try { s.close() } catch (_: Throwable) {}
     }
@@ -507,14 +518,20 @@ internal fun bridgeHello(appVersion: String, wifiTelemetry: Boolean, displayPref
     }.toString()
 
 /** A non-null selection is a change, including an explicit return to the AAOS defaults (zero). */
-internal suspend fun PendingVehicleFields.enqueueState(queue: Channel<String>, changedPrefs: Int?) {
-    enqueueBatch(queue, force = changedPrefs != null) { fields ->
-        JSONObject().apply {
-            put("type", "state")
-            put("ts", System.currentTimeMillis())
-            put("src", "aaos")
-            put("fields", JSONObject(fields))
-            if (changedPrefs != null) put("display_prefs", changedPrefs)
-        }.toString()
+internal suspend fun PendingVehicleFields.enqueueState(
+    queue: Channel<String>, changedPrefs: Int?, precise: Boolean = false,
+) {
+    val batch = takeState(precise, changedPrefs != null) ?: return
+    val frame = JSONObject().apply {
+        put("type", "state")
+        put("ts", System.currentTimeMillis())
+        put("src", "aaos")
+        put("fields", JSONObject(batch.fields))
+        if (batch.full) put("full", true)
+        if (batch.speedNs > 0 && "speed_aaos" in batch.fields) put("speed_ns", batch.speedNs)
+        // Top-level extensions are ignored by v1 TCP receivers.
+        put("trip", batch.trip.encode())
+        if (changedPrefs != null) put("display_prefs", changedPrefs)
     }
+    queue.send(frame.toString())
 }

@@ -2,7 +2,9 @@ package com.ex30companion
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
@@ -11,6 +13,7 @@ import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSuggestion
 import android.os.Bundle
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.view.View
@@ -41,12 +44,20 @@ class MainActivity : AppCompatActivity() {
     private val listenerAccessObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = renderNavStatus()
     }
-    private enum class WifiSetup { CONNECT, ADD }
-    private var pendingWifiSetup = WifiSetup.CONNECT
+    private enum class WifiSetup { PROFILE, ADD }
+    private var pendingWifiSetup = WifiSetup.PROFILE
     private var wifiSetupLease = 0L
     private class WifiEditor(val dialog: AlertDialog, val fields: DialogBridgeWifiBinding)
     private var wifiEditor: WifiEditor? = null
     private var wifiDiagnostics: AlertDialog? = null
+    private var wifiBound = false
+    private var wifiControls: BridgeService.WifiControls? = null
+    private val wifiConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, service: IBinder) {
+            wifiControls = service as? BridgeService.WifiControls
+        }
+        override fun onServiceDisconnected(name: ComponentName) { wifiControls = null }
+    }
 
     private val wifiSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         wifiEvent("Returned from car Wi-Fi settings")
@@ -69,18 +80,12 @@ class MainActivity : AppCompatActivity() {
             // Malformed OEM extras must not crash setup or be recorded as success.
             WifiSaveResult.UNEXPECTED
         }
+        BridgeSettings.recordCarSave(this, outcome)
+        renderWifiProfile()
         val joined = alreadyOnNetwork(BridgeSettings.ssid(this))
         wifiEvent("Car Wi-Fi save · ${outcome.diagnostic} · joined=$joined")
-        when (outcome) {
-            WifiSaveResult.SAVED, WifiSaveResult.ALREADY_EXISTS -> if (!joined) {
-                joinInCarSettings()
-                return@registerForActivityResult
-            }
-            WifiSaveResult.FAILED -> Toast.makeText(this, R.string.wifi_system_save_failed, Toast.LENGTH_LONG).show()
-            WifiSaveResult.MISSING, WifiSaveResult.UNEXPECTED -> if (!joined) {
-                Toast.makeText(this, R.string.wifi_join_manually, Toast.LENGTH_LONG).show()
-            }
-            WifiSaveResult.CANCELED -> Unit
+        if (outcome == WifiSaveResult.FAILED) {
+            Toast.makeText(this, R.string.wifi_system_save_failed, Toast.LENGTH_LONG).show()
         }
         finishWifiSetup()
     }
@@ -108,16 +113,30 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingWifiSetup = savedInstanceState?.getString("pendingWifiSetup")?.let(WifiSetup::valueOf) ?: WifiSetup.CONNECT
+        // Older builds called the local profile action CONNECT. Restore it silently.
+        pendingWifiSetup = if (savedInstanceState?.getString("pendingWifiSetup") == WifiSetup.ADD.name)
+            WifiSetup.ADD else WifiSetup.PROFILE
         wifiSetupLease = savedInstanceState?.getLong("wifiSetupLease") ?: 0L
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.root.keepClearOfSystemBars()
         binding.back.setOnClickListener { finish() }
-        binding.openBattery.setOnClickListener {
-            startActivity(Intent(this, BatteryActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
-        }
         binding.wifiSetup.setOnClickListener { editWifi() }
+        binding.wifiConnectNow.setOnClickListener {
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || !hasWindowFocus()) {
+                return@setOnClickListener
+            }
+            if (!BridgeWifi.inPark(VehicleStateRepository.state.value)) {
+                Toast.makeText(this, R.string.wifi_park_needed, Toast.LENGTH_LONG).show()
+            } else if (wifiControls?.connectNow() != true) {
+                Toast.makeText(this, R.string.wifi_manual_unavailable, Toast.LENGTH_LONG).show()
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                BridgeWifi.status.collect { renderWifiProfile() }
+            }
+        }
         bindDisplayOptions()
         if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) {
             val button = layoutInflater.inflate(R.layout.wifi_diagnostics_button, binding.setupItems, false)
@@ -168,13 +187,42 @@ class MainActivity : AppCompatActivity() {
         binding.socBms.setOnClickListener { selectSources() }
         binding.avgAaos.setOnClickListener { selectSources() }
         binding.avgBms.setOnClickListener { selectSources() }
+        binding.distanceOdo.setOnClickListener { selectSources() }
+        binding.distancePrecise.setOnClickListener { selectSources() }
         supportFragmentManager.setFragmentResultListener(BleSetup.CHANGED, this) { _, _ -> renderOptions() }
         renderOptions()
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                BleSetup.state.collect { renderBleStatus() }
+                launch { BleSetup.state.collect { renderBleStatus() } }
+                while (true) {
+                    val data = BatteryFeed.current()
+                    binding.linkStatus.text = if (data == null || data.fields.isEmpty()) getString(BatteryFeed.waitingLabel())
+                        else getString(R.string.battery_received, data.source, data.ageMs / 1000L)
+                    val active = data?.active
+                    binding.activeSummary.isVisible = active != null
+                    if (active != null) binding.activeSummary.text = activeSummary(active)
+                    binding.distanceNote.setText(if (binding.distancePrecise.isChecked &&
+                        data != null && !data.tripSupported) R.string.legacy_distance else R.string.distance_help)
+                    kotlinx.coroutines.delay(1000)
+                }
             }
         }
+    }
+
+    private fun activeSummary(sources: ActiveSources): String {
+        fun source(code: Int, prefersBms: Boolean) = when (code) {
+            1 -> if (prefersBms) getString(R.string.aaos_fallback) else "AAOS"
+            2 -> "BMS"
+            else -> "—"
+        }
+        val channel = when (sources.channel) { 1 -> "Wi-Fi"; 2 -> "BLE"; else -> "—" }
+        val distance = when (sources.distance) {
+            1 -> getString(if (binding.distancePrecise.isChecked) R.string.odo_fallback else R.string.distance_odo)
+            2 -> getString(R.string.distance_precise)
+            else -> "—"
+        }
+        return getString(R.string.pi_active, channel, source(sources.soc, binding.socBms.isChecked),
+            source(sources.average, binding.avgBms.isChecked), distance)
     }
 
     private fun chooseNetwork(network: NetworkMode) {
@@ -199,7 +247,7 @@ class MainActivity : AppCompatActivity() {
         }
         val soc = if (binding.socBms.isChecked) "bms" else "aaos"
         val consumption = if (binding.avgBms.isChecked) "bms" else "aaos"
-        BridgeSettings.setDisplayOptions(this, mode, soc, consumption)
+        BridgeSettings.setDisplayOptions(this, mode, soc, consumption, binding.distancePrecise.isChecked)
         BridgeService.start(this)
     }
 
@@ -210,8 +258,10 @@ class MainActivity : AppCompatActivity() {
             NetworkMode.WIFI -> R.id.networkWifi
         })
         binding.socSource.check(if (BridgeSettings.socSource(this) == "bms") R.id.socBms else R.id.socAaos)
+        binding.distanceSource.check(if (BridgeSettings.preciseDistance(this)) R.id.distancePrecise else R.id.distanceOdo)
         binding.avgSource.check(if (BridgeSettings.consumptionSource(this) == "bms") R.id.avgBms else R.id.avgAaos)
         renderBleStatus()
+        renderWifiProfile()
     }
 
     private fun renderBleStatus() {
@@ -257,7 +307,7 @@ class MainActivity : AppCompatActivity() {
         val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.wifi_setup_title)
             .setView(fields.root)
-            .setPositiveButton(R.string.wifi_save, null)
+            .setPositiveButton(R.string.wifi_save_profile, null)
             .setNeutralButton(R.string.wifi_add_to_car, null)
             .setNegativeButton(android.R.string.cancel, null)
             .create()
@@ -298,13 +348,8 @@ class MainActivity : AppCompatActivity() {
                 fields.passphrase.error = getString(R.string.wifi_password_invalid)
                 return
             }
-            val setup = when {
-                ssid.isEmpty() -> WifiSetup.CONNECT
-                forceAdd -> WifiSetup.ADD
-                ssid != savedSsid -> WifiSetup.ADD // A temporary connection is not proof of a saved profile.
-                keepPassword || (!requiresPassword && !savedPassword) -> WifiSetup.CONNECT
-                else -> WifiSetup.ADD // Replace the saved security settings or password.
-            }
+            // Saving the Companion profile never submits a system network or a local-only request.
+            val setup = if (forceAdd && ssid.isNotEmpty()) WifiSetup.ADD else WifiSetup.PROFILE
             save.isEnabled = false
             add.isEnabled = false
             wifiEvent("Companion save · $setup · reuse credential=$keepPassword")
@@ -349,16 +394,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun finishWifiSetup() {
         endWifiSetup()
-        if (BridgeSettings.host(this) != null) BridgeService.connect(this)
-        finish()
+        pendingWifiSetup = WifiSetup.PROFILE
+        BridgeService.connect(this)
+        renderWifiProfile()
     }
 
     private fun connectBridge(setup: WifiSetup) {
         pendingWifiSetup = setup
         wifiSetupLease = BridgeSettings.beginWifiSetup()
-        BridgeService.connect(this)
-        if (setup == WifiSetup.CONNECT && BridgeSettings.host(this) == null) {
-            wifiEvent("Car Wi-Fi save skipped · no Pi host")
+        if (setup == WifiSetup.PROFILE && !BridgeSettings.network(this).needsWifi(BridgeSettings.navEnabled(this))) {
             finishWifiSetup()
             return
         }
@@ -371,7 +415,6 @@ class MainActivity : AppCompatActivity() {
             finishWifiSetup()
             return
         }
-        if (BridgeWifi.canReadSsid(this) && BridgeWifi.locationEnabled(this)) BridgeService.connect(this)
         continueWifiSetup()
     }
 
@@ -382,30 +425,23 @@ class MainActivity : AppCompatActivity() {
             checkWifiAccess()
             return
         }
-        if (!wifiEnabled()) {
-            wifiEvent("Wi-Fi setup · radio still off")
+        if (pendingWifiSetup == WifiSetup.ADD && !wifiEnabled()) {
+            wifiEvent("Car Wi-Fi save · radio off")
             if (returnedFromWifiSettings) finishWifiSetup() else openWifiSettings()
             return
         }
         val setup = pendingWifiSetup
-        pendingWifiSetup = WifiSetup.CONNECT
-        when {
-            ssid != null && setup == WifiSetup.ADD -> saveNetworkInAndroid()
-            alreadyOnNetwork(ssid) -> {
-                wifiEvent(if (returnedFromWifiSettings) "Returned from car settings · connection verified"
-                    else "Car Wi-Fi save skipped · already joined · persistence unconfirmed")
-                finishWifiSetup()
-            }
-            returnedFromWifiSettings -> {
-                wifiEvent("Returned from car settings · connection unconfirmed")
-                finishWifiSetup()
-            }
-            else -> openWifiSettings()
+        pendingWifiSetup = WifiSetup.PROFILE
+        if (ssid != null && setup == WifiSetup.ADD) {
+            BridgeService.connect(this)
+            saveNetworkInAndroid()
+        } else {
+            if (returnedFromWifiSettings) wifiEvent("Car Wi-Fi settings returned · joined=${alreadyOnNetwork(ssid)}")
+            finishWifiSetup()
         }
     }
 
-    // The service can see a matching non-default network. The foreground snapshot also
-    // avoids opening settings unnecessarily before the service's first callback arrives.
+    // Joined is diagnostic only. A live route does not prove Android saved the network.
     @Suppress("DEPRECATION")
     private fun alreadyOnNetwork(ssid: String?): Boolean {
         val secured = ssid != null && BridgeSettings.hasPassphrase(this)
@@ -420,6 +456,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveNetworkInAndroid() {
+        BridgeSettings.recordCarSave(this, null)
+        renderWifiProfile()
         val profile = try {
             BridgeSettings.wifi(this) ?: run {
                 endWifiSetup()
@@ -529,7 +567,7 @@ class MainActivity : AppCompatActivity() {
                 // Some OEM settings activities are restricted to system apps.
             }
         }
-        pendingWifiSetup = WifiSetup.CONNECT
+        pendingWifiSetup = WifiSetup.PROFILE
         endWifiSetup()
         wifiEvent("Car Wi-Fi settings unavailable")
         Toast.makeText(this, R.string.wifi_settings_missing, Toast.LENGTH_LONG).show()
@@ -538,15 +576,40 @@ class MainActivity : AppCompatActivity() {
     private fun renderWifiProfile() {
         val host = BridgeSettings.host(this)
         val ssid = BridgeSettings.ssid(this)
-        binding.wifiStatus.text = when {
-            host == null -> getString(R.string.wifi_host_needed)
-            ssid == null -> host
-            else -> getString(R.string.wifi_named_profile, ssid, host)
+        val needed = BridgeSettings.network(this).needsWifi(BridgeSettings.navEnabled(this))
+        val status = BridgeWifi.status.value
+        binding.wifiConnectNow.isVisible = BuildConfig.WIFI_TARGETED_RECONNECT && needed &&
+            host != null && ssid != null && status in setOf(BridgeWifi.Status.REQUESTING, BridgeWifi.Status.SSID_HIDDEN)
+        if (host == null) {
+            binding.wifiStatus.setText(R.string.wifi_host_needed)
+            return
         }
+        val profile = if (ssid == null) host else getString(R.string.wifi_named_profile, ssid, host)
+        val saved = when (BridgeSettings.lastCarSave(this)) {
+            WifiSaveResult.SAVED -> R.string.wifi_car_saved
+            WifiSaveResult.ALREADY_EXISTS -> R.string.wifi_car_exists
+            WifiSaveResult.FAILED -> R.string.wifi_car_failed
+            else -> R.string.wifi_car_unknown
+        }
+        val link = when {
+            !needed -> R.string.wifi_unused
+            status == BridgeWifi.Status.RECEIVER_CONNECTED -> R.string.wifi_tcp_connected
+            status == BridgeWifi.Status.AVAILABLE -> R.string.display_receiver_disconnected
+            status == BridgeWifi.Status.WIFI_OFF -> R.string.display_wifi_off
+            status == BridgeWifi.Status.LOCATION_OFF -> R.string.display_location_off
+            status == BridgeWifi.Status.LOCATION_REQUIRED -> R.string.display_location_required
+            status == BridgeWifi.Status.PERMISSION_REQUIRED -> R.string.display_wifi_access_needed
+            status == BridgeWifi.Status.SSID_HIDDEN -> R.string.display_wifi_name_hidden
+            status == BridgeWifi.Status.UNAVAILABLE -> R.string.display_wifi_unavailable
+            else -> R.string.wifi_requesting
+        }
+        binding.wifiStatus.text = listOfNotNull(getString(R.string.wifi_profile, profile),
+            if (ssid == null) null else getString(saved), getString(link)).joinToString("\n")
     }
 
     override fun onStart() {
         super.onStart()
+        wifiBound = bindService(Intent(this, BridgeService::class.java), wifiConnection, BIND_AUTO_CREATE)
         // NotificationManagerCompat reads this per-user setting for listener access.
         contentResolver.registerContentObserver(
             Settings.Secure.getUriFor("enabled_notification_listeners"), false, listenerAccessObserver,
@@ -561,6 +624,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        if (wifiBound) unbindService(wifiConnection)
+        wifiBound = false
+        wifiControls = null
         contentResolver.unregisterContentObserver(listenerAccessObserver)
         super.onStop()
     }
@@ -587,6 +653,7 @@ class MainActivity : AppCompatActivity() {
             NavStateRepository.clear()
         }
         renderNavStatus()
+        renderWifiProfile()
     }
 
     private fun openNotificationListenerSettings() {

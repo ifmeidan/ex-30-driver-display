@@ -1,53 +1,41 @@
-# Property Catalog 
+# AAOS vehicle properties
 
-**Reference**: https://developer.android.com/reference/android/car/VehiclePropertyIds
+Companion 1.0.17 (build 39) checks permissions and the head unit’s configuration for each property independently. Available readings are mapped to the [bridge fields](../pi_bridge/protocol.md#field-map). Source selection for the gauge and trip calculations happens on the Pi.
 
-The AAOS app reads every Keep row marked `keep-confirmed` and forwards values
-over the bridge. Whether the Pi UI uses an AAOS-sourced field or its OBD2
-equivalent is a Pi-side decision in `ex30-companion-runner/`, not an AAOS-side one.
+## Original 13 properties
 
-## Keep — Normal tier (auto-granted at install)
-
-CURRENT_GEAR                    | Car.PERMISSION_POWERTRAIN            | keep-confirmed
-ENV_OUTSIDE_TEMPERATURE         | Car.PERMISSION_EXTERIOR_ENVIRONMENT  | keep-confirmed
-INFO_EV_BATTERY_CAPACITY        | Car.PERMISSION_CAR_INFO              | keep-confirmed
-EV_CHARGE_PORT_CONNECTED        | Car.PERMISSION_ENERGY_PORTS          | keep-confirmed
-GEAR_SELECTION                  | Car.PERMISSION_POWERTRAIN            | keep-confirmed
-IGNITION_STATE                  | Car.PERMISSION_POWERTRAIN            | keep-confirmed
-NIGHT_MODE                      | Car.PERMISSION_EXTERIOR_ENVIRONMENT  | keep-confirmed
-PARKING_BRAKE_ON                | Car.PERMISSION_POWERTRAIN            | keep-confirmed
-
-## Keep — Dangerous tier (runtime prompt)
-
-EV_BATTERY_INSTANTANEOUS_CHARGE_RATE     | Car.PERMISSION_ENERGY                  | keep-confirmed
-EV_BATTERY_LEVEL                         | Car.PERMISSION_ENERGY                  | keep-confirmed
-PERF_VEHICLE_SPEED                       | Car.PERMISSION_SPEED                   | keep-confirmed
-PERF_VEHICLE_SPEED_DISPLAY               | Car.PERMISSION_SPEED                   | keep-confirmed
-RANGE_REMAINING                          | Car.PERMISSION_ENERGY                  | keep-confirmed
-
-## Optional EV readings in the closed beta
-
-| Property | Read permission | Units and purpose |
+| Access | Permission | Properties |
 |---|---|---|
-| `EV_CURRENT_BATTERY_CAPACITY` | `CAR_ENERGY` | Wh. Used with `EV_BATTERY_LEVEL` for displayed SoC. Nominal capacity remains a separate bridge field. |
-| `EV_CHARGE_TIME_REMAINING` | `CAR_ENERGY` | Seconds estimated by the car. The Pi shows positive estimates while plugged in. |
-| `EV_CHARGE_PERCENT_LIMIT` | `CAR_ENERGY` | The car's configured charging target in percent. The Pi shows valid targets on the charging screen. |
+| Install | `Car.PERMISSION_POWERTRAIN` | `CURRENT_GEAR`, `GEAR_SELECTION`, `IGNITION_STATE`, `PARKING_BRAKE_ON` |
+| Install | `Car.PERMISSION_EXTERIOR_ENVIRONMENT` | `ENV_OUTSIDE_TEMPERATURE`, `NIGHT_MODE` |
+| Install | `Car.PERMISSION_CAR_INFO` | `INFO_EV_BATTERY_CAPACITY` |
+| Install | `Car.PERMISSION_ENERGY_PORTS` | `EV_CHARGE_PORT_CONNECTED` |
+| Runtime | `Car.PERMISSION_ENERGY` | `EV_BATTERY_INSTANTANEOUS_CHARGE_RATE`, `EV_BATTERY_LEVEL`, `RANGE_REMAINING` |
+| Runtime | `Car.PERMISSION_SPEED` | `PERF_VEHICLE_SPEED`, `PERF_VEHICLE_SPEED_DISPLAY` |
 
-The bridge discovers each optional property independently. Older head units can supply the original 13 fields. [Android vehicle property reference](https://developer.android.com/reference/android/car/VehiclePropertyIds)
+## Optional energy properties
 
-## CONTINUOUS sample-rate caps
+Each uses `Car.PERMISSION_ENERGY`. The first four map to nullable fields. Charge state travels in the [trip extension](../pi_bridge/protocol.md#trip-and-speed-extensions). Older head units can continue supplying the original fields.
 
-VHAL `maxSampleRate` is far higher than the bridge needs (SoC reports 100 Hz).
-Caps applied client-side in `CarPropertyService.kt#CONTINUOUS_RATE_CAP_HZ`:
+| Property | Accepted readings and purpose |
+|---|---|
+| `EV_CURRENT_BATTERY_CAPACITY` | Positive usable Wh for the AAOS charge gauge. The BMS consumption calculation uses nominal capacity from `INFO_EV_BATTERY_CAPACITY`. |
+| `EV_CHARGE_TIME_REMAINING` | Seconds to target. Positive estimates are sent while connected. Zero means no estimate. |
+| `EV_CHARGE_PERCENT_LIMIT` | Charge target from 0 to 100%. |
+| `EV_CHARGE_CURRENT_DRAW_LIMIT` | Configured limit from 0 to 200 A. |
+| `EV_CHARGE_STATE` | Integer 0–4, or unavailable. The Pi uses this separately from plug presence to identify charge periods. |
 
-| Property | Cap (Hz) | Reasoning |
-|---|---|---|
-| `PERF_VEHICLE_SPEED` | 10 | smooth speedo on Pi UI |
-| `PERF_VEHICLE_SPEED_DISPLAY` | 10 | same |
-| `EV_BATTERY_INSTANTANEOUS_CHARGE_RATE` | 30 | throttle/regen power source — 30 Hz so the Pi's power gauge moves smoothly with pedal input; paired with the 33 ms coalescer tick in `BridgeClient` |
-| `EV_BATTERY_LEVEL` | 0.5 | SoC moves on the order of minutes |
-| `EV_CHARGE_TIME_REMAINING` | 0.5 | optional estimate in seconds |
-| `RANGE_REMAINING` | 0.5 | recomputed slowly |
-| `ENV_OUTSIDE_TEMPERATURE` | 0.5 | sensor noise dominates above this |
+## Sampling
 
-The bridge coalesces changes every 33 ms. Actual sample rates depend on the VHAL and the available properties.
+Static properties are read once per registration. On-change properties use callbacks. For continuous properties, `CarPropertyService` requests the lower of the following cap and the head unit’s maximum, subject to its minimum rate.
+
+| Property | Requested cap (Hz) |
+|---|---|
+| `PERF_VEHICLE_SPEED`, `PERF_VEHICLE_SPEED_DISPLAY` | 10 |
+| `EV_BATTERY_INSTANTANEOUS_CHARGE_RATE` | 30 |
+| `EV_BATTERY_LEVEL`, `EV_CHARGE_TIME_REMAINING`, `RANGE_REMAINING`, `ENV_OUTSIDE_TEMPERATURE` | 0.5 |
+| Other continuous properties | 1 |
+
+The distance counter uses raw speed and VHAL timestamps before the 33 ms TCP coalescing step. Equal speeds at different timestamps still advance the counter. Both speed properties accept finite readings from −100 to 100 m/s. Only the calibrated display property drives the Pi speedometer.
+
+When the bridge sleeps, only ignition and charge-port subscriptions remain active. Companion clears transient speed, gear, range, energy, power and charge-state readings along with the optional energy fields. [Android vehicle property reference](https://developer.android.com/reference/android/car/VehiclePropertyIds)

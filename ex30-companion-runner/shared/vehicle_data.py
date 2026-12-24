@@ -43,6 +43,12 @@ class VehicleData:
     bms_energy: BmsEnergy | None = None
     soc_source: str = "aaos"
     consumption_source: str = "aaos"
+    distance_source: str = "odo"  # preference only. DD01 remains the fallback.
+    charge_state: int | None = None  # EV_CHARGE_STATE, independent of plug presence
+    distance_epoch: int | None = None  # random AAOS accumulator session
+    distance_seq: int | None = None
+    distance_mm: int | None = None  # cumulative, never a per-packet increment
+    distance_gaps: int | None = None
     display_metrics: dict = field(default_factory=dict)  # immutable by convention, local diagnostics
     ambient_temp: float = 0.0       # °C
     odometer: int = 0               # km
@@ -81,6 +87,7 @@ class VehicleData:
     aaos_last_msg_ts: float = 0.0          # epoch seconds, last frame received
     aaos_source: str = "none"              # receiver-owned metadata, never accepted on the wire
     speed_aaos: float = 0.0                # m/s (signed; negative = reverse)
+    speed_ns: int | None = None            # VHAL raw speed measurement time, TCP only
     speed_display_aaos: float = 0.0        # m/s, dash-calibrated
     soc_aaos: float | None = None          # reported remaining energy (Wh) in the current session
     battery_power_mw: float = 0.0          # raw VHAL mW: +charge/regen, -discharge

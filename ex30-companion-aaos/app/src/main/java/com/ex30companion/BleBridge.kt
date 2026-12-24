@@ -253,15 +253,18 @@ internal class BleBridge(
             val service = checkNotNull(gatt.getService(protocol.service))
             val challenge = checkNotNull(service.getCharacteristic(BleProtocol.challengeId))
             val data = checkNotNull(service.getCharacteristic(BleProtocol.dataId))
+            var tripSupported = false
             while (currentCoroutineContext().isActive && BleSetup.allowed(context)) {
                 withTimeout(5_000) {
                     check(gatt.readCharacteristic(challenge))
                     val token = events.expect(Op.CHALLENGE).bytes
-                    val packet = protocol.request(token, BleProtocol.payload(displayPrefs()))
+                    val packet = protocol.request(token, BleProtocol.payload(
+                        displayPrefs(), tripSupported, BridgeSettings.preciseDistance(context)))
                     check(write(gatt, data, packet))
                     events.expect(Op.WRITE)
                     check(gatt.readCharacteristic(data))
-                    BatteryFeed.ble(protocol.response(token, packet, events.expect(Op.READ).bytes))
+                    val response = protocol.response(token, packet, events.expect(Op.READ).bytes)
+                    tripSupported = BatteryFeed.ble(response)
                 }
                 connected(mtu)
                 status(R.string.ble_ok)

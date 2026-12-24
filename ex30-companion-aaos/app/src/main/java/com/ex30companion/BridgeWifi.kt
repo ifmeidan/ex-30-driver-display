@@ -2,7 +2,6 @@ package com.ex30companion
 
 import android.Manifest
 import android.app.ActivityManager
-import android.car.VehiclePropertyIds
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -28,7 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.security.GeneralSecurityException
 
-/** Keep auto-join available alongside one saved-network request. All network changes are serialized on main. */
+/** Observe Android auto-join silently. A local-only picker requires a settings click. All network changes are serialized on main. */
 class BridgeWifi(private val context: Context, private val closeSocket: () -> Unit) {
     enum class Status {
         IDLE, REQUESTING, AVAILABLE, RECEIVER_CONNECTED, UNAVAILABLE, PERMISSION_REQUIRED,
@@ -59,8 +58,7 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
     private var recovery: PiReconnect? = null
     private var exact: PiRequest? = null
     private var stopFailureMonitor: (() -> Unit)? = null
-    private var deferredForPark = false
-    private var approvedAp: String? = null
+    private var started = false
     private var profileRevision = BridgeSettings.profileRevision
     private var hold: ConnectivityManager.NetworkCallback? = null
     private val retryMonitor = Runnable { refresh() }
@@ -82,10 +80,6 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
     private val settingsChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (awakeSince == null || isInitialStickyBroadcast) return
-            if (intent.action == Intent.ACTION_SCREEN_ON) {
-                onParkChanged(inPark(VehicleStateRepository.state.value))
-                return
-            }
             if (intent.action == WifiManager.SCAN_RESULTS_AVAILABLE_ACTION) {
                 val profile = observer?.profile ?: return
                 val ssid = profile.ssid ?: return
@@ -102,14 +96,22 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
     }
 
     fun start(active: Boolean, userInitiated: Boolean) {
+        if (started) {
+            setAwake(active, userInitiated)
+            return
+        }
+        started = true
         val filter = IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION).apply {
             addAction(LocationManager.MODE_CHANGED_ACTION)
             if (scans != null) addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
-            if (BuildConfig.WIFI_TARGETED_RECONNECT) addAction(Intent.ACTION_SCREEN_ON)
         }
         ContextCompat.registerReceiver(context, settingsChanges, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         if (!active) log("Bridge started asleep · no scan scheduled")
         if (BuildConfig.WIFI_SCAN_DIAGNOSTICS) {
+            val concurrent = try {
+                radio?.isStaConcurrencyForLocalOnlyConnectionsSupported
+            } catch (_: RuntimeException) { null }
+            log("Wi-Fi local-only concurrent STA supported=${concurrent ?: "unknown"}")
             stopFailureMonitor = watchWifiFailures(context, radio) { log("Pi connection failure · $it") }
         }
         setAwake(active, userInitiated)
@@ -127,7 +129,18 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
         refresh(userInitiated)
     }
 
+    internal fun changeSocketRole() {
+        // A distinct generation keeps late close callbacks from the old TCP
+        // session from marking its successor offline. Keep the same network.
+        val previous = currentRoute.value ?: return
+        state.value = Status.AVAILABLE
+        currentRoute.value = Route(previous.network, previous.host)
+        log("Pi TCP role changed · Wi-Fi route retained")
+    }
+
     fun stop() {
+        if (!started) return
+        started = false
         stopFailureMonitor?.invoke()
         stopFailureMonitor = null
         context.unregisterReceiver(settingsChanges)
@@ -179,7 +192,6 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
         val host = if (awakeSince != null) BridgeSettings.host(context) else null
         if (profileRevision != BridgeSettings.profileRevision) {
             profileRevision = BridgeSettings.profileRevision
-            approvedAp = null
         }
         if (host == null) {
             if (awakeSince != null) firstProfileInWake = false
@@ -212,10 +224,6 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
             }
             holdWifi()
             existing.updateRoute()
-            if (userInitiated && currentRoute.value == null) {
-                if (exact != null) log("Refresh · preserving active Pi request")
-                recovery?.resumeDiscovery()
-            }
             return
         }
 
@@ -240,6 +248,11 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
                     schedule = { task, delay -> main.postDelayed(task, delay) },
                     remove = { task -> main.removeCallbacks(task) },
                     scan = ::scanForPiIfNeeded,
+                    checkRoute = {
+                        // Revisit verified callback state. A scan match alone is not a route.
+                        holdWifi()
+                        callback.updateRoute()
+                    },
                     request = { requestPi(callback, it) },
                     log = ::log,
                     nowMs = SystemClock::elapsedRealtime,
@@ -260,9 +273,6 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
         if (profile.ssid == null) 0 else ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
     ) {
         private val capabilities = mutableMapOf<Network, String>()
-        private val matchingAps = mutableMapOf<Network, String>()
-
-        fun matchedAp(network: Network?): String? = matchingAps[network]
         private val candidates = WifiRouteCandidates<Network>(bestOnly = profile.ssid == null)
 
         fun isJoinedTo(ssid: String) = profile.ssid == ssid && candidates.select(null) != null
@@ -287,12 +297,6 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
                     else -> "AAOS joined a different Wi-Fi network"
                 })
             }
-            // A saved-SSID request may have no BSSID until onCapabilitiesChanged.
-            // Retain it in memory only, for the same verified AP on a subsequent loss.
-            val bssid = info?.bssid
-            if (status == Status.AVAILABLE && ssid != null && bssid != null && usableAccessPoint(bssid)) {
-                matchingAps[network] = bssid
-            } else matchingAps.remove(network)
             if (status == Status.AVAILABLE && BuildConfig.WIFI_SCAN_DIAGNOSTICS) {
                 val internet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
@@ -320,7 +324,6 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
             log(if (network == currentRoute.value?.network) "Selected Wi-Fi lost" else "Observed Wi-Fi lost")
             candidates.lost(network)
             capabilities.remove(network)
-            matchingAps.remove(network)
             updateRoute()
         }
 
@@ -332,7 +335,11 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
             if (network != null && network == current) return
             dropRoute()
             if (network == null) {
-                if (current != null) missingSince = SystemClock.elapsedRealtime()
+                if (current != null) {
+                    missingSince = SystemClock.elapsedRealtime()
+                    log("Pi Wi-Fi lost · resuming silent auto-join")
+                    holdWifi()
+                }
                 state.value = candidates.waitingStatus()
                 return
             }
@@ -347,56 +354,37 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
             state.value = Status.AVAILABLE
             currentRoute.value = Route(network, profile.host)
             exact?.checkRoute()
-            log(if (profile.ssid == null) "Wi-Fi route ready" else "Pi Wi-Fi route ready")
+            log("Pi Wi-Fi route ready · ${routeOrigin(network)}")
             Log.d(TAG, "Bridge Wi-Fi route available")
         }
     }
 
-    // Only reuse an AP outside Park after this service verified an exact request for it.
-    private fun canTarget(bssid: String?): Boolean {
-        if (bssid != null && approvedAp == bssid) return true
-        val interactive = context.getSystemService(PowerManager::class.java)?.isInteractive == true
-        if (!interactive || !inPark(VehicleStateRepository.state.value)) {
-            if (!deferredForPark) log("Pi request deferred · requires Park and active screen")
-            deferredForPark = true
-            return false
-        }
-        deferredForPark = false
-        return true
-    }
-
     internal fun onParkChanged(inPark: Boolean) {
-        if (awakeSince == null) return
-        if (!inPark) {
-            exact?.cancelPendingConsent()
-        } else if (deferredForPark) {
-            deferredForPark = false
-            recovery?.resumeDiscovery()
-        }
+        if (!inPark) exact?.cancelPendingConsent()
     }
 
-    private fun requestPi(owner: WifiObserver, ap: PiAccessPoint?): PiReconnect.Result {
+    // Called synchronously from the resumed settings activity through its local binder.
+    internal fun connectNow(): Boolean {
+        val interactive = context.getSystemService(PowerManager::class.java)?.isInteractive == true
+        log("Manual Wi-Fi attempt · settings click")
+        return recovery?.connectNow(inPark(VehicleStateRepository.state.value), interactive) == true
+    }
+
+    private fun requestPi(owner: WifiObserver, ap: PiAccessPoint?): Boolean {
         val profile = owner.profile
-        val ssid = profile.ssid ?: return PiReconnect.Result.DEFERRED
+        val ssid = profile.ssid ?: return false
         if (awakeSince == null || observer !== owner || currentRoute.value != null ||
-            exact != null || owner.isJoinedTo(ssid)) return PiReconnect.Result.DEFERRED
-        if (BridgeSettings.isWifiSetupActive()) {
-            log("Pi request waiting · Android Wi-Fi setup still open")
-            return PiReconnect.Result.FAILED
-        }
-        // The saved SSID and its original security mode are sufficient before a scan.
-        // Pin a fresh matching AP when available. Keep addresses out of persistent state.
-        val bssid = ap?.bssid ?: approvedAp
-        if (!canTarget(bssid)) return PiReconnect.Result.DEFERRED
+            exact != null || owner.isJoinedTo(ssid) || BridgeSettings.isWifiSetupActive()) return false
+        val bssid = ap?.bssid
         if (radio?.isWifiEnabled != true || !canReadSsid(context) || !locationEnabled(context) ||
             profile.revision != BridgeSettings.profileRevision || BridgeSettings.host(context) != profile.host) {
             refresh()
-            return PiReconnect.Result.FAILED
+            return false
         }
         try {
-            val saved = BridgeSettings.wifi(context) ?: return PiReconnect.Result.FAILED
+            val saved = BridgeSettings.wifi(context) ?: return false
             if (saved.ssid != ssid || (saved.passphrase != null) != profile.secured)
-                return PiReconnect.Result.FAILED
+                return false
             val specifier = WifiNetworkSpecifier.Builder().setSsid(saved.ssid)
             if (bssid != null) specifier.setBssid(MacAddress.fromString(bssid))
             saved.passphrase?.let { specifier.setWpa2Passphrase(it) }
@@ -405,31 +393,31 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .setNetworkSpecifier(specifier.build())
                 .build()
-            val cb = PiRequest(bssid)
+            val cb = PiRequest()
             val target = if (bssid == null) "saved SSID" else "SSID + BSSID"
             cm.requestNetwork(request, cb, main, REQUEST_TIMEOUT_MS)
             exact = cb
             log("Exact Pi request submitted · $target · local only · timeout ${REQUEST_TIMEOUT_MS / 1000} s")
-            return PiReconnect.Result.SUBMITTED
+            return true
         } catch (_: GeneralSecurityException) {
             log("Exact Pi request skipped · cannot read saved credential")
         } catch (error: RuntimeException) {
             log("Exact Pi request failed · ${error.javaClass.simpleName}")
         }
-        return PiReconnect.Result.FAILED
+        return false
     }
 
     // One active targeted request. The independent observer remains the authority for SSID, security,
     // blocked state and binding even if its events arrive before this callback.
-    private inner class PiRequest(private val bssid: String?) : ConnectivityManager.NetworkCallback() {
+    private inner class PiRequest : ConnectivityManager.NetworkCallback() {
         private val started = SystemClock.elapsedRealtime()
         private var acquired: Network? = null
         private var verified = false
-        private var everVerified = false
+        fun uses(network: Network) = acquired == network
         private val verify = Runnable {
             if (exact === this && !verified) {
                 log("Exact Pi request · no verified route")
-                end(lost = everVerified, reason = "verification timeout")
+                end("verification timeout")
             }
         }
 
@@ -447,9 +435,7 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
             when (step) {
                 PiRouteStep.PENDING -> log("Pi route changed · waiting for Android selection")
                 PiRouteStep.VERIFIED -> {
-                    everVerified = true
-                    approvedAp = observer?.matchedAp(acquired) ?: bssid
-                    log("Exact Pi request · verified route held")
+                    log("Manual Wi-Fi · verified local-only route held")
                 }
                 PiRouteStep.VERIFY -> main.postDelayed(verify, 10_000L)
             }
@@ -458,36 +444,31 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
         override fun onLost(network: Network) {
             if (exact !== this || acquired != network) return
             log("Exact Pi request · Wi-Fi lost")
-            end(lost = true, reason = "network lost")
+            end("network lost")
         }
 
         override fun onUnavailable() {
             if (exact !== this) return
             val duration = SystemClock.elapsedRealtime() - started
-            val timing = if (duration < REQUEST_TIMEOUT_MS) "early failure or refusal" else "timeout or refusal"
+            val timing = if (duration < REQUEST_TIMEOUT_MS) "ended early · reason unknown" else "timeout or failure"
             val other = when {
                 state.value == Status.RECEIVER_CONNECTED -> "Pi TCP still connected"
                 currentRoute.value != null -> "Wi-Fi route still available"
                 else -> "no Pi route"
             }
             log("Exact Pi unavailable · ${duration} ms · $timing · $other")
-            end(lost = false, reason = "Android onUnavailable", frameworkEnded = true)
+            end("Android onUnavailable", frameworkEnded = true)
         }
 
         fun cancelPendingConsent() {
-            if (acquired != null || (bssid != null && approvedAp == bssid)) return
-            log("Left Park · cancel pending first Pi request")
-            deferredForPark = true
-            releaseRequest("Park no longer confirmed")
-            recovery?.requestEnded(lost = false, waitForPark = true)
-            holdWifi()
+            if (acquired == null) end("Park no longer confirmed")
         }
 
-        private fun end(lost: Boolean, reason: String, frameworkEnded: Boolean = false) {
+        private fun end(reason: String, frameworkEnded: Boolean = false) {
             releaseRequest(reason, frameworkEnded)
-            if (!lost) approvedAp = null
-            recovery?.requestEnded(lost)
+            recovery?.requestEnded()
             holdWifi()
+            log("Manual request finished · continuing silent monitoring")
         }
 
         fun releaseRequest(reason: String, frameworkEnded: Boolean = false) {
@@ -543,11 +524,19 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
     internal fun connected(route: Route) {
         if (currentRoute.value !== route) return
         state.value = Status.RECEIVER_CONNECTED
+        log("Pi TCP using ${routeOrigin(route.network)}")
+    }
+
+    private fun routeOrigin(network: Network) = when {
+        exact == null -> "system network"
+        exact?.uses(network) == true -> "manual local-only network"
+        else -> "observed network · manual match unconfirmed"
     }
 
     internal fun disconnected(route: Route) {
         if (currentRoute.value !== route || state.value != Status.RECEIVER_CONNECTED) return
         state.value = Status.AVAILABLE
+        log("Pi TCP lost · Wi-Fi still joined · retrying TCP")
     }
 
     private fun dropRoute() {
@@ -570,7 +559,6 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
     }
 
     private fun release(reason: String) {
-        deferredForPark = false
         recovery?.stop()
         recovery = null
         scans?.cancel()
@@ -598,10 +586,7 @@ class BridgeWifi(private val context: Context, private val closeSocket: () -> Un
     }
 
     companion object {
-        internal fun inPark(snapshot: Map<Int, PropertySample>): Boolean {
-            val gear = snapshot[VehiclePropertyIds.GEAR_SELECTION] ?: snapshot[VehiclePropertyIds.CURRENT_GEAR]
-            return gear?.value == 0x0004 // VehicleGear.GEAR_PARK
-        }
+        internal fun inPark(snapshot: Map<Int, PropertySample>) = BatteryDisplay.inPark(snapshot)
 
         private val scanBudget = WifiScanBudget()
         private const val TAG = "BridgeWifi"

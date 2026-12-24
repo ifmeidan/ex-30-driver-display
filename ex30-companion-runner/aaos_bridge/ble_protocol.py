@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import math
 import os
 import re
 import secrets
@@ -17,6 +16,8 @@ from typing import Callable
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from .telemetry import VEHICLE_FIELDS, trip_values, valid_field
+
 
 CHALLENGE_UUID = "5e803a01-5f21-4044-8e73-0e586f41f001"
 DATA_UUID = "5e803a02-5f21-4044-8e73-0e586f41f001"
@@ -24,18 +25,8 @@ MIN_MTU = 247
 MAX_VALUE = 512
 MAX_PEERS = 8
 TTL = 10.0
-# Keep the fixed field order in sync with the Android BLE client. No clock,
-# navigation, raw CAN data or arbitrary command is accepted on this channel.
-FIELDS = (
-    "speed_aaos", "speed_display_aaos", "soc_aaos", "battery_power_mw",
-    "range_m_aaos", "gear", "gear_selected", "parking_brake", "ignition_state",
-    "charge_port_connected", "ambient_temp_aaos", "night_mode", "pack_capacity_wh",
-    "current_pack_capacity_wh", "charge_time_remaining_s", "charge_percent_limit_pct",
-    "charge_current_limit_a",
-    "display_prefs",  # optional, 1 = BMS charge and 2 = BMS trip average
-)
-GEARS = {"P", "R", "N", "D", "UNKNOWN"}
-IGNITIONS = {"LOCK", "OFF", "ACC", "ON", "START", "UNKNOWN"}
+# Optional slots follow the original 17 fields. Never renumber v1.
+FIELDS = VEHICLE_FIELDS + ("display_prefs", "trip")
 
 
 def generate_key(path: Path) -> str:
@@ -61,17 +52,9 @@ def read_key(path: Path) -> bytes:
 def _valid_field(name: str, value) -> bool:
     if name == "display_prefs":
         return type(value) is int and 0 <= value <= 3
-    if name in ("gear", "gear_selected"):
-        return type(value) is str and value in GEARS
-    if name == "ignition_state":
-        return type(value) is str and value in IGNITIONS
-    if name in ("parking_brake", "night_mode", "charge_port_connected"):
-        return type(value) is bool
-    if name == "charge_time_remaining_s":
-        return type(value) is int and 0 <= value <= 2_147_483_647
-    if type(value) not in (float, int) or not -2**31 <= value <= 2**31:
-        return False
-    return math.isfinite(value)
+    if name == "trip":
+        return trip_values(value) is not None
+    return valid_field(name, value)
 
 
 def _decode_fields(payload: bytes) -> dict:
@@ -79,6 +62,8 @@ def _decode_fields(payload: bytes) -> dict:
     if not isinstance(values, list) or len(values) > len(FIELDS):
         raise ValueError("Invalid field count")
     fields = {name: value for name, value in zip(FIELDS, values) if value is not None}
+    if len(values) == len(FIELDS) and not {"display_prefs", "trip"} <= fields.keys():
+        raise ValueError("Incomplete trip extension")
     if not all(_valid_field(name, value) for name, value in fields.items()):
         raise ValueError("Invalid field type")
     return fields
@@ -89,6 +74,12 @@ def _compress(snapshot: dict) -> bytes:
     # bytes. ATT limits one characteristic to 512 bytes, including nonce and tag.
     data = dict(snapshot)
     optional = [k for k in data if re.fullmatch("[0-9a-fA-F]{4}", k)]
+    # Advertise support inside the authenticated reply. Keep the original
+    # battery readings if even the smallest reply has no room for the flag.
+    data["_trip"] = 1
+    if "_active" in data:
+        optional.insert(0, "_active")
+    optional.insert(0, "_trip")
     while True:
         raw = json.dumps(data, separators=(",", ":"), allow_nan=False).encode("utf-8")
         compressed = zlib.compress(raw)

@@ -19,9 +19,11 @@ Add these arguments to the existing runner invocation, keeping existing argument
 --ble-key /home/YOUR_USER/.config/ex30/companion.key
 ```
 
-The standard service uses `cage -- /path/to/scripts/launch.sh`. The script forwards these arguments to Python. With the new arguments active, `journalctl -u driver-display -f` should show `BLE battery service advertising`. If BlueZ is unavailable the peripheral retries without resetting the adapter. Select **Wi-Fi** in Companion and remove `--ble-key /path/to/key` on the Pi to stop advertising. The battery dashboard also works over Wi-Fi without a key. The optional `--battery-lab` flag enables a rotating local diagnostic file. Neither device needs a test page.
+The standard service uses `cage -- /path/to/scripts/launch.sh`. The script forwards these arguments to Python. With the new arguments active, `journalctl -u driver-display -f` should show `BLE battery service advertising`. If BlueZ is unavailable the peripheral retries without resetting the adapter. Select **Wi-Fi** in Companion and remove `--ble-key /path/to/key` on the Pi to stop advertising. The battery dashboard also works over Wi-Fi without a key. The optional `--battery-lab` flag enables [rotating local diagnostics](pid_map.md#trip-diagnostics).
 
-In **Both**, fresh TCP telemetry takes priority on the Pi and a fresh BLE snapshot takes priority on the head unit. **Bluetooth LE** keeps a separate, navigation-only Wi-Fi connection when Maps sharing is enabled. The charge and average consumption controls are independent. [Source calculations](pid_map.md)
+In **Both**, the Pi prefers fresh TCP vehicle readings. A TCP handshake or heartbeat alone cannot take over from BLE. BLE vehicle snapshots expire after three seconds. Companion prefers fresh BLE battery replies and falls back to Wi-Fi. Each reply expires after 4.5 seconds. **Bluetooth LE** keeps a separate navigation-only TCP connection when Maps sharing is enabled.
+
+The main gauge, average consumption and distance controls are independent. Changing them preserves the trip. [Source calculations and fallback rules](pid_map.md#independent-charge-and-consumption-choices)
 
 ## Check the link while parked
 
@@ -31,6 +33,18 @@ In **Both**, fresh TCP telemetry takes priority on the Pi and a fresh BLE snapsh
 
 ## Wire format
 
-Each read cycle uses a fresh 16-byte challenge, one authenticated write and a response read. No commands are forwarded to OBD. The request holds the ordered numeric, enum and boolean values in [ble_protocol.py](../aaos_bridge/ble_protocol.py). Navigation stays on Wi-Fi. The response holds a compressed battery snapshot capped at 512 bytes including the nonce and authentication tag. The server rejects reused writes and expires exchanges after ten seconds. The per-install service identifier is derived from the key and can be visible to nearby scanners.
+Each cycle uses a fresh 16-byte challenge, one authenticated write and a response read. The server rejects reused writes and expires exchanges after ten seconds. The per-install service identifier is derived from the key and can be visible to nearby scanners. Navigation stays on Wi-Fi. The Pi accepts no OBD commands over this link.
+
+The request is a UTF-8 JSON array. Each accepted vehicle snapshot replaces the previous readings. Slot numbers below start at 1.
+
+| Slots | Meaning |
+|---|---|
+| 1–17 | Vehicle readings in [`VEHICLE_FIELDS` order](../aaos_bridge/telemetry.py), with `null` for unavailable fields. |
+| 18 | `display_prefs` from 0 to 3. Bit 0 selects BMS charge, bit 1 selects BMS consumption. Zero is omitted unless slot 19 follows. |
+| 19 | [Trip array](../../ex30-companion-aaos/pi_bridge/protocol.md#trip-and-speed-extensions) with the distance preference, charge state and cumulative speed counter. `speed_ns` travels only over TCP. |
+
+Build 39 starts every GATT connection with 17 or 18 slots. Only an authenticated battery reply containing `"_trip":1` enables slot 19 on the next write. The Pi accepts earlier snapshots and uses DD01 when the extension is absent. A receiver limited to the original 17 slots needs both source selectors set to AAOS. A 19-slot request requires both preferences and a complete, valid trip array.
+
+At MTU 247 the write has a 216-byte plaintext budget. Companion rounds selected numeric fields if needed, then omits the trip extension if it still cannot fit. The compressed battery reply is limited to 512 bytes including nonce and authentication tag. The runner’s `dashboard()` sends the same numeric readings and optional [`_active` source feedback](../../ex30-companion-aaos/pi_bridge/protocol.md#battery-source-feedback) over BLE and TCP. In BLE, both `_active` and `_trip` are at the root of the decoded reply. If space runs short, the encoder drops optional raw DID data when present, then `_active`, then `_trip` to preserve readings.
 
 The implementation uses [BlueZ GATT](https://bluez.readthedocs.io/en/latest/gatt-api/), [LE advertising](https://bluez.readthedocs.io/en/latest/advertising-api/) and [AES-GCM](https://cryptography.io/en/latest/hazmat/primitives/aead/#cryptography.hazmat.primitives.ciphers.aead.AESGCM). Run `venv/bin/python -m pytest -q tests/test_ble_battery.py` to exercise the protocol and mocked GATT calls offline.

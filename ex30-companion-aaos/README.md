@@ -1,24 +1,21 @@
 # EX30 Companion for Android Automotive
 
-EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle properties and optional Google Maps notifications over local Wi-Fi to the Raspberry Pi driver display. Testers install the app through the car’s Google Play closed testing track. [Driver display](../README.md) · [Setup](../SETUP.md) · [Version history](../CHANGELOG.md)
+EX30 Companion runs on the Volvo EX30’s head unit. It sends read-only vehicle properties over Wi-Fi, Bluetooth LE or both to the Raspberry Pi driver display. Optional Maps sharing uses Wi-Fi only. Testers install the app through the car’s Google Play closed testing track. [Driver display](../README.md) · [Setup](../SETUP.md) · [Version history](../CHANGELOG.md)
 
 ## What it does
 
-- Subscribes to up to 16 vehicle properties via `CarPropertyManager`. Readings include speed, remaining battery energy, power, range, gear, ignition, parking brake, charge port, ambient temperature, night mode, nominal and current usable capacity, charge target and estimated charge time. The catalog with
+- Subscribes to up to 18 vehicle properties via `CarPropertyManager`. Readings include speed, remaining battery energy, power, range, gear, ignition, parking brake, charge port and charging state, ambient temperature, night mode, nominal and current usable capacity, charge target and estimated charge time. The catalog with
   per-property status lives in
   [`docs/properties.md`](docs/properties.md).
-- Streams them as line-delimited JSON over TCP to the Pi at `:7878` —
-  wire protocol in [`pi_bridge/protocol.md`](pi_bridge/protocol.md).
-- Uses the Wi-Fi profile saved during setup on subsequent drives. If the car has yet to join the named Pi network 30 seconds after the bridge starts or wakes, Companion asks Android to scan once. It connects as soon as the Wi-Fi route is available and keeps retrying while awake if the receiver starts late or disconnects.
-- The car’s template shows the Pi driver display’s connection state. While parked, choose **Set up display** for Wi-Fi settings and optional Google Maps sharing. The switch shares the current notification’s text, ETA and artwork with the selected Pi. Use the matching Pi runner with `--aaos-nav`. [Setup guide](../SETUP.md#share-google-maps-navigation)
-- Goes quiet when you leave the car (ignition/screen-off detection) so
-  it never drains the 12 V battery or holds the vehicle network awake;
-  stays up while charging so the Pi can render the charging screen.
+- Sends TCP telemetry on port 7878 and authenticated BLE snapshots. Both use one raw vehicle speed counter. [Wire protocol](pi_bridge/protocol.md)
+- Watches Wi-Fi immediately and requests scans after 30 seconds and then every 45 seconds, subject to Android limits. **Connect now** in parked settings requests a single manual connection. Android controls automatic association.
+- Open **Battery** on the car template in Park for charge, pack and cell readings. **Set up display** offers independent charge, consumption and distance choices, network setup and optional Maps sharing. [Maps setup](../SETUP.md#share-google-maps-navigation)
+- Suspends the bridge when the car sleeps and stays awake during charging so the Pi can render the charging screen.
 - **Read-only by construction**: no `setProperty` anywhere, enforced by
   a build-time source scan — see
   [`docs/safety_warranty.md`](docs/safety_warranty.md).
 
-### Android Automotive 15
+### Android Automotive 15 · earlier build 29
 
 | Receiver status | Parked display setup |
 |---|---|

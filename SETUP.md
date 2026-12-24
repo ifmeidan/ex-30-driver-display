@@ -183,25 +183,18 @@ only returns after a power cycle.
    name (`ex30-pi` or your custom SSID). For the Pi setup in step 4, select
    **WPA2 password required** and enter your passphrase. Leave that option
    unchecked for an open access point.
-2. Tap **Save and connect** once during setup. For a named network, enable device Location
-   (including **Infotainment apps** if listed) and grant Companion **Precise**
-   location with **Allow all the time**. This lets Companion request a Wi-Fi scan
-   and check the joined network name while the activity is closed. If the car is
-   already on the Pi network, the bridge can connect immediately.
+2. Choose **Save profile** to store the receiver settings in Companion. For a named
+   network, enable device Location and allow precise location in the background
+   to check the joined network when the app is closed. **Add to car Wi-Fi** also
+   opens Android's network save flow. Check the separate car save result.
+   If the system opens a blank form, enter the network and security details there.
 
-   If the car has yet to join the Pi network, approve Android's **Add network**
-   form for a new profile. Some AAOS versions show a blank form where you enter
-   the SSID, security type and password. When the Wi-Fi list opens, select the
-   Pi network and enable **Auto-connect**. Choose **Stay connected** if the car
-   asks about the Pi's internet-free network. On later edits, **Add to car Wi-Fi**
-   lets you restore a network the car has forgotten.
-
-   On later drives Android can rejoin the saved Wi-Fi automatically. If the car
-   has yet to join the named Pi network 30 seconds after the bridge starts or
-   wakes, Companion asks Android to scan once. Keep Wi-Fi and Location enabled.
-   As soon as that link is available, Companion tries the Pi. If the Pi is still
-   starting or the connection drops, Companion keeps retrying while the bridge
-   is awake, with up to 30 seconds between receiver connection attempts.
+   Enable auto-connect for the saved Pi network if offered by your car. The app
+   watches the route immediately, then requests a scan after 30 seconds and every
+   45 seconds while disconnected. Android decides when to scan and join. If the
+   car stays on another network, **Connect now** in parked settings requests
+   one local connection. Cancelling the picker returns to silent monitoring.
+   With the Pi network already available the app retries TCP directly.
 
 3. **Grant the car permissions** when prompted (a one-time consolidated
    prompt): vehicle **speed** and **energy** are "dangerous"-tier on
@@ -216,7 +209,7 @@ only returns after a power cycle.
    The bridge service starts again on head-unit boot.
 
 For a host-only setup, leave the WiFi name empty and join the receiver's
-network in car Settings → Network → WiFi. Choose **Stay connected** if
+network in car Settings → Network → WiFi. Choose **Stay connected** if available and
 Android reports that it has no internet. Existing host-only setups and
 versions showing only a host field use this method.
 

@@ -41,8 +41,8 @@ def test_cross_platform_vector(monkeypatch):
                             "5fffc9d78fdc6811af99c8d83ce814709b7ea0")
     session.write(DEVICE, packet)
     assert session.read(DEVICE).hex() == (
-        "2c2d2e2f30313233343536378a697f998872e10ae353c0e51dc9daa4557505cf"
-        "e90cde8ff532ed07f855b2e5b79151da6bca")
+        "2c2d2e2f30313233343536378a697f998872e10ae353c0e51dc9dadc01ff08ec"
+        "271c7fa83df752780c47143e60fd858f7c6159c75fb2d531fd693c34")
     assert received == [{"speed_aaos": 1.0, "speed_display_aaos": 1.1, "soc_aaos": 123.0}]
 
 
@@ -244,3 +244,40 @@ def test_preferences_are_an_optional_last_ble_field(mask):
 def test_reject_bad_display_preferences(mask):
     with pytest.raises(ValueError):
         wire._decode_fields(json.dumps([None] * 17 + [mask]).encode())
+
+
+def test_legacy_poll_advertises_trip_before_first_extended_poll():
+    received = []
+    snapshot = {"avg_c": 15}
+    exchange = wire.Exchange(KEY, received.append, lambda: snapshot)
+    trip = [1, 4, 734, 128, 90070, 0]
+    for tail in ([], [0], [0, trip]):
+        token = exchange.challenge(DEVICE)
+        packet = request(token, json.dumps([0] + [None] * 16 + tail).encode())
+        exchange.write(DEVICE, packet)
+        assert unpack(exchange.read(DEVICE), token, packet) == {"avg_c": 15, "_trip": 1}
+    assert snapshot == {"avg_c": 15}
+    assert received == [{"speed_aaos": 0}, {"speed_aaos": 0, "display_prefs": 0},
+                        {"speed_aaos": 0, "display_prefs": 0, "trip": trip}]
+
+
+def test_trip_flag_cannot_crowd_out_a_full_legacy_snapshot():
+    snapshot = {"x": "a" * 2040}
+    assert json.loads(zlib.decompress(wire._compress(snapshot))) == snapshot
+
+
+@pytest.mark.parametrize("trip", [
+    None, [], [1] * 5, [1] * 7, [1, 5, 1, 2, 3, 4], [True, None, 1, 2, 3, 4],
+    [1, 4, 0, 0, 0, 0], [1, 4, 1, None, 3, 4], [1, 4, 1, 2, -1, 4],
+    [1, 4, 1, 2, 3, 2**31], [0, False, 1, 2, 3, 4], [0, 0, 1, 2, 3., 4],
+])
+def test_reject_bad_trip_extension(trip):
+    with pytest.raises(ValueError):
+        wire._decode_fields(json.dumps([None] * 17 + [0, trip]).encode())
+
+
+def test_active_display_summary_does_not_copy_other_metrics():
+    from aaos_bridge.telemetry import active_sources
+    assert active_sources({}, "offline") == [0, 0, 0, 0]
+    assert active_sources(dict(soc_active="bms", consumption_active="aaos", distance_active="precise",
+                               private="unused"), "ble") == [2, 1, 2, 2]

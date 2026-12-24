@@ -231,6 +231,10 @@ class BatteryLab:
         row = {"unix_ms": round(time.time() * 1000), "mono_ms": round(now * 1000),
                "values": _decode(recent),
                "age_ms": {did: round((now - v.at) * 1000) for did, v in recent.items()}}
+        if s.odometer_known:
+            row["dd01_km"] = s.odometer
+            if s.odometer_at is not None:
+                row["dd01_age_ms"] = round((now - s.odometer_at) * 1000)
         if s.display_metrics:
             row["display"] = s.display_metrics
         if attempted:
@@ -244,7 +248,10 @@ class BatteryLab:
             # Derive reference SoC from live AAOS Wh only, never the display
             # fallback or the production OBD power estimate.
             aaos = {"remaining_wh": s.soc_aaos, "nominal_wh": s.nominal_pack_capacity_wh,
-                    "usable_wh": s.current_pack_capacity_wh,
+                    "usable_wh": s.current_pack_capacity_wh, "charge_state": s.charge_state,
+                    "speed_mps": s.speed_aaos if s.speed_ns or s.distance_epoch else None,
+                    "speed_ns": s.speed_ns, "epoch": s.distance_epoch,
+                    "seq": s.distance_seq, "mm": s.distance_mm, "gaps": s.distance_gaps,
                     "kw": -s.battery_power_mw / 1e6 if s.charge_power_known else None}
             capacity = s.current_pack_capacity_wh or s.nominal_pack_capacity_wh
             if capacity and capacity > 0 and s.soc_aaos is not None:

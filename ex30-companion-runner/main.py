@@ -59,10 +59,6 @@ def main() -> int:
     # field helper opts in to the extra local per-sample diagnostics.
     lab = BatteryLab() if args.battery_lab and not args.no_drive_log else BatteryLab(None)
 
-    def dashboard():
-        return {key: value for key, value in lab.snapshot().items()
-                if type(value) in (float, int)}
-
     settings = Settings()
     display_config = DisplayConfig()
     registry = PIDRegistry()
@@ -103,6 +99,15 @@ def main() -> int:
         # black overlay (driven by obdState) is the Qt-side counterpart.
         on_standby_change=lambda standby: screen_power.set_screen(not standby),
     )
+
+    from aaos_bridge.telemetry import active_sources
+
+    def dashboard():
+        frame = {key: value for key, value in lab.snapshot().items()
+                 if type(value) in (float, int)}
+        current = shared_data.snapshot()
+        frame["_active"] = active_sources(current.display_metrics or {}, current.aaos_source)
+        return frame
 
     aaos_bridge = AaosBridgeReceiver(
         shared_data,

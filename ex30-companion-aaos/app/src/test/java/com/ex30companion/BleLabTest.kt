@@ -20,6 +20,8 @@ class BleLabTest {
         assertArrayEquals(hex("202122232425262728292a2b9bc43c94aac157389779bde75fffc9d78fdc6811af99c8d83ce814709b7ea0"), request)
         val reply = hex("2c2d2e2f30313233343536378a697f998872e10ae353c0e51dc9daa4557505cfe90cde8ff532ed07f855b2e5b79151da6bca")
         assertEquals(20.5, JSONObject(protocol.response(challenge, request, reply)).getDouble("avg_c"), 0.0)
+        val extended = hex("2c2d2e2f30313233343536378a697f998872e10ae353c0e51dc9dadc01ff08ec271c7fa83df752780c47143e60fd858f7c6159c75fb2d531fd693c34")
+        assertEquals(1, JSONObject(protocol.response(challenge, request, extended)).getInt("_trip"))
         assertThrows(AEADBadTagException::class.java) { protocol.response(ByteArray(16), request, reply) }
         reply[12] = (reply[12] + 1).toByte()
         assertThrows(AEADBadTagException::class.java) { protocol.response(challenge, request, reply) }
@@ -55,6 +57,14 @@ class BleLabTest {
         assertEquals(listOf("abcde", "f"), lines)
         val fields = JSONObject("""{"avg_c":22,"volts":-5,"4907":"301010","vin":"sensitive","soh":"NaN","AAFF":"odd"}""")
         assertEquals(mapOf("avg_c" to "22"), BatteryFeed.parse(fields))
+    }
+
+    @Test fun activeSourceFeedbackIsOptionalAndStrict() {
+        val fields = JSONObject("""{"_active":[1,2,2,1],"amps":3}""")
+        assertEquals(ActiveSources(1, 2, 2, 1), ActiveSources.read(fields))
+        assertEquals(mapOf("amps" to "3"), BatteryFeed.parse(fields))
+        assertNull(ActiveSources.read(JSONObject()))
+        assertNull(ActiveSources.read(JSONObject("""{"_active":[1,3,1,0]}""")))
     }
 
     @Test fun noStaleReadingsOrMixingBetweenTransports() {

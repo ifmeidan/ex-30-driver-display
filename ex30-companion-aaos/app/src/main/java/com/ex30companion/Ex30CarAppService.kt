@@ -84,9 +84,14 @@ private class Ex30Screen(carContext: CarContext) : Screen(carContext) {
                 Action.Builder()
                     .setTitle(carContext.getString(R.string.battery_title))
                     .setOnClickListener(ParkedOnlyOnClickListener.create {
-                        val context = carContext.applicationContext
-                        context.startActivity(Intent(context, BatteryActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        if (BatteryDisplay.inPark(VehicleStateRepository.state.value)) {
+                            screenManager.push(BatteryScreen(carContext))
+                        } else {
+                            val hint = if (VehicleStateRepository.state.value.isEmpty())
+                                R.string.no_vehicle_data else R.string.battery_parked
+                            androidx.car.app.CarToast.makeText(carContext, hint,
+                                androidx.car.app.CarToast.LENGTH_SHORT).show()
+                        }
                     }).build()
             )
             .addAction(

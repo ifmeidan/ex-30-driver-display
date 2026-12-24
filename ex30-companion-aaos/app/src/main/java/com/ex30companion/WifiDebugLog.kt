@@ -68,18 +68,37 @@ internal object WifiDebugLog {
 
     fun show(context: Context): AlertDialog {
         val prefs = preferences(context)
+        val capture = VehicleStateRepository.distanceCheck
+        val check = capture.result()
         fun timeline(): String {
             val history = prefs.getString(HISTORY, "").orEmpty()
             if (history.isEmpty()) return context.getString(R.string.wifi_diagnostics_empty)
             return context.getString(R.string.wifi_diagnostics_order, BuildConfig.VERSION_CODE) +
-                "\n" + summary(context) + "\n\n" + history.replace("\n", "\n\n")
+                "\n" + summary(context) +
+                (if (check != null) "\n" + context.getString(if (check.stopped) R.string.distance_done
+                    else R.string.distance_running) else "") + "\n\n" + history.replace("\n", "\n\n")
         }
         val dialog = AlertDialog.Builder(context)
             .setTitle(R.string.wifi_diagnostics_title)
+            .setNegativeButton(R.string.distance_check) { _, _ ->
+                val details = capture.result()
+                val data = if (details == null) "" else context.getString(
+                    R.string.distance_stats, details.count, details.metres, details.gaps, details.longestMs
+                ) + "\n\n"
+                AlertDialog.Builder(context)
+                    .setTitle(R.string.distance_check)
+                    .setMessage(data + context.getString(R.string.distance_check_scope))
+                    .setPositiveButton(if (check == null) R.string.distance_start else R.string.distance_clear) { _, _ ->
+                        if (check == null) capture.begin() else capture.clear()
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
             .apply {
                 if (BridgeSettings.host(context) != null &&
                     BridgeSettings.network(context).needsWifi(BridgeSettings.navEnabled(context))) {
                     setNeutralButton(R.string.wifi_diagnostics_retry) { _, _ ->
+                        record(context, "Diagnostics · manual status refresh · no device picker")
                         BridgeService.connect(context)
                     }
                 }

@@ -9,7 +9,8 @@ Item {
     Behavior on shownSoc { NumberAnimation { duration: 400 } }
 
     Text {
-        text: vehicle.socUsesBms ? "BATTERY · BMS" : "BATTERY"
+        text: vehicle.socUsesBms ? "BATTERY · BMS"
+              : vehicle.socFallback ? "BATTERY · AAOS" : "BATTERY"
         color: Theme.subtext
         font.family: Theme.displayFont
         font.pixelSize: 19

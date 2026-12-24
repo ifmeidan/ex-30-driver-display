@@ -4,24 +4,37 @@ import android.os.SystemClock
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
-data class BatterySnapshot(val source: String, val fields: Map<String, String>, val ageMs: Long)
+data class ActiveSources(val soc: Int, val average: Int, val distance: Int, val channel: Int) {
+    companion object {
+        internal fun read(root: JSONObject): ActiveSources? {
+            val items = root.optJSONArray("_active") ?: return null
+            if (items.length() != 4) return null
+            val codes = (0..3).map { (items.opt(it) as? Int)?.takeIf { code -> code in 0..2 } ?: return null }
+            return ActiveSources(codes[0], codes[1], codes[2], codes[3])
+        }
+    }
+}
+
+data class BatterySnapshot(val source: String, val fields: Map<String, String>, val ageMs: Long,
+                           val tripSupported: Boolean = false, val active: ActiveSources? = null)
 
 /** A full snapshot replaces the old one. No cross-link or cross-session field merging. */
 internal class BatteryCache(private val now: () -> Long) {
-    private data class Entry(val at: Long, val data: Map<String, String>)
+    private data class Entry(val at: Long, val data: Map<String, String>, val tripSupported: Boolean, val active: ActiveSources?)
     private val entries = mutableMapOf<String, Entry>()
 
-    @Synchronized fun replace(source: String, data: Map<String, String>) {
-        entries[source] = Entry(now(), data)
+    @Synchronized fun replace(source: String, data: Map<String, String>, tripSupported: Boolean = false, active: ActiveSources? = null) {
+        entries[source] = Entry(now(), data, tripSupported, active)
     }
     @Synchronized fun clear(source: String) { entries.remove(source) }
+    @Synchronized fun expired(): Boolean = entries.isNotEmpty() && current() == null
     @Synchronized fun current(): BatterySnapshot? {
         val time = now()
         // Prefer the authenticated link for the dashboard. TCP remains the fast driving link.
         for (link in listOf("BLE", "Wi-Fi")) {
             val sample = entries[link] ?: continue
             val age = time - sample.at
-            if (age in 0..4500) return BatterySnapshot(link, sample.data, age)
+            if (age in 0..4500) return BatterySnapshot(link, sample.data, age, sample.tripSupported, sample.active)
         }
         return null
     }
@@ -30,17 +43,24 @@ internal class BatteryCache(private val now: () -> Long) {
 object BatteryFeed {
     private val cache = BatteryCache { SystemClock.elapsedRealtime() }
     fun current() = cache.current()
+    fun waitingLabel() = if (cache.expired()) R.string.battery_expired else R.string.battery_offline
     fun clearWifi() = cache.clear("Wi-Fi")
     fun clearBle() = cache.clear("BLE")
     fun wifi(frame: String) {
         try {
             val json = JSONObject(frame)
             if (json.optString("type") == "battery" && json.optInt("v") == 1) {
-                cache.replace("Wi-Fi", parse(json.getJSONObject("fields")))
+                val fields = json.getJSONObject("fields")
+                cache.replace("Wi-Fi", parse(fields), json.optInt("_trip") == 1, ActiveSources.read(fields))
             }
         } catch (_: org.json.JSONException) { /* drop malformed or unrelated lines */ }
     }
-    fun ble(frame: String) = cache.replace("BLE", parse(JSONObject(frame)))
+    fun ble(frame: String): Boolean {
+        val json = JSONObject(frame)
+        val supported = json.optInt("_trip") == 1
+        cache.replace("BLE", parse(json), supported, ActiveSources.read(json))
+        return supported
+    }
 
     private val ranges = mapOf(
         "avg_c" to -50.0..150.0, "max_c" to -50.0..150.0, "sensor" to 0.0..254.0,

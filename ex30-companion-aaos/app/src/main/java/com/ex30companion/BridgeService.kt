@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.os.Binder
 import android.os.IBinder
 import androidx.car.app.activity.CarAppActivity
 import androidx.core.app.NotificationCompat
@@ -26,6 +27,8 @@ class BridgeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var carService: CarPropertyService? = null
     private var bridge: BridgeClient? = null
+    // Navigation-only and telemetry need different TCP sessions on the same Wi-Fi.
+    private val wifi by lazy { BridgeWifi(this) { bridge?.closeSocketQuietly() } }
     private var ble: BleBridge? = null
     @Volatile private var displayPrefs = 0
     private var bleEnabled = false
@@ -77,13 +80,13 @@ class BridgeService : Service() {
         // old coalescer or the battery return path running on a navigation-only socket.
         val useWifi = mode.needsWifi(BridgeSettings.navEnabled(this))
         if (!useWifi || bridge?.wifiTelemetry != mode.wifiTelemetry) {
-            bridge?.stop()
+            bridge?.stop(keepWifi = useWifi)
             bridge = null
             BatteryFeed.clearWifi()
         }
         if (useWifi) {
             if (bridge == null) bridge = BridgeClient(
-                this, parkedState = parkedMonitor?.state,
+                this, wifi, parkedState = parkedMonitor?.state,
                 navEnabledProvider = { BridgeSettings.navEnabled(this) },
                 wifiTelemetry = mode.wifiTelemetry,
                 displayPrefsProvider = { displayPrefs },
@@ -96,7 +99,14 @@ class BridgeService : Service() {
         return START_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    // Local binder, no queued intent or replay on service/Activity recreation.
+    internal inner class WifiControls : Binder() {
+        fun connectNow(): Boolean = bridge != null &&
+            BridgeSettings.network(this@BridgeService).needsWifi(BridgeSettings.navEnabled(this@BridgeService)) &&
+            wifi.connectNow()
+    }
+
+    override fun onBind(intent: Intent?): IBinder = WifiControls()
 
     override fun onDestroy() {
         WifiDebugLog.record(this, "Bridge service stopping")

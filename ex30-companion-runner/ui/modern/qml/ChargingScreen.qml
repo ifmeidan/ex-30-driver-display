@@ -29,7 +29,8 @@ Item {
 
     Text {
         x: 72; y: 128 - baselineOffset
-        text: vehicle.socUsesBms ? "BATTERY · BMS" : "BATTERY"
+        text: vehicle.socUsesBms ? "BATTERY · BMS"
+              : vehicle.socFallback ? "BATTERY · AAOS" : "BATTERY"
         font.family: Theme.displayFont
         font.pixelSize: 20
         font.letterSpacing: 2.1

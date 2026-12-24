@@ -26,6 +26,7 @@ def clock(monkeypatch):
         monotonic = time
     fake = Clock()
     monkeypatch.setattr(module, "time", fake)
+    monkeypatch.setattr("shared.vehicle_data.time", fake)
     return fake
 
 
@@ -167,9 +168,14 @@ def test_bounded_jsonl_with_raw_and_aaos_reference(tmp_path, monkeypatch, parked
     lab.observe("224801", "624801A73A")
     lab.observe("224803", "6248039C40")
     lab.observe("224802", "6248023F9C")
-    parked.update(display_metrics={"soc_source": "bms", "soc_active": "bms"})
+    parked.update(display_metrics={"soc_source": "bms", "soc_active": "bms"},
+                  odometer=123, charge_state=3, speed_ns=123000000, speed_aaos=0.0,
+                  distance_epoch=4, distance_seq=12, distance_mm=70, distance_gaps=0)
     lab.after_cycle(proto, parked, lambda: True)
     row = json.loads(path.read_text())
+    assert row["dd01_km"] == 123 and row["dd01_age_ms"] >= 0
+    assert row["aaos"]["speed_ns"] == 123000000 and row["aaos"]["charge_state"] == 3
+    assert row["aaos"]["mm"] == 70 and row["aaos"]["gaps"] == 0
     assert row["aaos"]["soc_pct"] == 50 and row["aaos"]["kw"] == -4
     assert row["values"]["kw"] == -4
     assert row["values"]["4803"] == "9C40"
