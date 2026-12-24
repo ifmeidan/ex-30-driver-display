@@ -141,6 +141,78 @@ def check():
     print('CHECK OK · layout and imports only')
 
 
+def boot_events(lines):
+    """Only fixed labels and kernel-relative times leave this parser."""
+    milestones = {
+        'Starting NetworkManager.service': 'NetworkManager starting',
+        'Started NetworkManager.service': 'NetworkManager started',
+        'Started wpa_supplicant.service': 'supplicant started',
+        'Started driver-display.service': 'display service started',
+        'Modern display initialized': 'display initialized',
+        'INFO: listening on ': 'TCP listening',
+        'INFO: hello v=': 'TCP hello',
+        'INFO: clock synced to ': 'AAOS clock correction',
+        '(wlan0)': 'wlan0 observed',
+        'device (wlan0): supplicant interface state:': 'supplicant state',
+        'device (wlan0): state change: unavailable -> disconnected': 'wlan0 disconnected',
+    }
+    times = {}
+    pending = False
+    for line in lines:
+        stamp = re.match(r'^\[\s*(\d+\.\d+)\]', line)
+        if not stamp:
+            continue
+        at = float(stamp[1])
+        for text, label in milestones.items():
+            if text in line:
+                times.setdefault(label, at)
+        # Keep the first AP attempt separate from later hotspot/profile changes.
+        if 'device (wlan0): Activation: starting connection ' in line:
+            pending = "starting connection 'ex30-pi-ap'" in line and 'AP start' not in times
+            if pending:
+                times['AP start'] = at
+            elif 'AP start' not in times:
+                times.setdefault('other profile before AP', at)
+        elif pending and 'wlan0: AP-ENABLED' in line:
+            times.setdefault('AP enabled', at)
+        elif pending and 'device (wlan0):' in line:
+            if 'Activation: successful' in line:
+                times['AP activated'] = at
+                pending = False
+            elif re.search(r'Activation: failed|state change: \S+ -> (failed|deactivating|unmanaged|disconnected)\b', line):
+                times['AP activation interrupted'] = at
+                pending = False
+    return times
+
+
+def boot():
+    def read(*cmd):
+        try:
+            return run(*cmd, stdout=sp.PIPE, stderr=sp.DEVNULL, timeout=15, errors='replace').stdout
+        except (OSError, sp.SubprocessError):
+            return ''
+
+    journal = read('journalctl', '-b', '-q', '--no-pager', '-o', 'short-monotonic',
+                   '-u', 'NetworkManager.service', '-u', 'wpa_supplicant.service', '-u', UNIT,
+                   r'--grep=NetworkManager.service|driver-display.service|wpa_supplicant.service|\(wlan0\)|wlan0: AP-ENABLED|'
+                   'Modern display initialized|INFO: (listening on|hello v=|clock synced to)')
+    times = boot_events(journal.splitlines())
+    print('Current boot · first visible journal events in seconds since boot')
+    for event in sorted(times, key=times.get):
+        print(f'+{times[event]:.3f}s {event}')
+    if 'AP activated' not in times:
+        print('AP startup incomplete or missing from readable journal')
+    for a, b in [('NetworkManager started', 'AP start'), ('wlan0 disconnected', 'AP start'),
+                 ('AP start', 'AP activated'), ('AP activated', 'TCP hello')]:
+        if a in times and b in times and times[b] >= times[a]:
+            print(f'{a} to {b}: {times[b] - times[a]:.3f}s')
+    info = read('iw', 'dev', 'wlan0', 'info')
+    mode = re.search(r'(?m)^\s*type (AP|managed)\s*$', info)
+    channel = re.search(r'(?m)^\s*channel (\d{1,3})\b', info)
+    print('Radio now · mode', mode[1] if mode else 'unknown',
+          'channel', channel[1] if channel else 'unknown')
+
+
 def env():
     return dict(os.environ, PYTHONPATH=str(PKGS), QT_QPA_PLATFORM='wayland', EX30_TEST35='1')
 
@@ -429,17 +501,17 @@ def pack():
 
 def main(args):
     os.umask(0o077)
-    actions = {'check': check, 'prep': prep, 'key': show_key, 'start': lambda: start(True),
+    actions = {'check': check, 'boot': boot, 'prep': prep, 'key': show_key, 'start': lambda: start(True),
                'wifi': lambda: start(False),
                'restore': restore, 'pack': pack, 'reconnect': reconnect}
     if len(args) == 2 and args[0] == 'snap':
         snap(args[1])
     elif len(args) == 1 and args[0] in actions:
-        if args[0] not in ('pack', 'reconnect'):
+        if args[0] not in ('pack', 'reconnect', 'boot'):
             select_drop()
         actions[args[0]]()
     else:
-        raise RuntimeError('pi35 {check|prep|start|key|wifi|snap LABEL|reconnect|pack|restore}')
+        raise RuntimeError('pi35 {check|boot|prep|start|key|wifi|snap LABEL|reconnect|pack|restore}')
 
 
 if __name__ == '__main__':
