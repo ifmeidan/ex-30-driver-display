@@ -1,127 +1,43 @@
 # AAOS Bridge
 
-The EX30 head unit runs the Android Automotive companion app
-(`ex30-companion-aaos/` in this repository) that subscribes to vehicle
-properties via the `CarPropertyManager` API and pushes them to the Pi
-over TCP. This is the Pi-side receiver.
+Companion 1.0.19 (build 41) sends AAOS vehicle properties to the Pi by Wi-Fi TCP, [Bluetooth LE](battery_ble.md) or both. The [bridge protocol](../../ex30-companion-aaos/pi_bridge/protocol.md) describes schema 1 and includes example frames.
 
-The sender and receiver use the [AAOS bridge protocol](../../ex30-companion-aaos/pi_bridge/protocol.md).
+## Receiver
 
-## Module
+`main.py` starts `AaosBridgeReceiver` on `0.0.0.0:7878`. The server handles one TCP connection at a time, replacing the previous socket on connect. Each newline-delimited UTF-8 JSON frame allows 4 KiB including the newline, or 192 KiB for navigation. The optional GATT service passes authenticated snapshots to the same receiver.
 
-`aaos_bridge/receiver.py` — `AaosBridgeReceiver(shared, host, port,
-log_dir, stale_after_s, pack_capacity_wh)`. Started by `main.py`; runs in a
-daemon thread.
+- After a telemetry `hello`, Companion queues all available readings immediately. The Pi treats the first valid vehicle batch as full even from older senders. Later `full: true` batches and BLE snapshots also withdraw missing values. TCP deltas keep omitted fields. A JSON `null` withdraws an optional energy value.
+- A socket, `hello`, heartbeat, preference change or Maps message cannot make vehicle data current. A new TCP connection must deliver valid vehicle readings to take ownership. While BLE leads, ordered TCP changes such as an unplug or gear change stay private to that socket until its counter catches up. Only that socket's own on-change values can resume on a later delta. Speed, power and the charge estimate need fresh readings. Each update publishes source, freshness and values together in `SharedVehicleData`.
+- Fresh TCP telemetry has priority. The receiver also keeps the latest authenticated BLE snapshot in memory. On TCP closure or replacement, an eligible snapshot takes over immediately. If an open socket stops progressing, a newer BLE sample can take over after 0.5 s of TCP silence. This allows about five raw speed samples at 10 Hz. The receiver checks both on arrival and on a 0.2 s watchdog. Single-source TCP readings expire after 15 s, BLE snapshots after 3 s from receipt. Navigation has an independent 15 s timeout.
+- The receiver rejects regressing distance counters from either transport and remembers four retired AAOS epochs. A frozen sequence cannot keep a speed live. The speed readout expires after 3 s without motion samples even if other vehicle readings continue. At a parked socket transition an older BLE counter cannot replace a newer TCP value. Only the Trip panel may remain visible for up to 1.25 s if both sources recently confirmed P and zero speed at the same distance.
+- The `AAOS vehicle TCP -> BLE` and `AAOS vehicle BLE -> TCP` log lines timestamp source transitions. `last_tcp_ms_ago` measures the age of the previous TCP reading and `ble_sample_ms_ago` the age of the BLE snapshot at the transition. These use the Pi's monotonic clock. A missing timestamp reads −1. Log timestamps describe receiver decisions, not display refresh times.
+- The receiver filters incoming fields against [`telemetry.py`](../aaos_bridge/telemetry.py). Accepted TCP telemetry and connection events go to `logs/aaos_bridge_YYYYMMDD.jsonl`. This log excludes `trip` and navigation. Enable `--battery-lab` for separate [trip diagnostics](pid_map.md#trip-diagnostics).
+- The `dashboard()` callback in `main.py` supplies numeric battery readings and optional [`_active` feedback](../../ex30-companion-aaos/pi_bridge/protocol.md#battery-source-feedback) to both transports. This reports the effective charge, consumption, distance and vehicle feed sources to Companion. A BLE battery reply can therefore identify TCP as the vehicle feed.
 
-- TCP server on `0.0.0.0:7878`, single connection (drops the previous on
-  a new connect — matches protocol).
-- Line-delimited UTF-8 JSON. Each telemetry frame accepts up to 4 KiB including its newline. Navigation frames accept up to 192 KiB to carry Maps imagery.
-- Whitelist of allowed wire fields enforced before any `setattr` on
-  `VehicleData`, so a future schema bump can never silently set arbitrary
-  attributes.
-- Accepted vehicle telemetry is appended to
-  `logs/aaos_bridge_YYYYMMDD.jsonl` for offline replay.
-- After 15s without a telemetry frame (heartbeat, state, etc.), `aaos_stale`
-  flips back to `True`.
+## Field mapping
 
-## Field mapping — AAOS is the live source when connected
+The original 13 readings have four nullable extensions for usable capacity, time to target, charge percentage limit and charging current limit. A separate `trip` array carries charge state, the distance preference and cumulative raw-speed counter. Older senders can omit it. The Pi then uses DD01 for distance.
 
-Schema 1 telemetry includes the original 13 fields plus three optional readings for current usable capacity, charging time and charge target. The receiver stores the original readings and derives display values in `SharedVehicleData`.
+| Wire field | Pi field or use | Conversion |
+|---|---|---|
+| `speed_display_aaos` | `speed` | Rounded m/s × 3.6 in km/h |
+| `speed_aaos` | Raw speed | Signed m/s. TCP `speed_ns` gives VHAL sample time in nanoseconds when available. |
+| `soc_aaos` | `soc` | 100 × remaining Wh / selected capacity, capped at 100% |
+| `ambient_temp_aaos` | `ambient_temp` | °C |
+| `gear` | `gear` | `UNKNOWN` clears the known flag |
+| `charge_port_connected` | `is_charging` | Plug presence controls the charging screen |
+| `charge_time_remaining_s` | `charge_time_remaining_s` | The EX30 dashboard converts raw minutes to seconds once, for both TCP and BLE. |
+| `battery_power_mw` | `charge_power_kw` | Divide by 1,000,000. Positive means charging or regen. |
+| `battery_power_mw` | `power_kw` | Negate and divide by 1,000,000. Positive means discharge. |
 
-1. **Raw `_aaos`-suffixed fields** for divergence diagnostics:
-   `speed_aaos`, `soc_aaos` (Wh), `ambient_temp_aaos`, etc. These mirror
-   the wire schema 1:1 in their native units.
+AAOS charge uses current usable capacity, falling back to nominal capacity reported by the car. Without either, the gauge stays blank. For example, 41,665 Wh yields 65% with 64,100 Wh usable capacity and about 63% with 66,000 Wh nominal capacity. On the same TCP socket, unchanged capacity, plug and target settings can resume after silence. Charge percentage requires live energy and remaining time requires a fresh estimate.
 
-2. **Canonical OBD-shared fields** — the receiver also writes the same
-   data, unit-converted, onto the fields the UI was already binding to:
+## Dashboard and OBD readings
 
-   | Wire field                                       | Canonical field      | Conversion                          |
-   |--------------------------------------------------|----------------------|-------------------------------------|
-   | `speed_display_aaos` (m/s), display-only         | `speed` (km/h)       | `round(m/s × 3.6)`                  |
-   | `soc_aaos` (Wh)                                  | `soc` (%)            | `100 × Wh / selected capacity`       |
-   | `ambient_temp_aaos`                              | `ambient_temp`       | identity (both °C)                  |
-   | `gear`                                           | `gear`               | identity                            |
-   | `charge_port_connected` (bool)                   | `is_charging`        | identity (drives the charging UI)   |
-   | `battery_power_mw` (signed mW)                   | `charge_power_kw`    | mW ÷ 1e6 (signed; + = charging/regen) |
-
-   The dashboard first uses `current_pack_capacity_wh` (`EV_CURRENT_BATTERY_CAPACITY`),
-   then `pack_capacity_wh` (`INFO_EV_BATTERY_CAPACITY`), then the configured
-   fallback (66,000 Wh by default). Energy or capacity updates can recalculate
-   SoC. Only energy from the same live session can trigger a calculation.
-   For example, 41,665 Wh ÷ 64,100 Wh displays 65%. An older Companion
-   supplying only the 66,000 Wh nominal capacity displays 63% for that energy.
-   The runner holds the last displayed SoC through an outage. On the same
-   socket, unchanged measurements of capacity, plug state and charge target
-   can resume with the next battery message. The receiver requires fresh
-   energy to calculate SoC and a fresh estimate to show remaining charge
-   time. A new connection starts with no observations.
-
-   Trip energy continues to use nominal-normalized SoC so earlier persisted
-   trip baselines remain comparable. A change in usable capacity alone can
-   move the displayed SoC but cannot consume trip energy. The reserve distance
-   subtracts 10% of the usable pack when available.
-
-   Notes:
-   - **Speed is display-only (no fallback)**: AOSP's `PERF_VEHICLE_SPEED`
-     is the raw wheel-speed value; `PERF_VEHICLE_SPEED_DISPLAY` is the
-     calibrated number the dashboard speedometer shows (slightly higher
-     than truth, by Volvo's own bias). The displayed `speed` is fed
-     **only** from `speed_display_aaos` so the screen always matches the
-     car's own speedometer. The raw `speed_aaos` is recorded in the
-     `_aaos` namespace for divergence diagnostics but **must never** drive
-     the display — it arrives at a higher cadence than the calibrated copy,
-     so any fallback makes the digits bounce between sources. A frame that
-     omits the calibrated value just leaves the last shown speed in place.
-     (This fallback was intentionally removed; do not re-add it.) If the
-     bridge goes stale entirely, the UI blanks the numeral to `–` rather
-     than leave a frozen value on screen.
-   - **Charging trigger**: the screen swap (drive ↔ charging) is driven by
-     `is_charging`, which AAOS sets from `charge_port_connected`. Plug in
-     the cable → screen flips, regardless of whether the car is actively
-     drawing power yet.
-
-### UI bindings driven by AAOS
-
-- **Speed numeral**: `d.speed` (canonical, fed from `speed_display_aaos`).
-- The charge percentage and horizontal bar use `d.soc`, derived from `soc_aaos`.
-- The footer shows the car’s range to 0% alongside the trip computer’s estimate to 10%. A stale or missing car range appears as a dash.
-- **Theme** (`_is_day`): when the bridge is fresh, `night_mode` from the
-  head unit is the source of truth. When the bridge is stale, falls back
-  to the local clock (`DAY_START_HOUR..NIGHT_START_HOUR`).
-- **Drive ↔ charging screen swap**: `d.is_charging` (canonical, fed from
-  `charge_port_connected`).
-- A positive `charge_time_remaining_s` shows the vehicle's estimate in hours and minutes, rounded up to the next minute. A valid `charge_percent_limit_pct` shows the car's target. Each is optional and visible only with a confirmed plug and live cabin link. A zero duration clears the estimate.
-- Charging power comes from `d.charge_power_kw`, derived from `battery_power_mw`. It shows a dash and pauses curve sampling while the cabin feed is stale.
-
-The UI never branches on AAOS vs OBD — it just reads the canonical
-field. The receiver and the poller cooperate via `aaos_stale` to make
-sure exactly one of them is the writer at any moment.
-
-## OBD2 suppression while AAOS is fresh — and what "takeover" really covers
-
-The poller (`obd2/poller._push_to_shared`) consults `aaos_stale` and skips
-writes for fields AAOS provides — so the slower OBD path doesn't clobber a
-freshly-arrived bridge value between ticks. Fields with no AAOS
-counterpart (`battery_temp`, `hv_voltage`, `hv_current`, `odometer`,
-`brake_pct`) keep flowing from OBD2 unchanged regardless of bridge state.
-
-When AAOS goes stale (no frames for 15 s) the suppression lifts, but that
-only matters for fields the poller is actually polling. Be precise about
-what happens per field:
-
-- **Power / regen gauge + session energy — real hot standby.** The poller
-  reads HV current and voltage (BECM, MEDIUM lane) the whole time and
-  keeps its own energy integrators running, so when the bridge goes stale
-  it takes over within a poll cycle, without a discontinuity.
-- **Speed — no fallback, by design.** The OBD speed DID is registered but
-  parked at `PollGroup.NONE` and never polled. On staleness the UI blanks
-  the speed numeral to `–` (see `SpeedCluster.qml`) instead of freezing
-  the last value or substituting the raw wheel speed.
-- **SoC — dormant fallback only.** The dash-SoC DID (`D901` on VCFRONT)
-  is confirmed and registered, but also `PollGroup.NONE`; on staleness the
-  SoC display simply holds its last value. Promoting the DID back into a
-  lane is a one-line `poll_group` change if you want a live OBD2 SoC.
-- The car range shows a dash while stale. The last gear remains on the indicator. The parked summary requires a P reading on the current feed.
+- Only calibrated speed drives the speedometer. Companion build 40 includes the current calibrated speed when available alongside raw speed on TCP. The Pi accepts each speed in the range −100 to 100 m/s. A stale vehicle feed blanks speed, car range and live charging power, pauses charge-curve sampling and switches the day/night theme to local time.
+- A live connected port enables the reported charge target and positive time estimate. The EX30 dashboard interprets a raw value of `126` as **2 h 6 min**. Logging and standby caches retain the wire value. Use `main.py --charge-time-unit seconds` for an emulator or a car reporting standard AAOS seconds. Zero, invalid or withdrawn values and unplugging clear the estimate. The [charge period rules](pid_map.md#charge-periods) determine when to reset the trip.
+- The main gauge always uses AAOS. For the trip average, the driver can choose AAOS or BMS. BMS uses DID `4801` and the nominal capacity reported by the vehicle. A missing BMS estimate can fall back to AAOS. Missing values show a dash. [Energy, range and distance calculations](pid_map.md#charge-and-consumption)
+- OBD polling continues for brakes, pack readings and odometer. While AAOS is fresh, the poller suppresses writes to shared AAOS power and session counters. When AAOS expires, OBD voltage and current can supply power and session energy. The OBD speed and VCFRONT `D901` dashboard percentage remain outside the polling lanes.
 
 ## Standalone / debugging
 
@@ -129,16 +45,15 @@ what happens per field:
 python -m aaos_bridge.receiver --port 7878 --log-dir logs
 ```
 
-Prints a snapshot summary every 5s. Useful when bench-testing the
-Android sender without the full UI.
+Prints a snapshot summary every 5 s. The standalone receiver and Python API default to seconds for bench testing. Pass `--charge-time-unit minutes` or `charge_time_in_minutes=True` for EX30 readings.
 
 ### Google Maps notification forwarding (`nav` frames)
 
-Off by default on both ends. To test in a parked car or on the bench:
+Navigation sharing starts disabled on both ends. Enable it while parked or on the bench.
 
 1. **On the head unit**, open **Wi-Fi settings** and set the local Pi host.
    Turn on **Google Maps navigation** and grant Android Notification Access
-   when prompted. The same switch turns sharing off. Use Companion 1.0.9 with its matching Pi runner and enable sharing again when upgrading from 1.0.8.
+   when prompted. The same switch turns sharing off. When upgrading from the token-only format used before Companion 1.0.9, enable sharing again.
 2. **On the Pi**
    - Pass `--aaos-nav` to `main.py` (or `python -m aaos_bridge.receiver --aaos-nav`)
      to enable processing of `type: "nav"` frames.
@@ -165,74 +80,24 @@ Off by default on both ends. To test in a parked car or on the bench:
 
 ## Wall-clock sync
 
-The Pi has no RTC battery and is offline outside the car, so its system
-clock is wrong on every boot. Every bridge frame already carries `ts`
-(epoch ms, wall-clock UTC from `System.currentTimeMillis` in the AAOS
-app), so the head unit's GPS-disciplined time is a free time source —
-the receiver pulls from it instead of relying on NTP.
+An offline Pi can start with an incorrect clock. `ClockSyncer` uses wall-clock `ts` in epoch milliseconds from accepted TCP vehicle and connection frames. BLE, navigation updates and monotonic `speed_ns` values do not set the clock.
 
-`aaos_bridge/clock_sync.py` — `ClockSyncer.consider(frame_ts_ms)`:
-- If `|frame_ts - now| > 5s` AND it's been ≥ 5 min since the last sync
-  attempt, shells out to `sudo -n /usr/local/sbin/aaos-set-time <epoch>`.
-- Auto-disabled (no-op) if the helper isn't installed; logs once at
-  startup so it's obvious why the clock isn't moving.
-- Sync runs **before** marking the cabin feed fresh so a forward-jump in wall-clock
-  doesn't make the staleness watchdog immediately mark the source stale.
-
-Privileged surface is intentionally minimal: a single root-owned shell
-script (`scripts/aaos-set-time`) that validates the arg is a sane
-epoch-seconds integer (1.7e9..4.0e9), plus a sudoers drop-in
-(`scripts/aaos-set-time.sudoers`) granting NOPASSWD only for that path.
-Install with `bash scripts/install_clock_sync.sh` on the Pi (one-shot).
-The installer runs `visudo -c` and rolls back on failure so you can't
-brick sudo.
-
-Note: this only fixes the wall-clock offset. Timezone is a separate
-config; set it once with `sudo timedatectl set-timezone <your/timezone>`.
+Install the optional helper with `bash scripts/install_clock_sync.sh`. The installer validates the sudoers change with `visudo -c`. Without the executable helper, sync stays off. For drift of at least five seconds, the receiver runs `sudo -n /usr/local/sbin/aaos-set-time <epoch>` at most once every five minutes, before recording telemetry freshness. The helper validates epoch seconds. Configure the time zone separately with `sudo timedatectl set-timezone <your/timezone>`.
 
 ## Pi-as-AP transport
 
-In the car the Pi has no internet, and the EX30 head unit may or may
-not be on the same network as the Pi. Solution: the Pi runs a WiFi AP
-on `wlan0`, the head unit joins it, and the bridge socket targets the
-Pi's AP IP. OBD link is Bluetooth so the WiFi radio is free.
+`scripts/install_pi_ap.sh` recreates the NetworkManager profile `ex30-pi-ap` on `wlan0`. It defaults to SSID `ex30-pi`, channel 6 on 2.4 GHz, WPA2-PSK, shared IPv4 at `192.168.4.1/24` and autoconnect priority 100. Set `AP_COUNTRY` and your own `AP_PASS` of at least eight characters. Use `AP_SSID` to override the name. Enabling the AP replaces any Wi-Fi client connection on that radio.
 
-`scripts/install_pi_ap.sh` — one-shot installer:
-- Creates a NetworkManager connection `ex30-pi-ap` (idempotent: drops
-  any prior version first).
-- AP mode on `wlan0`, channel 6 / 2.4 GHz, WPA2-PSK.
-- SSID defaults to `ex30-pi` (override with `AP_SSID=…`). `AP_PASS` is
-  required and has no default — it must be ≥ 8 chars. Shipping a
-  passphrase here would be no protection: anyone in range who joins the
-  AP can reach the bridge port and feed the display fabricated values.
-- Static address `192.168.4.1/24`, `ipv4.method shared` so
-  NetworkManager's built-in dnsmasq hands out DHCP leases to clients.
-  IPv6 ignored. No internet upstream — DNS is dnsmasq-local-only.
-- Sets the WiFi regulatory domain (`AP_COUNTRY=…`, required — it's
-  per-country) so the radio is allowed to TX. Unmasks `wpa_supplicant`
-  if it was masked — NM uses it for AP-mode auth.
-- `connection.autoconnect-priority 100` so the AP wins over any
-  remembered client SSIDs at boot.
+Save the network in the car and enable auto-connect. In Companion, use **Save profile** to store the host and optional network name. A named profile checks SSID and security type. A blank name follows the Wi-Fi selected in car settings. In builds with targeted reconnection, an awake named profile watches for Android auto-join and schedules scans at 20, 30, 60 and 120 seconds after wake or Wi-Fi loss, then every 45 seconds while disconnected. Only **Connect now** can open the manual connection picker while parked.
 
-Save the Pi network in the head unit's Wi-Fi settings and enable auto-connect.
-Use **Wi-Fi settings → Save and connect** during initial setup. Companion
-automatically tries the receiver when the Wi-Fi link becomes available.
-While awake it retries on the same link if the runner starts late or restarts,
-with up to 30 seconds between attempts.
-A named profile must match the joined SSID and security type. Leaving the SSID
-empty uses the Wi-Fi selected in car settings.
-
-If the head unit ever refuses to keep an internet-less network up
-despite the user tapping "Stay connected," the fallback would be a tiny
-captive-portal responder on the Pi answering `GET /generate_204` with
-`204 No Content`. Not implemented — it has not been needed in practice.
+A usable Wi-Fi route triggers an immediate TCP attempt. Companion retries one second after an established session ends. Failed attempts back off for two seconds, then three, then five seconds while the same route is available.
 
 ## Tests
 
-- `tests/test_aaos_bridge.py` — end-to-end socket tests:
-  whitelist filtering, JSON tolerance, log file written, stale flag,
-  drop-old-on-new connection, canonical alias writes with unit conversion.
-- `tests/test_aaos_obd_priority.py` — verifies the poller suppresses
-  AAOS-covered fields when fresh and resumes when stale.
-- `tests/test_clock_sync.py` — drift threshold, cooldown, bogus-ts
-  rejection, helper-failure handling, disabled-when-missing.
+From the runner directory, run the socket, transport, source selection and trip tests with the project’s Python environment.
+
+```sh
+python3 -m pytest -q tests/test_aaos_bridge.py tests/test_aaos_obd_priority.py tests/test_clock_sync.py \
+  tests/test_battery_bridge.py tests/test_ble_battery.py tests/test_bms_trip.py tests/test_trip_distance.py \
+  tests/test_charge_time_units.py tests/test_charge_telemetry.py tests/test_vehicle_handoff.py
+```

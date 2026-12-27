@@ -23,7 +23,7 @@ Item {
 
     Text {
         y: -26 - baselineOffset
-        text: "Charging curve"
+        text: "Charging curve · BMS %"
         font.family: Theme.displayFont
         font.pixelSize: 27
         color: Theme.text
@@ -31,7 +31,7 @@ Item {
     Text {
         anchors.right: parent.right
         y: -26 - baselineOffset
-        text: "kW"
+        text: "AAOS kW"
         font.family: Theme.displayFont
         font.pixelSize: 21
         color: Theme.subtext

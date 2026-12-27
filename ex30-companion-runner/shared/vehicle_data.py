@@ -17,6 +17,20 @@ if TYPE_CHECKING:
     from aaos_bridge.navigation_display import NavigationDisplay
 
 
+# Reject separated voltage/current readings and avoid extending power
+# estimates through a Bluetooth outage or a sleep/wake transition.
+BMS_MAX_SKEW_S = 1.25
+BMS_MAX_GAP_S = 6.0
+
+
+@dataclass(frozen=True)
+class BmsEnergy:
+    """Session counters from the single OBD poller, independent of AAOS."""
+    at: float
+    consumed_kwh: float
+    recovered_kwh: float
+
+
 @dataclass
 class VehicleData:
     """All vehicle state consumed by the display."""
@@ -25,6 +39,17 @@ class VehicleData:
     battery_temp: float = 0.0       # °C  (HV battery)
     soc: float = 0.0                # %   (display SoC)
     hv_soc: float = 0.0             # %   (raw BMS SoC)
+    hv_soc_at: float | None = None  # monotonic time, including a valid 0%
+    bms_energy: BmsEnergy | None = None
+    soc_source: str = "aaos"        # retained for compatibility with legacy display status
+    consumption_source: str = "aaos"
+    distance_source: str = "odo"  # preference only. DD01 remains the fallback.
+    charge_state: int | None = None  # EV_CHARGE_STATE, independent of plug presence
+    distance_epoch: int | None = None  # random AAOS accumulator session
+    distance_seq: int | None = None
+    distance_mm: int | None = None  # cumulative, never a per-packet increment
+    distance_gaps: int | None = None
+    display_metrics: dict = field(default_factory=dict)  # immutable by convention, local diagnostics
     ambient_temp: float = 0.0       # °C
     odometer: int = 0               # km
     is_charging: bool = False
@@ -60,7 +85,10 @@ class VehicleData:
     aaos_stale: bool = True                # True until first frame; flipped
                                            # back to True after >15s silence.
     aaos_last_msg_ts: float = 0.0          # epoch seconds, last frame received
+    aaos_source: str = "none"              # receiver-owned metadata, never accepted on the wire
+    parked_transition_until: float = 0.0   # monotonic, parked Trip summary only
     speed_aaos: float = 0.0                # m/s (signed; negative = reverse)
+    speed_ns: int | None = None            # VHAL raw speed measurement time, TCP only
     speed_display_aaos: float = 0.0        # m/s, dash-calibrated
     soc_aaos: float | None = None          # reported remaining energy (Wh) in the current session
     battery_power_mw: float = 0.0          # raw VHAL mW: +charge/regen, -discharge
@@ -77,11 +105,12 @@ class VehicleData:
     charge_port_connected: bool | None = None
     charge_time_remaining_s: int | None = None
     charge_percent_limit_pct: float | None = None
+    charge_current_limit_a: float | None = None  # user-selected AC limit
     ambient_temp_aaos: float = 0.0         # °C
     night_mode: bool = False
     nominal_pack_capacity_wh: float | None = None   # INFO_EV_BATTERY_CAPACITY sample
     current_pack_capacity_wh: float | None = None   # EV_CURRENT_BATTERY_CAPACITY sample
-    pack_capacity_wh: float = 0.0       # nominal capacity used for trip accounting (config until measured)
+    pack_capacity_wh: float | None = None  # vehicle-reported basis for the trip percentage
     nominal_soc_pct: float | None = None  # keep existing charge-to-charge trip baselines on their original basis
 
     battery_temp_at: float | None = None  # monotonic time of the last OBD temperature reading
@@ -91,6 +120,7 @@ class VehicleData:
     range_known: bool = False
     charge_power_known: bool = False
     odometer_known: bool = False
+    odometer_at: float | None = None
     ambient_temp_known: bool = False     # AAOS sends changes only, including the initial value
 
 
@@ -119,6 +149,8 @@ class SharedVehicleData:
     def update(self, **kwargs) -> None:
         """Set one or more fields atomically."""
         with self._lock:
+            if "hv_soc" in kwargs:
+                self._data.hv_soc_at = time.monotonic()
             if "battery_temp" in kwargs:
                 self._data.battery_temp_at = time.monotonic()
             if "gear" in kwargs:
@@ -133,6 +165,7 @@ class SharedVehicleData:
                 self._data.charge_power_known = True
             if "odometer" in kwargs:
                 self._data.odometer_known = True
+                self._data.odometer_at = time.monotonic()
             if "ambient_temp" in kwargs:
                 self._data.ambient_temp_known = True
             for key, value in kwargs.items():

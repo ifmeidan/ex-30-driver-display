@@ -1,6 +1,8 @@
 # EX30 Driver Display
 
-A Raspberry Pi drives an 8.8″ display behind the Volvo EX30’s steering wheel. It combines read-only OBD2 measurements with speed, range, gear and optional Google Maps guidance sent over local Wi-Fi by EX30 Companion on the car’s Android Automotive head unit. [Setup guide](SETUP.md) · [Version history](CHANGELOG.md)
+A Raspberry Pi drives an 8.8″ display behind the Volvo EX30’s steering wheel. It combines read-only OBD2 measurements with speed, range and gear from EX30 Companion on Android Automotive. Choose Wi-Fi, Bluetooth LE or both for vehicle and battery data. Optional Google Maps guidance uses Wi-Fi. [Setup guide](SETUP.md) · [Version history](CHANGELOG.md)
+
+**Internal candidate · 1.0.19 (41)** — [Field results, compatibility and review checklist](ex30-companion-aaos/docs/release-41.md) · [Türkçe test rehberi](TEST-41-TR.md). Features on this branch may be ahead of the closed testing track.
 
 ![Driving at 72 km/h with 68% battery and a right exit in 0.6 mi for Shoreline Blvd](ex30-companion-runner/docs/screenshots/v1.0.9/drive-day-freeway-exit.png)
 
@@ -31,7 +33,7 @@ What the project set out to do, and where each item landed:
 | Scope item | Status |
 |---|---|
 | Speed, matching the car's own speedometer exactly | ✅ live (AAOS `PERF_VEHICLE_SPEED_DISPLAY`; AAOS-only — blanks to `–` if the cabin link drops) |
-| Battery SoC + range | ✅ live (AAOS; an OBD2 SoC DID is confirmed but not polled — see the source table below) |
+| Battery SoC + range | AAOS supplies both readings. |
 | Live power / regen gauge (kW) | ✅ live (AAOS battery power; OBD2 HV V×I fallback) |
 | Brake-pressure gauge | ✅ live (OBD2, 4-channel multi-DID read) |
 | HV battery temperature | ✅ live (OBD2 BECM) |
@@ -42,7 +44,7 @@ What the project set out to do, and where each item landed:
 | Day / night theme | ✅ live (follows the car's own `NIGHT_MODE`) |
 | Google Maps guidance | The Pi’s drive screen shows the current notification’s distance, road, ETA and artwork when Maps supplies them. The parked screen shows trip and session totals. [Setup and upgrade instructions](SETUP.md#share-google-maps-navigation) |
 | TPMS (4 wheels) | ✅ read out successfully during research; not on-screen |
-| 12 V battery voltage | ✅ confirmed (adapter `ATRV`), not currently on-screen |
+| 12 V battery voltage | Available on the Companion battery screen in Park (adapter `ATRV`) |
 | Turn signals | ⬜ open — not exposed on OBD2 gateway or granted AAOS property |
 | Blind-spot (BLIS) indicators | ⬜ open — same blocker; UI exists, driven only in the demo |
 | Zero battery drain when parked | ✅ standby/sleep protection on all three links (see below) |
@@ -64,6 +66,7 @@ flowchart LR
     DISP["Waveshare 8.8″ display"]
     OBD -- "Bluetooth RFCOMM\nvLinker MC+" --> POLL
     HU -- "WiFi (Pi's own AP)\nline-delimited JSON" --> RX
+    HU <-->|"Optional BLE GATT"| RX
     POLL --> SVD
     RX --> SVD
     SVD --> UI
@@ -74,7 +77,7 @@ Two independent data paths feed one shared model:
 
 - **AAOS companion app** ([`ex30-companion-aaos/`](ex30-companion-aaos/))
   reads up to 16 vehicle properties through the public `android.car` API and
-  streams them over the Pi's own WiFi access point. It is the live source
+  streams them over the selected local links. It is the live source
   for speed, SoC, range, gear, charging state, and day/night — the values
   the head unit itself trusts.
 - **OBD2** ([`ex30-companion-runner/obd2/`](ex30-companion-runner/obd2/))
@@ -84,18 +87,21 @@ Two independent data paths feed one shared model:
 
 ### Who provides what
 
-| Value on screen | Live source | If the AAOS bridge goes stale (15 s without a frame) |
+| Value on screen | Live source | If vehicle readings stop |
 |---|---|---|
-| Speed | AAOS `PERF_VEHICLE_SPEED_DISPLAY` | numeral blanks to `–` — no OBD2 fallback, deliberately (see below) |
+| Speed | AAOS `PERF_VEHICLE_SPEED_DISPLAY` | numeral blanks to `–` after three seconds without a fresh speed sample |
 | Power / regen gauge + session energy | AAOS battery power | OBD2 takes over automatically (HV V×I, polled in the background as a hot standby) |
-| SoC % | AAOS remaining Wh divided by current usable capacity, with nominal capacity as fallback | last value holds; the OBD2 SoC PID is dormant |
+| SoC % | AAOS remaining energy and vehicle-reported capacity | Unavailable or expired charge readings show a dash. |
+| Average consumption | AAOS remaining energy or BMS SoC drop × AAOS nominal capacity | Both use DD01 by default, with optional calibrated raw-speed distance. [Calculation details](ex30-companion-runner/docs/pid_map.md) |
 | Range to 0% | AAOS | shown as a dash |
 | Gear, parking brake, ignition | AAOS | last value holds |
 | Day / night theme | AAOS `NIGHT_MODE` | falls back to the local clock |
 | Ambient temperature | AAOS | last reading remains available while OBD is connected |
 | Brake gauge | OBD2 (4-channel multi-DID) | unaffected — always OBD2 |
 | HV battery temperature, odometer | OBD2 | measured independently. A disconnected OBD link or a temperature older than 60 seconds clears the temperature and its alert |
-| Charging screen | AAOS charge port, battery power, charge target and time remaining | holds the charging screen, blanks kW, hides the target and time, and pauses the curve |
+| Charging screen | AAOS charge port, power, target and EX30 time in minutes. The curve uses fresh BMS SoC | holds the charging screen, blanks kW, hides the target and time, and pauses the curve |
+
+With both links active, the Pi can switch to fresh authenticated BLE data when TCP closes or stalls. Other TCP telemetry expires after 15 seconds and BLE snapshots expire after 3 seconds. A partial BMS baseline can fall back to a complete AAOS period for the last-charge summary.
 
 While the bridge is fresh, the OBD2 poller suppresses its own writes for
 AAOS-covered fields so the two sources never fight over the same value.
@@ -201,7 +207,7 @@ reverse-engineered into a data source:
 
 ## Getting the AAOS app
 
-EX30 Companion uses the **Google Play closed testing track**. The car app shows the Pi driver display’s connection state. While parked, choose **Set up display** to configure receiver Wi-Fi or Google Maps sharing.
+EX30 Companion uses the **Google Play closed testing track**. The car app shows the Pi driver display’s connection state. While parked, choose **Set up display** to configure Wi-Fi, [Bluetooth LE](ex30-companion-runner/docs/battery_ble.md), Google Maps sharing and the average consumption and distance sources. The charge gauge follows AAOS. **Battery** on the home template shows live readings in Park. See the [build 41 internal test guide in Turkish](TEST-41-TR.md).
 
 To request access, open a repository issue or contact the maintainer. Enroll with the Google account used in the car, then open Google Play on the car’s screen and search for **EX30 Companion**. [Issues](https://github.com/ifmeidan/ex-30-driver-display/issues) · [Maintainer](https://github.com/ifmeidan)
 

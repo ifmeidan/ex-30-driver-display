@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Button xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:viewBindingIgnore="true"
+    style="@style/BatteryAction"
+    android:textColor="@color/battery_accent"
+    android:text="@string/wifi_diagnostics_title" />

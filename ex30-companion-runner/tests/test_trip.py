@@ -120,14 +120,45 @@ def test_range_to_10_skipped_below_10pct(tmp_path):
     assert m.range_to_10_km is None
 
 
-def test_pack_capacity_defaults_when_zero(tmp_path):
+def test_missing_capacity_never_creates_energy_from_percentages(tmp_path):
     tracker = TripTracker(_state_file(tmp_path))
     tracker.update(**_frame(odometer=10_000, soc=100.0, pack_capacity_wh=0.0))
     m = tracker.update(
         **_frame(odometer=10_050, soc=87.5, pack_capacity_wh=0.0)
     )
-    # A 12.5 percentage point drop on the 66 kWh fallback uses 8.25 kWh.
-    assert m.kwh_used == pytest.approx(8.25)
+    assert m.km == 50 and m.kwh_used is None
+    assert m.range_to_10_km is None and m.efficiency_kwh_per_100km is None
+
+
+def test_energy_before_capacity_survives_restart_and_preserves_distance(tmp_path):
+    path = _state_file(tmp_path)
+    tracker = TripTracker(path)
+    tracker.update(**_frame(soc_available=False, pack_capacity_wh=None, aaos_energy_wh=48_000.))
+    tracker.flush()
+    tracker = TripTracker(path)
+    waiting = tracker.update(**_frame(odometer=10_005, soc_available=False, pack_capacity_wh=None,
+                                      aaos_energy_wh=47_000.))
+    assert waiting.km == 5 and waiting.kwh_used == 1.
+    assert waiting.range_to_10_km is None
+    measured = tracker.update(**_frame(odometer=10_010, soc=46_000 / 60_000 * 100.,
+                                       pack_capacity_wh=60_000, aaos_energy_wh=46_000.))
+    assert measured.diagnostics["period_restored"] and measured.km == 10
+    assert measured.kwh_used == 2. and measured.efficiency_kwh_per_100km == 20.
+    assert tracker.baseline[:2] == (10_000, 80.)
+
+
+def test_delayed_capacity_after_restart_does_not_hide_a_charge(tmp_path):
+    path = _state_file(tmp_path)
+    before = TripTracker(path)
+    before.update(**_frame(soc=50., aaos_energy_wh=32_000.))
+    before.flush()
+    after = TripTracker(path)
+    waiting = after.update(**_frame(soc_available=False, pack_capacity_wh=None, aaos_energy_wh=48_000.))
+    assert waiting.diagnostics["period_id"] == 1
+    seen = after.update(**_frame(soc=75., aaos_energy_wh=48_000.))
+    assert seen.diagnostics["period_id"] == 2
+    assert seen.diagnostics["period_reason"] == "inferred_charge"
+    assert after.baseline[:2] == (10_000, 75.)
 
 
 # --- regen tracking -----------------------------------------------------

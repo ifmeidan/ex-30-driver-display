@@ -88,13 +88,17 @@ Item {
         spacing: 42
         Metric {
             objectName: "averageConsumption"
-            iconKind: "efficiency"; unit: "kWh/100 km"
+            // The BMS label occupies the icon's width at long trip distances.
+            iconKind: (vehicle.consumptionUsesBms || vehicle.consumptionFallback) && vehicle.tripEfficiency >= 0 ? "" : "efficiency"
+            unit: vehicle.consumptionUsesBms ? "kWh/100 km · BMS"
+                  : vehicle.consumptionFallback ? "kWh/100 km · AAOS" : "kWh/100 km"
             reading: vehicle.tripEfficiency >= 0 ? vehicle.tripEfficiency.toFixed(1) : "—"
         }
         Metric {
             objectName: "distanceSinceCharge"
             iconKind: "plug"; unit: "km"
-            reading: vehicle.tripKm >= 0 ? Theme.fmtThousands(vehicle.tripKm) : "—"
+            reading: vehicle.tripKm < 0 ? "—" : vehicle.preciseDistance && vehicle.tripKm < 1000
+                   ? vehicle.tripKm.toFixed(2) : Theme.fmtThousands(vehicle.tripKm)
         }
     }
     Rectangle {

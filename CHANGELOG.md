@@ -6,6 +6,46 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
+### Companion 1.0.19 (build 41) · internal candidate
+
+- Use the vehicle’s AAOS charge percentage on the dashboard and in the parked Battery overview. Ignore the former BMS gauge setting on upgrade. Keep the independent trip average and distance settings.
+- Estimate BMS trip energy from the first valid nominal capacity the vehicle reports for the charge period. Remove the field comparison and fixed pack assumptions. Keep the BMS charging curve, the saved trip and the ELM327 startup check.
+- Start every BLE session with the original 17 vehicle fields. Add preferences and trip counters only when the Pi reply indicates support. [Compatibility tests](ex30-companion-aaos/docs/release-41.md#upgrade-coverage)
+- Remove the connection timeline and manual distance test from signed releases. Keep normal connection status, automatic reconnection and the cumulative distance counter. [Internal test guide](TEST-41-TR.md)
+
+### Pi follow-up for Companion 1.0.18
+
+- Verify echo suppression after slow ELM327 resets before polling the battery. Keep strict response checks for BMS measurements.
+- Compare 66 and 69 kWh estimates in the Pi field test. Both use the same BMS charge drop and distance since the last charge. The regular display and range projection retain the vehicle's nominal capacity.
+
+### Companion 1.0.18 (build 40) · internal candidate
+
+- Keep fresh authenticated BLE telemetry ready while TCP is active. Switch on socket close or when TCP stops advancing. Reject delayed updates that would roll back distance. Expire a frozen speed independently of the vehicle feed.
+- Restart the Wi-Fi search schedule at wake and Wi-Fi loss. Request scans at 20, 30, 60 and 120 seconds, then every 45 seconds while needed. Request balanced BLE discovery for the first three minutes unless power saver is on.
+- Move parked home actions to the top and put the two independent connection states on one line.
+- Keep distance and consumption on the same last-charge period. Show the effective source when a complete AAOS period replaces incomplete BMS data. Plot BMS charge percentage against AAOS charging power. Read EX30 time-to-target in minutes on the Pi.
+- Add an optional one-boot AP trial, disabled by default. [Upgrade and field checks](https://github.com/ifmeidan/ex-30-driver-display/blob/b9aab3acd969c3d25a7a7e92722772a037c1c04d/TEST-40-TR.md)
+
+### Companion 1.0.17 (build 39) · internal candidate
+
+- Monitor the saved Wi-Fi route silently at startup and on disconnect. Keep automatic scans at 30 seconds and then every 45 seconds when permitted. Reserve the Android device picker for **Connect now** in parked settings.
+- Transfer display ownership from BLE with the first valid Wi-Fi snapshot. Keep navigation on its own Wi-Fi path. Show current battery readings in parked car-host templates, with light and dark setup screens and live Pi source feedback.
+- Calculate BMS trip energy from DID 4801 charge change and the first real AAOS nominal capacity of the period. Keep the AAOS remaining Wh estimate separate. Persist both across restarts. Detect sustained charging separately from plug presence and label uncertain or partial periods in local diagnostics.
+- Add optional precise distance from timestamped raw AAOS speed with DD01 calibration. The odometer and AAOS estimates remain the defaults. Older peers retain their v1 packets. [Field checks and limitations](https://github.com/ifmeidan/ex-30-driver-display/blob/fc03ff2ecaf636c0bcd2c7751d0cd3adae5869ac/TEST-39-TR.md)
+
+### Companion 1.0.16 (build 38) · internal candidate
+
+- Request the saved Pi network on startup and link loss. While disconnected, schedule an app scan at 30 seconds and every 45 seconds after that, subject to Android throttling. Keep the current request alive during scans.
+- Report local profile persistence, Android save results and internet validation separately. The connection diagnostics show first TCP hello and authenticated BLE data times relative to the same wake.
+- Shorten BLE retries, limit scan starts across service restarts and keep the phone’s Bluetooth profiles untouched. On the Pi, `pi35 reconnect` summarizes both links from filtered events.
+
+### Companion 1.0.15 (build 37) · internal candidate
+
+- Choose Wi-Fi, Bluetooth LE or both for vehicle readings and battery data. Maps sharing uses Wi-Fi independently.
+- Select AAOS or BMS separately for charge and average consumption. The matching Pi runner tracks both estimates in parallel. Validate BMS consumption on a measured drive before promoting this build.
+- Replaced the battery test pages with the parked battery dashboard. The Pi keeps its normal gauges. Wi-Fi diagnostics show the request outcome and offer a manual retry.
+- A fresh sighting of the same access point can trigger one more connection request following an early failure. The app waits for Android to return a network before starting route verification.
+
 ### Companion 1.0.13 (build 32) · prepared for closed testing
 
 - If the car has yet to join the configured Pi Wi-Fi 30 seconds after Companion starts or wakes, Companion asks Android to scan for nearby networks once. With **Auto-connect** enabled, Android can discover and rejoin the saved Pi network while car Wi-Fi settings are closed.

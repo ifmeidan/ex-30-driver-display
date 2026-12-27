@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wifi_diagnostics_title">Wi-Fi ve BLE tanılama</string>
+    <string name="wifi_diagnostics_order">Derleme %1$d · En yeni kayıt üstte · + işareti uyanıştan sonra geçen saniyeyi gösterir</string>
+    <string name="wifi_diagnostics_empty">Henüz bağlantı olayı kaydedilmedi.</string>
+    <string name="wifi_targeted_help">Araç ayarlarında otomatik bağlantıyı açın. Companion, adı girilen ağı aramak ve bağlantıyı doğrulamak için uygulama kapalıyken de tam konum erişimini kullanır. Aracın seçtiği ağı kullanmak için adı boş bırakın. “Şimdi bağlan” seçeneği P konumunda bir kez Android onayı isteyebilir.</string>
+    <string name="wifi_targeted_location">Companion, Pi ağını aramak ve Wi-Fi bağlantısını doğrulamak için uygulama kapalıyken de tam konum erişimini kullanır. İzinler → Konum bölümünde “%1$s” seçeneğini belirleyin ve tam konumu açın.</string>
+    <string name="wifi_diagnostics_retry">Wi-Fi durumunu yenile</string>
+    <string name="diagnostics_times">Uyanıştan ilk bağlantıya   •   Wi-Fi TCP %1$s   /   BLE veri %2$s</string>
+    <string name="wifi_connect_now">Şimdi bağlan</string>
+    <string name="wifi_save_profile">Profili kaydet</string>
+    <string name="wifi_profile">Companion · %1$s</string>
+    <string name="wifi_car_saved">Araca son kayıt · onaylandı</string>
+    <string name="wifi_car_exists">Araca son kayıt · zaten kayıtlı</string>
+    <string name="wifi_car_failed">Araca son kayıt · başarısız</string>
+    <string name="wifi_car_unknown">Araçtaki kayıt doğrulanmadı</string>
+    <string name="wifi_tcp_connected">Wi-Fi · Pi bağlı</string>
+    <string name="wifi_unused">Companion Wi-Fi kullanmıyor</string>
+    <string name="wifi_park_needed">Elle bağlanmak için aracı P konumuna alın.</string>
+    <string name="wifi_manual_unavailable">Wi-Fi ayarlarını kontrol edin. Bekleyen bir bağlantı isteği olabilir.</string>
+</resources>

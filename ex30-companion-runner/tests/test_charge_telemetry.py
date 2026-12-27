@@ -11,9 +11,10 @@ from .test_aaos_bridge import _wait_until, _wire, receiver
 
 
 @pytest.fixture
-def feed(tmp_path):
+def feed(tmp_path, request):
     shared = SharedVehicleData()
-    bridge = AaosBridgeReceiver(shared, log_dir=str(tmp_path))
+    bridge = AaosBridgeReceiver(shared, log_dir=str(tmp_path),
+                                charge_time_in_minutes=getattr(request, "param", False))
 
     def state(**fields):
         bridge._process_line(json.dumps({"type": "state", "fields": fields}).encode())
@@ -50,8 +51,24 @@ def test_nonpositive_and_malformed_fields_clear_only_their_own_reading(feed):
     assert not feed(current_pack_capacity_wh=64_100).soc_known
 
 
-def test_charge_estimate_and_target_follow_partial_frames_and_unplug(feed):
-    snap = feed(charge_time_remaining_s=4200, charge_percent_limit_pct=80.5)
+def test_withdrawn_gauge_capacity_never_reuses_a_previous_estimate(feed):
+    assert feed(pack_capacity_wh=52_000, soc_aaos=39_000).soc == 75.
+    for missing in (None, 0, -1, float("inf"), "51000", False):
+        snap = feed(pack_capacity_wh=missing)
+        assert not snap.soc_known and snap.nominal_soc_pct is None
+        assert snap.pack_capacity_wh is snap.nominal_pack_capacity_wh is None
+        assert snap.soc_aaos == 39_000
+    snap = feed(current_pack_capacity_wh=50_000)
+    assert snap.soc_known and snap.soc == 78.
+    assert snap.nominal_pack_capacity_wh is None
+    assert not feed(current_pack_capacity_wh=0).soc_known
+    assert feed(pack_capacity_wh=52_000).soc_known
+
+
+@pytest.mark.parametrize(("feed", "raw_duration"), [(False, 4200), (True, 70)],
+                         indirect=["feed"], ids=["seconds", "ex30-minutes"])
+def test_charge_estimate_and_target_follow_partial_frames_and_unplug(feed, raw_duration):
+    snap = feed(charge_time_remaining_s=raw_duration, charge_percent_limit_pct=80.5)
     assert snap.charge_port_connected is None
     snap = feed(charge_port_connected=True)
     assert snap.charge_time_remaining_s == 4200 and snap.charge_percent_limit_pct == 80.5
@@ -62,6 +79,15 @@ def test_charge_estimate_and_target_follow_partial_frames_and_unplug(feed):
     snap = feed(charge_port_connected=True)
     assert snap.charge_percent_limit_pct == 100 and snap.charge_time_remaining_s is None
     assert feed(charge_percent_limit_pct=0).charge_percent_limit_pct == 0
+
+
+@pytest.mark.parametrize("feed", [True], indirect=True)
+def test_ex30_minutes_clear_when_withdrawn_or_too_large_for_qt(feed):
+    feed(charge_port_connected=True)
+    max_minutes = (2**31 - 1) // 60
+    for invalid in (0, None, max_minutes + 1):
+        assert feed(charge_time_remaining_s=max_minutes).charge_time_remaining_s == max_minutes * 60
+        assert feed(charge_time_remaining_s=invalid).charge_time_remaining_s is None
 
 
 def test_outage_and_old_client_reconnect_cannot_revive_stale_estimates(receiver):
@@ -75,7 +101,8 @@ def test_outage_and_old_client_reconnect_cannot_revive_stale_estimates(receiver)
         assert _wait_until(lambda: shared.get("aaos_stale"))
         assert shared.get("charge_time_remaining_s") is None and shared.get("current_pack_capacity_wh") is None
         _wire(new, {"type": "heartbeat"})
-        assert _wait_until(lambda: not shared.get("aaos_stale"))
+        _wire(new, {"type": "state", "fields": {"gear": "P"}})
+        assert _wait_until(lambda: shared.get("gear") == "P")
         assert shared.get("nominal_pack_capacity_wh") is None
         assert shared.get("charge_percent_limit_pct") is None
         _wire(new, {"type": "state", "fields": {"soc_aaos": 41_652}})
@@ -103,3 +130,15 @@ def test_outage_and_old_client_reconnect_cannot_revive_stale_estimates(receiver)
         _wire(old, {"type": "state", "fields": {"soc_aaos": 25_398}})
         assert _wait_until(lambda: shared.get("soc_aaos") == 25_398)
         assert shared.get("soc") == pytest.approx(49.8)  # 1.0.9 reported 51 kWh once per connection
+
+
+@pytest.mark.parametrize("missing", [{}, {"charge_port_connected": False, "charge_time_remaining_s": 1},
+                                      {"charge_time_remaining_s": 0}, {"charge_time_remaining_s": -1},
+                                      {"charge_time_remaining_s": 2**31 // 60 + 1}])
+def test_complete_ble_snapshots_clear_previous_ex30_time(tmp_path, missing):
+    shared = SharedVehicleData()
+    bridge = AaosBridgeReceiver(shared, log_dir=str(tmp_path), charge_time_in_minutes=True)
+    bridge.receive_ble(dict(charge_port_connected=True, charge_time_remaining_s=126))
+    assert shared.get("charge_time_remaining_s") == 7560
+    bridge.receive_ble({"charge_port_connected": True, **missing})
+    assert shared.get("charge_time_remaining_s") is None

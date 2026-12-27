@@ -5,18 +5,16 @@ import android.content.pm.ApplicationInfo
 import android.util.Log
 import androidx.car.app.CarAppService
 import androidx.car.app.CarContext
+import androidx.car.app.CarToast
 import androidx.car.app.Screen
 import androidx.car.app.Session
-import androidx.car.app.model.Action
-import androidx.car.app.model.Pane
-import androidx.car.app.model.PaneTemplate
-import androidx.car.app.model.ParkedOnlyOnClickListener
-import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 import androidx.car.app.validation.HostValidator
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 class Ex30CarAppService : CarAppService() {
@@ -44,8 +42,9 @@ private class Ex30Screen(carContext: CarContext) : Screen(carContext) {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 bridgeStartFailed = false
-                if (BridgeSettings.host(carContext) != null) {
+                if (BridgeSettings.host(carContext) != null || BleSetup.enabled(carContext)) {
                     try {
+                        WifiDebugLog.record(carContext, "Companion display resumed · bridge service requested")
                         BridgeService.start(carContext)
                     } catch (e: IllegalStateException) {
                         bridgeStartFailed = true
@@ -55,55 +54,43 @@ private class Ex30Screen(carContext: CarContext) : Screen(carContext) {
                         Log.w("Ex30CarAppService", "Foreground bridge start denied", e)
                     }
                 }
-                // StateFlow replays the current value on return from parked setup.
-                BridgeWifi.status.collect { invalidate() }
+                // Replay on return from setup. A new scan or retry need not redraw
+                // the same disconnected indicator.
+                combine(BleSetup.state, BridgeWifi.status) { ble, wifi ->
+                    (ble == R.string.ble_ok) to (wifi == BridgeWifi.Status.RECEIVER_CONNECTED)
+                }.distinctUntilChanged().collect { invalidate() }
             }
         }
     }
 
-    // These header methods also work with hosts below Car API 7.
-    @Suppress("DEPRECATION")
     override fun onGetTemplate(): Template {
-        val pane = Pane.Builder()
-            .addRow(
-                Row.Builder()
-                    .setTitle(carContext.getString(R.string.display_receiver_title))
-                    .addText(carContext.getString(receiverStatus()))
-                    .build()
-            )
-            .addAction(
-                Action.Builder()
-                    .setTitle(carContext.getString(R.string.set_up_display))
-                    .setOnClickListener(ParkedOnlyOnClickListener.create {
-                        // CarContext is attached to the host's virtual template display.
-                        val context = carContext.applicationContext
-                        val intent = Intent(context, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        context.startActivity(intent)
-                    })
-                    .build()
-            )
-            .build()
-        return PaneTemplate.Builder(pane)
-            .setTitle(carContext.getString(R.string.app_name))
-            .setHeaderAction(Action.APP_ICON)
-            .build()
+        val mode = BridgeSettings.network(carContext)
+        val links = HomeLinks.from(
+            mode, BridgeSettings.navEnabled(carContext),
+            ble = BleSetup.state.value.takeIf {
+                !bridgeStartFailed && BridgeSettings.hasBleKey(carContext) && BleSetup.allowed(carContext)
+            },
+            wifi = BridgeWifi.status.value.takeIf {
+                !bridgeStartFailed && BridgeSettings.host(carContext) != null
+            },
+        )
+        return homeTemplate(carContext, carContext.carAppApiLevel, links, ::openBattery, ::openSettings)
     }
 
-    private fun receiverStatus(): Int {
-        if (BridgeSettings.host(carContext) == null) return R.string.display_not_configured
-        if (bridgeStartFailed) return R.string.display_bridge_unavailable
-        return when (BridgeWifi.status.value) {
-            BridgeWifi.Status.RECEIVER_CONNECTED -> R.string.display_connected
-            BridgeWifi.Status.AVAILABLE -> R.string.display_receiver_disconnected
-            BridgeWifi.Status.REQUESTING -> R.string.wifi_requesting
-            BridgeWifi.Status.IDLE -> R.string.display_offline
-            BridgeWifi.Status.UNAVAILABLE -> R.string.display_wifi_unavailable
-            BridgeWifi.Status.WIFI_OFF -> R.string.display_wifi_off
-            BridgeWifi.Status.LOCATION_OFF -> R.string.display_location_off
-            BridgeWifi.Status.LOCATION_REQUIRED -> R.string.display_location_required
-            BridgeWifi.Status.SSID_HIDDEN -> R.string.display_wifi_name_hidden
-            BridgeWifi.Status.PERMISSION_REQUIRED -> R.string.display_wifi_access_needed
+    private fun openBattery() {
+        val state = VehicleStateRepository.state.value
+        if (BatteryDisplay.inPark(state)) {
+            screenManager.push(BatteryScreen(carContext))
+        } else {
+            val hint = if (state.isEmpty()) R.string.no_vehicle_data else R.string.battery_parked
+            CarToast.makeText(carContext, hint, CarToast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun openSettings() {
+        // CarContext is attached to the host's virtual template display.
+        val context = carContext.applicationContext
+        val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
     }
 }

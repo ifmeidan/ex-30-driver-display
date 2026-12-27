@@ -17,11 +17,12 @@ from obd2.pids import ECUContext
 
 logger = logging.getLogger(__name__)
 
-# Base ELM327 init — run once at startup
+# Some vLinkers finish their reset while the first ATE0 probes are in flight.
+# Keep the normal two probes, with a bounded allowance for a late banner.
+ECHO_PROBES = 5
 INIT_COMMANDS = [
     ("ATZ", "Reset adapter", 2.0),
     ("ATE0", "Echo off", 0.2),
-    ("ATE0", "Echo off (verify)", 0.2),
     ("ATL0", "Linefeeds off", 0.1),
     ("ATS0", "Spaces off", 0.1),
     ("ATH0", "Headers off", 0.1),
@@ -41,19 +42,31 @@ class ELMProtocol:
 
     def initialize(self) -> bool:
         """Run the base AT init sequence. Returns True on success."""
+        self.initialized = False
+        self._current_ecu = None
+        self._current_protocol = None
         logger.info("Initializing ELM327 protocol")
         for cmd, description, delay in INIT_COMMANDS:
-            try:
-                response = self.connection.send(cmd)
-                logger.info("  %s (%s): %s", cmd, description, response)
+            attempts = ECHO_PROBES if cmd == "ATE0" else 1
+            for attempt in range(1, attempts + 1):
+                try:
+                    response = self.connection.send(cmd)
+                except Exception:
+                    logger.exception("Init failed at command: %s", cmd)
+                    return False
+                logger.info("  %s (%s) %d/%d: %r", cmd, description, attempt, attempts, response)
                 time.sleep(delay)
-            except Exception:
-                logger.exception("Init failed at command: %s", cmd)
+                # ATZ returns a banner. ATE0 can echo itself before taking
+                # effect. Confirm with a separate command returning only OK.
+                if cmd == "ATE0" and attempt == 1:
+                    continue
+                if cmd == "ATZ" or response.strip() == "OK":
+                    break
+            else:
+                logger.error("ELM327 setup failed: no clean OK for %s", cmd)
                 return False
 
         self.initialized = True
-        self._current_ecu = None
-        self._current_protocol = None
         logger.info("ELM327 initialized successfully")
         return True
 

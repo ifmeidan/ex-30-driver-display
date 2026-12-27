@@ -17,6 +17,15 @@ import java.net.ServerSocket
 import java.net.Socket
 
 class ReceiverReconnectTest {
+    @Test fun receiverRetryDelayResetsAfterAConnectionAndCapsAtFiveSeconds() {
+        assertEquals(1_000L, receiverRetryDelayMs(0))
+        assertEquals(
+            listOf(2_000L, 3_000L, 5_000L, 5_000L, 5_000L, 5_000L),
+            (1..6).map(::receiverRetryDelayMs),
+        )
+        assertEquals(5_000L, receiverRetryDelayMs(100))
+    }
+
     @Test(timeout = 5000) fun lateListenerAndPeerDisconnectRecoverOnTheSameAddress() = runBlocking {
         val loopback = InetAddress.getLoopbackAddress()
         val address = ServerSocket(0, 1, loopback).use { InetSocketAddress(loopback, it.localPort) }
