@@ -203,7 +203,11 @@ A 0.3 percentage point drop on a 66,000 Wh pack gives 0.198 kWh, or 19.8 kWh/100
 
 **Odometer** is the default. Both modes need a valid, nondecreasing DD01 reading at most 60 seconds old. Without it, distance and averages wait. **Precise distance** uses the [AAOS cumulative counter](../../ex30-companion-aaos/pi_bridge/protocol.md#trip-and-speed-extensions) for both averages. The speedometer continues to use dash-calibrated speed.
 
-One counter history covers both transports. Duplicate and delayed samples add no distance. Missing packets can be covered by a later sample from the same uninterrupted counter. A missing counter falls back to DD01. A late start, changed epoch, speed gap or drift over 1.5 km restarts calibration and fills only the positive shortfall against DD01. The next consistent interval can resume precise tracking.
+One counter history covers both transports. Duplicate and delayed samples add no distance. Missing packets can be covered by a later sample from the same uninterrupted counter. A missing counter falls back to DD01.
+
+When the AAOS counter restarts or reports a speed gap, the Pi opens a new calibration window. If DD01 is unchanged and the readings are within the 1.5 km drift limit, the Pi keeps the measured distance and learned scale. A new epoch starts with a fresh reference. Within the same epoch, the Pi still counts measured increments on either side of a speed gap. For example, a parked restart with 27.39 km measured and 28 km on DD01 keeps 27.39 km for both consumption estimates.
+
+At a late start or when DD01 advances across an interruption, the Pi fills only the positive shortfall against DD01. Excessive drift also triggers odometer fallback. An unchanged DD01 never adds fill. A consistent interval can resume precise tracking. Existing saved totals are preserved, including any earlier fill.
 
 The first odometer change anchors calibration. At subsequent changes at least 10 km apart, the Pi compares DD01 distance with raw integrated speed distance. If they differ by at most 1.5 km and measured distance is positive, the scale moves 25% toward their ratio (DD01 divided by measured distance). The scale applies to increments and leaves past totals and the vehicle odometer untouched. These settings still need road validation.
 
