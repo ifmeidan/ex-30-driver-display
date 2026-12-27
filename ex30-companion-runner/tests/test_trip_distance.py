@@ -37,12 +37,15 @@ def test_speed_gap_and_new_epoch_fill_only_unmeasured_distance(tmp_path):
     read(t, 501, 2, 1_251_234)
     gap = read(t, 503, 3, 1_301_234, gaps=1)
     assert gap.km == 3. and gap.diagnostics["distance_active"] == "odo"
+    assert gap.diagnostics["distance_reason"] == "speed_gap"
+    assert gap.diagnostics["distance_fill_km"] == 1.75
     assert gap == read(t, 503, 3, 1_301_234, gaps=1)
     m = read(t, 503, 4, 1_551_234, gaps=1)
     assert m.km == 3.25 and m.diagnostics["distance_gaps"] == 1
     assert m.diagnostics["distance_coverage_pct"] == pytest.approx(1.50 / 3.25 * 100)
     changed = read(t, 506, 1, 900, epoch=3)
     assert changed.km == 6. and changed.diagnostics["distance_reason"] == "epoch_changed"
+    assert changed.diagnostics["distance_fill_km"] == 4.5
     assert read(t, 506, 2, 500_900, epoch=3).km == 6.5
     assert read(t, 506, 20, 2_551_234, epoch=2).km == 6.5
     assert read(t, 506, 3, 600_900, epoch=3).km == pytest.approx(6.6)
@@ -61,6 +64,66 @@ def test_pi_restart_replays_entire_same_epoch_counter_only_once(tmp_path):
     assert m.km == pytest.approx(4.3)
     assert m.diagnostics["distance_coverage_pct"] == pytest.approx(100.)
     assert m == read(t, 504, 120, 4_723_000)
+
+
+def test_parked_restart_preserves_calibrated_trip_across_new_epoch(tmp_path):
+    path = str(tmp_path / "trip")
+    t = TripTracker(path)
+    read(t, 500, 1, 0)
+    # Two DD01 ticks a calibration window apart, then park at 27.39 km.
+    read(t, 512, 2, 11_316_065)
+    read(t, 522, 3, 21_354_486)
+    before = read(t, 528, 4, 27_405_487, regen_kwh=2.4, consumption_source="bms")
+    assert before.km == pytest.approx(27.39009186)
+    scale = before.diagnostics["distance_scale"]
+    t.flush()
+
+    for _ in range(2):  # First frame after wake, then replay after a Pi restart.
+        t = TripTracker(path)
+        parked = read(t, 528, 1, 0, epoch=3, consumption_source="bms")
+        assert parked.km == parked.bms_km == before.km
+        assert parked.diagnostics["distance_active"] == "precise"
+        assert parked.diagnostics["distance_gaps"] == 1
+        assert parked.diagnostics["distance_fill_km"] == 0
+        assert parked.diagnostics["distance_scale"] == scale
+        assert parked.diagnostics["period_id"] == before.diagnostics["period_id"]
+        assert parked.uses_bms and parked.kwh_used == before.kwh_used
+        assert parked.efficiency_kwh_per_100km == before.efficiency_kwh_per_100km
+        assert parked.regen_kwh == 2.4
+        t.flush()
+
+    moved = read(t, 528, 2, 100_000, epoch=3)
+    assert moved.km == pytest.approx(before.km + .1 * scale)
+    assert moved == read(t, 528, 2, 100_000, epoch=3)
+
+
+@pytest.mark.parametrize("km", [.8, 1.2])
+def test_new_epoch_anchors_once_on_either_side_of_the_dd01_tick(km):
+    d = TripDistance(km=km, cursor=(1, 20, 2_000_000, 0), last_odo=1,
+                     window_odo=1, window_km=1.8, reason="tracking")
+    # First new sample can arrive after the new counter has already started.
+    assert d.update(1, (2, 3, 10_000, 0)) == (True, "epoch_changed")
+    assert d.window_odo is None
+    assert d.update(1, (1, 21, 2_001_000, 0)) == (True, "old_epoch")
+    assert d.update(1, (2, 3, 10_000, 0))[0]
+    assert d.km == km and d.fill_km == 0 and d.gaps == 1
+    assert d.update(2, (2, 4, 910_000, 0))[0]
+    assert d.km == pytest.approx(km + .9)
+    assert d.window_odo == 2 and d.window_km == .91
+
+
+def test_speed_gaps_keep_only_measured_metres_at_unchanged_dd01():
+    d = TripDistance()
+    d.update(0, (1, 1, 0, 0))
+    d.update(1, (1, 2, 800_000, 0))
+    assert d.update(1, (1, 3, 800_000, 1)) == (True, "speed_gap")
+    assert d.km == .8 and d.window_odo is None
+    assert d.update(1, (1, 5, 850_000, 2)) == (True, "speed_gap")
+    assert d.update(1, (1, 5, 850_000, 2))[0]
+    assert d.km == pytest.approx(.85) and d.gaps == 2 and d.fill_km == 0
+    # Reject a broken counter even when a gap was reported in the same sample.
+    assert d.update(1, (1, 6, 99_000_000, 3)) == (False, "counter_drift")
+    assert d.km == pytest.approx(.85) and d.fill_km == 0
 
 
 def test_weak_inputs_fall_back_to_odo_or_wait_without_reset(tmp_path):

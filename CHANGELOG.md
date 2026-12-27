@@ -6,6 +6,10 @@ To check your installed Companion version, open **Settings → Apps → EX30 Com
 
 ## Unreleased
 
+### Raspberry Pi runner
+
+- Preserve precise distance and average consumption across a parked AAOS counter restart. An unchanged odometer can no longer round the trip up to the next kilometre. [Distance and calibration](ex30-companion-runner/docs/pid_map.md#distance-and-calibration)
+
 ### Companion 1.0.19 (build 41) · internal candidate
 
 - Use the vehicle’s AAOS charge percentage on the dashboard and in the parked Battery overview. Ignore the former BMS gauge setting on upgrade. Keep the independent trip average and distance settings.
