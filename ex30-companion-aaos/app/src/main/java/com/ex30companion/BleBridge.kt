@@ -51,6 +51,7 @@ internal class BleBridge(
     private companion object {
         // Process-wide to survive service recreation and settings changes.
         val scanBudget = BleScanBudget()
+        const val NAV_RENEW_MS = 5_000L
     }
 
     private val revision = MutableStateFlow(0)
@@ -219,7 +220,7 @@ internal class BleBridge(
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) = send(status, Event(Op.MTU, mtu = mtu))
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) = send(status, Event(Op.SERVICES))
         override fun onCharacteristicWrite(gatt: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) {
-            if (ch.uuid == BleProtocol.dataId) send(status, Event(Op.WRITE))
+            if (ch.uuid == BleProtocol.dataId || ch.uuid == BleProtocol.navId) send(status, Event(Op.WRITE))
         }
         override fun onCharacteristicRead(gatt: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
             read(ch.uuid, value, status)
@@ -266,7 +267,11 @@ internal class BleBridge(
             val service = checkNotNull(gatt.getService(protocol.service))
             val challenge = checkNotNull(service.getCharacteristic(BleProtocol.challengeId))
             val data = checkNotNull(service.getCharacteristic(BleProtocol.dataId))
+            val nav = service.getCharacteristic(BleProtocol.navId)
             val peer = BlePeer()
+            var lastNavSeq = -1L
+            var lastNavOptedIn = false
+            var lastNavSentMs = 0L
             while (currentCoroutineContext().isActive && BleSetup.allowed(context)) {
                 withTimeout(5_000) {
                     check(gatt.readCharacteristic(challenge))
@@ -279,6 +284,26 @@ internal class BleBridge(
                     val response = JSONObject(protocol.response(token, packet, events.expect(Op.READ).bytes))
                     peer.observe(response)
                     BatteryFeed.ble(response)
+                    if (nav != null) {
+                        val navOptedIn = BridgeSettings.navEnabled(context) &&
+                            NavNotificationListenerService.isPermissionGranted(context)
+                        val versioned = NavStateRepository.currentVersioned()
+                        val nowMs = SystemClock.elapsedRealtime()
+                        val shouldSend = navOptedIn != lastNavOptedIn ||
+                            (navOptedIn && versioned.seq != lastNavSeq) ||
+                            (navOptedIn && versioned.state.active && nowMs - lastNavSentMs >= NAV_RENEW_MS)
+                        if (shouldSend) {
+                            check(gatt.readCharacteristic(challenge))
+                            val navToken = events.expect(Op.CHALLENGE).bytes
+                            val navPacket = protocol.navRequest(
+                                navToken, BleProtocol.navPayload(versioned.state, navOptedIn))
+                            check(write(gatt, nav, navPacket))
+                            events.expect(Op.WRITE)
+                            lastNavOptedIn = navOptedIn
+                            lastNavSeq = versioned.seq
+                            lastNavSentMs = nowMs
+                        }
+                    }
                 }
                 connected(mtu)
                 status(R.string.ble_ok)
