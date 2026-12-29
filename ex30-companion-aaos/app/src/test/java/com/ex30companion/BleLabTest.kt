@@ -81,4 +81,39 @@ class BleLabTest {
         now += 4501L
         assertNull(cache.current())
     }
+
+    @Test fun navCharacteristicUsesSeparateAadAndCompactPayload() {
+        val key = checkNotNull(BleProtocol.decodeKey("00010203-04050607-08090a0b-0c0d0e0f"))
+        val protocol = BleProtocol(key)
+        val challenge = ByteArray(16) { (16 + it).toByte() }
+        val nonce = ByteArray(12) { (32 + it).toByte() }
+        val payload = BleProtocol.navPayload(NavState(), optedIn = true)
+        assertEquals("""{"active":false}""", String(payload, Charsets.UTF_8))
+
+        val rich = JSONObject()
+            .put("title", "250 m")
+            .put("text", "Atatürk Blv. yönüne sağa dönün")
+            .put("subText", "12 dk · 7,1 km · 14:30")
+            .put("images", org.json.JSONArray().put(JSONObject().put("png", "x".repeat(4000))))
+            .put("extras", JSONObject().put("raw", "y".repeat(2000)))
+        val optedOut = BleProtocol.navPayload(NavState(rich.toString()), optedIn = false)
+        assertEquals("""{"active":false}""", String(optedOut, Charsets.UTF_8))
+
+        val active = BleProtocol.navPayload(NavState(rich.toString()), optedIn = true)
+        assertTrue(active.size <= 216)
+        val decoded = JSONObject(String(active, Charsets.UTF_8))
+        assertTrue(decoded.getBoolean("active"))
+        assertEquals("250 m", decoded.getString("title"))
+        assertFalse(decoded.has("images"))
+        assertFalse(decoded.has("extras"))
+
+        val dataPkt = protocol.request(challenge, payload, nonce)
+        val navPkt = protocol.navRequest(challenge, payload, nonce)
+        assertFalse(dataPkt.contentEquals(navPkt))
+
+        val longText = JSONObject().put("title", "İ".repeat(200)).put("text", "Ş".repeat(200))
+        val bounded = BleProtocol.navPayload(NavState(longText.toString()), optedIn = true)
+        assertTrue(bounded.size <= 216)
+        assertTrue(JSONObject(String(bounded, Charsets.UTF_8)).getBoolean("active"))
+    }
 }

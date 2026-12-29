@@ -46,11 +46,18 @@ internal class BleProtocol(key: ByteArray) {
         MessageDigest.getInstance("SHA-256").digest("ex30-ble-v1".toByteArray() + key)
     ).let { UUID(it.long, it.long) }
 
-    fun request(challenge: ByteArray, payload: ByteArray, nonce: ByteArray = ByteArray(12).also(random::nextBytes)): ByteArray {
-        require(challenge.size == 16 && nonce.size == 12 && payload.size <= 216)
+    fun request(challenge: ByteArray, payload: ByteArray, nonce: ByteArray = ByteArray(12).also(random::nextBytes)): ByteArray =
+        encrypt(DATA_AAD, challenge, payload, nonce)
+
+    /** Separate domain-separated AAD (`78` = 'N') so nav writes cannot be replayed as telemetry. */
+    fun navRequest(challenge: ByteArray, payload: ByteArray, nonce: ByteArray = ByteArray(12).also(random::nextBytes)): ByteArray =
+        encrypt(NAV_AAD, challenge, payload, nonce)
+
+    private fun encrypt(aadByte: Byte, challenge: ByteArray, payload: ByteArray, nonce: ByteArray): ByteArray {
+        require(challenge.size == 16 && nonce.size == 12 && payload.size <= MAX_PLAINTEXT)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secret, GCMParameterSpec(128, nonce))
-        cipher.updateAAD(byteArrayOf(65) + challenge)
+        cipher.updateAAD(byteArrayOf(aadByte) + challenge)
         return nonce + cipher.doFinal(payload)
     }
 
@@ -76,6 +83,12 @@ internal class BleProtocol(key: ByteArray) {
     companion object {
         val challengeId: UUID = UUID.fromString("5e803a01-5f21-4044-8e73-0e586f41f001")
         val dataId: UUID = UUID.fromString("5e803a02-5f21-4044-8e73-0e586f41f001")
+        /** Optional characteristic for encrypted, opt-in Maps navigation cues. */
+        val navId: UUID = UUID.fromString("5e803a03-5f21-4044-8e73-0e586f41f001")
+        private const val MAX_PLAINTEXT = 216
+        private const val DATA_AAD: Byte = 65 // 'A'
+        private const val NAV_AAD: Byte = 78 // 'N'
+        private val navTextKeys = listOf("title", "text", "subText", "carTitle", "carText")
         private val order = listOf("speed_aaos", "speed_display_aaos", "soc_aaos", "battery_power_mw",
             "range_m_aaos", "gear", "gear_selected", "parking_brake", "ignition_state",
             "charge_port_connected", "ambient_temp_aaos", "night_mode", "pack_capacity_wh",
@@ -109,6 +122,35 @@ internal class BleProtocol(key: ByteArray) {
                 encoded = values.toString().toByteArray(Charsets.UTF_8)
             }
             if (encoded.size > 216 && tripSupported) return payload(displayPrefs)
+            return encoded
+        }
+
+        /**
+         * Encodes a compact, MTU-247-safe navigation cue from [NavState].
+         * Strips Base64 artwork and raw extras so only text guidance travels over BLE.
+         */
+        fun navPayload(nav: NavState, optedIn: Boolean): ByteArray {
+            val inactive = """{"active":false}""".toByteArray(Charsets.UTF_8)
+            val raw = nav.presentationJson
+            if (!optedIn || raw == null) return inactive
+            val source = runCatching { JSONObject(raw) }.getOrNull() ?: return inactive
+            val out = JSONObject().put("active", true)
+            for (key in navTextKeys) {
+                val value = source.optString(key, "").trim()
+                if (value.isNotEmpty()) out.put(key, value)
+            }
+            var encoded = out.toString().toByteArray(Charsets.UTF_8)
+            if (encoded.size <= MAX_PLAINTEXT) return encoded
+            // Trim longest text field conservatively until UTF-8 JSON fits the 216-byte plaintext cap.
+            while (encoded.size > MAX_PLAINTEXT) {
+                val longest = navTextKeys
+                    .mapNotNull { k -> out.optString(k, "").takeIf { it.isNotEmpty() }?.let { k to it } }
+                    .maxByOrNull { it.second.toByteArray(Charsets.UTF_8).size }
+                    ?: return """{"active":true}""".toByteArray(Charsets.UTF_8)
+                val nextLen = longest.second.length - maxOf(1, (encoded.size - MAX_PLAINTEXT + 1) / 2)
+                if (nextLen <= 0) out.remove(longest.first) else out.put(longest.first, longest.second.take(nextLen))
+                encoded = out.toString().toByteArray(Charsets.UTF_8)
+            }
             return encoded
         }
 
